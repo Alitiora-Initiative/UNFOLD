@@ -51,38 +51,37 @@ def test_desktop_configuration_fails_closed_for_invalid_token(monkeypatch, token
         validate_desktop_configuration()
 
 
-def test_desktop_api_middleware_rejects_missing_local_token(monkeypatch):
+def _desktop_client(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
+    from app import storage
     from app.main import app
 
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "desktop-test.sqlite3")
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
+    monkeypatch.delenv("UNFOLD_MCP_RESOURCE_URL", raising=False)
     monkeypatch.setenv("UNFOLD_DESKTOP_MODE", "1")
     monkeypatch.setenv("UNFOLD_DESKTOP_PORT", "43127")
     monkeypatch.setenv("UNFOLD_LOCAL_AUTH_TOKEN", TOKEN)
-    with TestClient(app, base_url="http://127.0.0.1:43127") as client:
+    return TestClient(app, base_url="http://127.0.0.1:43127")
+
+
+def test_desktop_api_middleware_rejects_missing_local_token(monkeypatch, tmp_path):
+    with _desktop_client(monkeypatch, tmp_path) as client:
         response = client.get("/api/config")
     assert response.status_code == 403
 
 
-def test_desktop_api_middleware_accepts_native_host_token(monkeypatch):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    monkeypatch.setenv("UNFOLD_DESKTOP_MODE", "1")
-    monkeypatch.setenv("UNFOLD_DESKTOP_PORT", "43127")
-    monkeypatch.setenv("UNFOLD_LOCAL_AUTH_TOKEN", TOKEN)
-    with TestClient(app, base_url="http://127.0.0.1:43127") as client:
+def test_desktop_api_middleware_accepts_native_host_token(monkeypatch, tmp_path):
+    with _desktop_client(monkeypatch, tmp_path) as client:
         response = client.get("/api/config", headers={"X-UNFOLD-Local-Token": TOKEN})
     assert response.status_code == 200
 
 
-def test_desktop_api_middleware_rejects_cross_origin_requests(monkeypatch):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    monkeypatch.setenv("UNFOLD_DESKTOP_MODE", "1")
-    monkeypatch.setenv("UNFOLD_DESKTOP_PORT", "43127")
-    monkeypatch.setenv("UNFOLD_LOCAL_AUTH_TOKEN", TOKEN)
-    with TestClient(app, base_url="http://127.0.0.1:43127") as client:
+def test_desktop_api_middleware_rejects_cross_origin_requests(monkeypatch, tmp_path):
+    with _desktop_client(monkeypatch, tmp_path) as client:
         response = client.get(
             "/api/config",
             headers={
@@ -93,13 +92,7 @@ def test_desktop_api_middleware_rejects_cross_origin_requests(monkeypatch):
     assert response.status_code == 403
 
 
-def test_desktop_readiness_probe_is_available_before_webview_bootstrap(monkeypatch):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    monkeypatch.setenv("UNFOLD_DESKTOP_MODE", "1")
-    monkeypatch.setenv("UNFOLD_DESKTOP_PORT", "43127")
-    monkeypatch.setenv("UNFOLD_LOCAL_AUTH_TOKEN", TOKEN)
-    with TestClient(app, base_url="http://127.0.0.1:43127") as client:
+def test_desktop_readiness_probe_is_available_before_webview_bootstrap(monkeypatch, tmp_path):
+    with _desktop_client(monkeypatch, tmp_path) as client:
         response = client.get("/api/ready")
-    assert response.status_code in {200, 503}
+    assert response.status_code == 200
