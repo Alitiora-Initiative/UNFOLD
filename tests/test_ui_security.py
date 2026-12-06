@@ -57,3 +57,14 @@ def test_saved_project_list_and_delete_controls_exist():
     assert "openCodeProject" in javascript
     assert "loadSaved" in javascript
     assert 'method: "DELETE"' in javascript
+
+
+def test_interactive_workspace_version_history_and_restore_ui_are_present():
+    client = TestClient(app)
+    html = client.get("/").text
+    javascript = client.get("/static/app.js").text
+    assert 'id="workspace-version-panel"' in html
+    assert 'id="workspace-versions"' in html
+    assert "loadWorkspaceVersions" in javascript
+    assert "restoreWorkspaceVersion" in javascript
+    assert '"/versions"' in javascript
