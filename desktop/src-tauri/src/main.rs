@@ -8,7 +8,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{Manager, RunEvent, WebviewWindowBuilder, WebviewUrl};
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 struct BackendProcess(Mutex<Child>);
 
@@ -25,10 +25,8 @@ fn service_ready(address: &str) -> bool {
     let Ok(socket_address) = address.parse::<SocketAddr>() else {
         return false;
     };
-    let Ok(mut stream) = TcpStream::connect_timeout(
-        &socket_address,
-        Duration::from_millis(300),
-    ) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&socket_address, Duration::from_millis(300))
+    else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
