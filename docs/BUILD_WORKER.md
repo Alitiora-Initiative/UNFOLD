@@ -100,3 +100,16 @@ The repository includes `deploy/unfold-build-worker.service.example` and `deploy
 5. Install the service template as `/etc/systemd/system/unfold-build-worker.service`, reload systemd, enable and start the service, then inspect its journal.
 
 Keep this VM separate from the public API host. Do not expose the Docker socket to the API service or to any generated project container. The service file is a starting point; adapt paths and OS hardening to the VM image before enabling it.
+
+
+### Docker-visible temporary directory requirement
+
+The worker staging directory must be visible to the host Docker daemon because Docker performs the bind mount from the host filesystem. The example systemd unit therefore sets `TMPDIR=/var/lib/unfold-worker/tmp`, allows writes only under `/var/lib/unfold-worker`, and does not enable systemd `PrivateTmp`.
+
+Before enabling the unit, create the directory with the worker account as owner:
+
+```bash
+sudo install -d -o unfold -g docker -m 0750 /var/lib/unfold-worker/tmp
+```
+
+Do not change TMPDIR to a systemd-private `/tmp` path; Docker would not be able to resolve that source path when creating the project container.
