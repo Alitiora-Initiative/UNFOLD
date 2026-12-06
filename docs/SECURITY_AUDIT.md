@@ -14,7 +14,7 @@ Audit date: 2026-12-06. This is a source, automated-test and configuration revie
 - Workspace, project, project-version, restore, download, delete and semantic-search queries are owner-scoped.
 - Existing SQLite records migrate to owner local without automatic transfer to an account.
 - Email/password, Google OAuth and password reset UI use Supabase JS. Live integration is unverified until a dedicated project and provider credentials are configured.
-- Process-local sliding-window limits protect materialize, code generation, refinement and search. They are per-process only and not a distributed abuse-control system.
+- Optional atomic Redis sliding-window limits protect materialize, code generation, refinement and search across workers when REDIS_URL is configured. Without Redis, a bounded process-local limiter is used. A configured Redis outage fails closed.
 - CI verifies pytest, compileall, browser JS syntax and Linux/macOS launcher syntax.
 - Optional live Hugging Face smoke test is gated behind a commit message tag [hf-smoke] because real inference may be billable.
 
@@ -30,7 +30,7 @@ Audit date: 2026-12-06. This is a source, automated-test and configuration revie
 
 1. Live Supabase sign-in and OAuth have not been tested because no dedicated UNFOLD project/provider credentials have been configured.
 2. SQLite remains a local/single-instance database; production needs managed shared storage, migrations, backups, retention and restore testing.
-3. Request limits are in-memory; production needs shared Redis-backed limits, per-user usage quotas and cost monitoring.
+3. Redis-backed shared request limits are implemented but no Redis service is configured; production also needs monthly per-user usage quotas and cost monitoring.
 4. No separate disposable OS/container worker for arbitrary build execution, package installation, backend servers or runtime test execution.
 5. Static source checks do not replace SAST, dependency scanning, runtime tests or independent penetration testing.
 6. Browser preview is limited to static HTML with classic local JS/CSS and is not a full application execution environment.
