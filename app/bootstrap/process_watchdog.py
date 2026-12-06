@@ -5,7 +5,7 @@ import ipaddress
 import logging
 import random
 import signal
-import subprocess
+import subprocess  # nosec B404 - supervised execution is argv-only with shell disabled
 import threading
 import time
 from typing import Callable, Sequence
