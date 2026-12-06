@@ -88,3 +88,7 @@ class CodeProjectDocument(BaseModel):
 class CodeProjectRequest(BaseModel):
     prompt: str = Field(min_length=8, max_length=5000)
     stack: str = Field(default="Vanilla HTML, CSS and JavaScript", max_length=100)
+
+
+class CodeProjectRefineRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=1500)
