@@ -171,6 +171,13 @@ def public_capabilities() -> dict:
             {"id": key, "description": value}
             for key, value in EXTENSION_KINDS.items()
         ],
+        "agent_access": {
+            "protocol": "MCP Streamable HTTP",
+            "endpoint": "/mcp/",
+            "enabled_when": ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "UNFOLD_MCP_RESOURCE_URL"],
+            "write_policy": "agent source writes are proposals; owner approval creates a new immutable project version",
+            "terminal": "interactive Ubuntu terminal is not yet available; use isolated Build & Verify jobs",
+        },
         "orchestration": {
             "build": "validate snapshot -> choose trusted profile -> run isolated checks -> record owner-scoped result",
             "extensions": "draft -> validate -> submit -> review -> publish -> install",
