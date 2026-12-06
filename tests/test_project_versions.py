@@ -142,3 +142,35 @@ def test_refine_api_does_not_expose_another_owners_project(tmp_path, monkeypatch
         json={"prompt": "Change one feature"},
     )
     assert response.status_code == 404
+
+
+def test_saved_project_list_and_detail_endpoints_are_owner_scoped(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    alice = storage.store_code_project(project("Alice saved project"), owner_id="local")
+    listed = client.get("/api/projects")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["id"] == alice["id"]
+    assert listed.json()["items"][0]["name"] == "Alice saved project"
+    assert "files" not in listed.json()["items"][0]
+
+    detail = client.get("/api/projects/" + alice["id"])
+    assert detail.status_code == 200
+    assert detail.json()["name"] == "Alice saved project"
+    assert len(detail.json()["files"]) == 3
+
+
+def test_project_list_and_detail_do_not_cross_authenticated_owners(tmp_path, monkeypatch):
+    from app import auth
+
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+    monkeypatch.setattr(auth, "verify_access_token", lambda token: {"alice": "alice", "bob": "bob"}[token])
+    alice = storage.store_code_project(project("Alice private source"), owner_id="alice")
+
+    alice_headers = {"Authorization": "Bearer alice"}
+    bob_headers = {"Authorization": "Bearer bob"}
+    assert client.get("/api/projects", headers=alice_headers).json()["items"][0]["id"] == alice["id"]
+    assert client.get("/api/projects", headers=bob_headers).json()["items"] == []
+    assert client.get("/api/projects/" + alice["id"], headers=bob_headers).status_code == 404
