@@ -1,5 +1,5 @@
 -- Community extension packages are declarative and versioned. Published packages
--- are reviewed; no package is imported or executed as arbitrary server-side code.
+-- are reviewed. No package is imported or executed as arbitrary server-side code.
 CREATE TABLE IF NOT EXISTS extension_packages (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL,
