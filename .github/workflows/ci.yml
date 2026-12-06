@@ -149,3 +149,66 @@ jobs:
           mkdir -p desktop/src-tauri/resources/unfold-server
           touch desktop/src-tauri/resources/unfold-server/.keep
           cargo check --manifest-path desktop/src-tauri/Cargo.toml
+      - name: Set up Python for desktop sidecar
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Build packaged local engine
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+          pyinstaller --clean --noconfirm desktop/pyinstaller/unfold-server.spec
+      - name: Smoke-test packaged local engine
+        run: |
+          python - <<'PY'
+          import os
+          import socket
+          import subprocess
+          import tempfile
+          import time
+          import urllib.request
+          from pathlib import Path
+
+          binary = Path("dist/unfold-server")
+          if not binary.is_file():
+              raise SystemExit("PyInstaller did not produce the desktop service executable.")
+          with socket.socket() as listener:
+              listener.bind(("127.0.0.1", 0))
+              port = listener.getsockname()[1]
+          with tempfile.TemporaryDirectory(prefix="unfold-desktop-ci-") as data:
+              env = os.environ.copy()
+              env.update({
+                  "APP_ENV": "desktop",
+                  "AUTH_REQUIRED": "false",
+                  "UNFOLD_DESKTOP_MODE": "1",
+                  "UNFOLD_DESKTOP_PORT": str(port),
+                  "DATABASE_PATH": str(Path(data) / "unfold.sqlite3"),
+              })
+              process = subprocess.Popen([str(binary.resolve())], env=env,
+                                          stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.PIPE, text=True)
+              try:
+                  deadline = time.monotonic() + 35
+                  while time.monotonic() < deadline:
+                      if process.poll() is not None:
+                          detail = process.stderr.read()[-4000:]
+                          raise SystemExit("Desktop service exited during startup: " + detail)
+                      try:
+                          with urllib.request.urlopen(
+                              f"http://127.0.0.1:{port}/api/ready", timeout=2
+                          ) as response:
+                              if response.status == 200:
+                                  print("Packaged desktop engine readiness passed.")
+                                  break
+                      except Exception:
+                          time.sleep(0.25)
+                  else:
+                      raise SystemExit("Packaged desktop engine did not become ready.")
+              finally:
+                  process.terminate()
+                  try:
+                      process.wait(timeout=10)
+                  except subprocess.TimeoutExpired:
+                      process.kill()
+                      process.wait(timeout=5)
+          PY
