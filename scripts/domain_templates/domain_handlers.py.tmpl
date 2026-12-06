@@ -1,0 +1,25 @@
+"""Thin dispatcher registrations; no transport or persistence logic lives here."""
+from __future__ import annotations
+from app.core.result import Failure, Result, failure, success
+from .domain_constants import DOMAIN_SLUG
+from .domain_schema import RecordCreate, RecordUpdate, RecordReference, RecordQuery
+from .domain_service import DomainService
+
+_COMMANDS = ("create", "get", "list", "update", "archive", "delete")
+
+def register_handlers(dispatcher, service: DomainService) -> Result[int]:
+    handlers = (
+        (f"{DOMAIN_SLUG}.create", RecordCreate, service.create),
+        (f"{DOMAIN_SLUG}.get", RecordReference, lambda body, actor: service.get(body.record_id, actor)),
+        (f"{DOMAIN_SLUG}.list", RecordQuery, lambda body, actor: service.list(actor, limit=body.limit, cursor=body.cursor)),
+        (f"{DOMAIN_SLUG}.update", RecordUpdate, lambda body, actor: failure("RECORD_ID_REQUIRED", "Use the dispatcher record reference envelope for updates.")),
+        (f"{DOMAIN_SLUG}.archive", RecordReference, lambda body, actor: service.archive(body.record_id, actor)),
+        (f"{DOMAIN_SLUG}.delete", RecordReference, lambda body, actor: service.delete(body.record_id, actor)),
+    )
+    try:
+        for name, schema, handler in handlers:
+            dispatcher.register(name, schema, handler)
+        return success(len(handlers))
+    except Exception as exc:
+        return failure("COMMAND_REGISTRATION_FAILED", "Domain commands could not be registered.",
+                       details={"exception_type": type(exc).__name__})

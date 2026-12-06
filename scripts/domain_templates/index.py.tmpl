@@ -1,0 +1,29 @@
+"""Public domain barrel and automatic infrastructure registration hook."""
+from app.core.result import Failure, Result, failure, success
+from .domain_constants import DOMAIN_SLUG
+from .domain_events import handle_record_event
+from .domain_handlers import register_handlers
+from .domain_migration import MIGRATION
+from .domain_repository import DomainRepository
+from .domain_service import DomainService
+
+__all__ = ["register_domain", "DomainService"]
+
+def register_domain(runtime) -> Result[DomainService]:
+    """Register this domain's migration, RPC commands, event listeners and health check."""
+    try:
+        repository = DomainRepository(runtime.connection_factory)
+        service = DomainService(repository, runtime.events)
+        migration_result = runtime.migrations.register(MIGRATION)
+        if isinstance(migration_result, Failure): return migration_result
+        command_result = register_handlers(runtime.dispatcher, service)
+        if isinstance(command_result, Failure): return command_result
+        for action in ("created", "updated", "archived"):
+            runtime.events.subscribe(f"{DOMAIN_SLUG}.record.{action}", handle_record_event)
+        health_result = runtime.doctor.register(DOMAIN_SLUG, service.health_check)
+        if isinstance(health_result, Failure): return health_result
+        return success(service)
+    except Exception as exc:
+        return failure("DOMAIN_REGISTRATION_FAILED", "Domain infrastructure registration failed.",
+                       severity="critical", details={"domain": DOMAIN_SLUG,
+                                                     "exception_type": type(exc).__name__})
