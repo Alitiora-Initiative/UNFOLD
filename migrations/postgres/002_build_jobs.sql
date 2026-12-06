@@ -1,5 +1,5 @@
 -- Durable snapshots and state for isolated Build & Verify jobs.
--- The app migration runner also creates this table before applying migrations;
+-- The app migration runner also creates this table before applying migrations.
 -- create it here too so this script is independently applicable in Supabase.
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at TEXT NOT NULL
 );
 
--- The queue is private application data; access is enforced by the FastAPI API
+-- The queue is private application data. Access is enforced by the FastAPI API
 -- and the worker's server-side database connection, never by a public Data API.
 CREATE TABLE IF NOT EXISTS build_jobs (
     id TEXT PRIMARY KEY,

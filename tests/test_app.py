@@ -35,7 +35,7 @@ def sample_document(title="Verified test workspace"):
 
 def test_health_config_and_no_secret_leak(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
-    assert client.get("/api/health").json()["version"] == "0.6.0"
+    assert client.get("/api/health").json()["version"] == "0.7.0"
     config = client.get("/api/config").json()
     assert config["provider"] == "hf_router"
     assert config["configured"] is False
