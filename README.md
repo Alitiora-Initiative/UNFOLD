@@ -10,6 +10,9 @@ The first release is a real, bounded product rather than an unrestricted code ge
 - Renders only allow-listed components in the browser. Generated text is inserted with DOM text APIs, never through an HTML injection sink.
 - Uses Hugging Face Inference Providers through the server-side OpenAI-compatible chat endpoint.
 - Includes a local demo engine, so the app works before an inference token is configured.
+- Generates downloadable code projects using Qwen3-Coder-Next.
+- Turns uploaded images into visual source input using a vision-language model.
+- Searches saved creations semantically with Qwen3-Embedding, with keyword fallback.
 - Stores work in SQLite.
 - Includes API tests and a GitHub Actions CI workflow.
 
@@ -39,6 +42,17 @@ Without HF_TOKEN, UNFOLD runs in Demo mode. The built-in engine creates a local 
 4. Optionally set HF_MODEL. The default is deepseek-ai/DeepSeek-V4.1-Flash:cheapest.
 5. Restart the server. The status in the app will change to Hugging Face mode.
 
+### Model roles
+
+| Role | Default model | Purpose |
+|---|---|---|
+| Materializer | `deepseek-ai/DeepSeek-V4.1-Flash:cheapest` | Creates interactive workspace schemas |
+| Code Studio | `Qwen/Qwen3-Coder-Next:parasail` | Generates complete text-source projects |
+| Vision | `Qwen/Qwen3.5-9B:deepinfra` | Understands uploaded screenshots and images |
+| Embeddings | `Qwen/Qwen3-Embedding-0.6B:deepinfra` | Semantic search over saved creations |
+
+Set model roles using `HF_MODEL`, `HF_CODE_MODEL`, `HF_VISION_MODEL`, and `HF_EMBEDDING_MODEL`. Provider availability can change. Generated project paths and source size are validated; code is zipped for download and never executed by UNFOLD.
+
 UNFOLD sends requests to:
 
     https://router.huggingface.co/v1/chat/completions
@@ -55,7 +69,10 @@ Hugging Face documentation:
 | Variable | Purpose | Default |
 |---|---|---|
 | HF_TOKEN | Server-side Hugging Face token | unset (Demo mode) |
-| HF_MODEL | Inference Providers model ID | deepseek-ai/DeepSeek-V4.1-Flash:cheapest |
+| HF_MODEL | Materializer model | deepseek-ai/DeepSeek-V4.1-Flash:cheapest |
+| HF_CODE_MODEL | Code Studio model | Qwen/Qwen3-Coder-Next:parasail |
+| HF_VISION_MODEL | Image understanding model | Qwen/Qwen3.5-9B:deepinfra |
+| HF_EMBEDDING_MODEL | Semantic search model | Qwen/Qwen3-Embedding-0.6B:deepinfra |
 | DATABASE_PATH | SQLite database file | data/unfold.sqlite3 |
 | PORT | HTTP port in container hosting | 8000 |
 
@@ -66,6 +83,7 @@ Hugging Face documentation:
 - CSV: generate a table-based workspace from uploaded data.
 - JSON: generate a workspace from structured data.
 - PDF: extract text and use it as source material.
+- PNG, JPEG and WEBP: send image input to the configured vision model.
 
 Uploads are limited to 5 MB. PDF extraction is text-based; scanned PDFs need OCR and are not silently treated as readable text.
 
@@ -78,6 +96,9 @@ Uploads are limited to 5 MB. PDF extraction is text-based; scanned PDFs need OCR
 - GET /api/apps/{id} — retrieve a saved application.
 - POST /api/apps/{id}/refine — refine a saved application with a prompt.
 - DELETE /api/apps/{id} — delete an application.
+- POST /api/projects/generate — generate a source-code project.
+- GET /api/projects/{id}/download — download generated files as ZIP.
+- GET /api/search?q=... — semantic search or keyword fallback.
 
 ## Run checks
 

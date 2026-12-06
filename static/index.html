@@ -21,6 +21,7 @@
       <div class="side-label">WORKSPACE</div>
       <button class="nav-item active" id="new-workspace" type="button"><span class="nav-icon">＋</span><span>New materialization</span></button>
       <div class="saved-heading"><span class="side-label">YOUR CREATIONS</span><span class="saved-count" id="saved-count">0</span></div>
+      <input id="saved-search" class="saved-search" type="search" placeholder="Search creations..." aria-label="Search saved creations">
       <div class="saved-list" id="saved-list"><p class="empty-saved">Your creations will appear here.</p></div>
       <div class="sidebar-bottom">
         <div class="privacy-note"><span class="privacy-dot"></span><span>Generated output is validated before display.</span></div>
@@ -52,11 +53,20 @@
             <span class="result-category" id="result-category">Custom tool</span>
           </div>
           <div class="app-canvas hidden" id="app-canvas"><div class="canvas-empty"><div class="empty-orb">✳</div><h3>Your next useful thing starts here</h3><p>Describe an idea or drop in a file to create your first workspace.</p></div></div>
+          <section id="code-result" class="code-result hidden">
+            <div class="code-result-head"><div><div class="eyebrow"><span class="eyebrow-line"></span>GENERATED SOURCE PROJECT</div><h2 id="code-title"></h2><p id="code-summary"></p></div><a id="download-project" class="download-project" href="#">Download ZIP ↓</a></div>
+            <div class="code-workspace"><div id="code-files" class="code-files" aria-label="Generated project files"></div><pre class="code-preview"><code id="code-preview">Select a file to inspect its generated source.</code></pre></div>
+            <p class="code-safety-note">Source preview only · Generated code is not executed on the UNFOLD server.</p>
+          </section>
           <div class="canvas-footnote" id="canvas-footnote"><span class="footnote-icon">✳</span> UNFOLD creates structured interfaces. It does not execute model-generated code.</div>
         </section>
 
         <aside class="builder-panel">
           <div class="panel-top"><div class="panel-icon">✳</div><div><h2>Materialize</h2><p>Describe what should exist.</p></div></div>
+          <div class="mode-tabs" role="tablist" aria-label="Creation mode">
+            <button class="mode-tab active" id="mode-workspace" type="button" role="tab" aria-selected="true">Interactive tool</button>
+            <button class="mode-tab" id="mode-code" type="button" role="tab" aria-selected="false">Code project</button>
+          </div>
           <form id="materialize-form">
             <label class="field-label" for="prompt-input">YOUR IDEA</label>
             <textarea id="prompt-input" maxlength="2400" placeholder="A tool that helps me plan a small product launch, organise tasks, and see what's next..." rows="5"></textarea>
@@ -66,7 +76,20 @@
             <button class="primary-button" id="create-button" type="submit"><span>✳</span> Create workspace <span class="button-arrow">→</span></button>
             <p class="panel-disclaimer">Your source is used to create this workspace. Files are processed in memory.</p>
           </form>
-          <div class="panel-divider"></div>
+          <form id="project-form" class="hidden">
+            <label class="field-label" for="project-stack">PROJECT TYPE</label>
+            <select id="project-stack" class="project-stack">
+              <option>Vanilla HTML, CSS and JavaScript</option>
+              <option>React and Vite</option>
+              <option>Python and FastAPI</option>
+              <option>Python CLI tool</option>
+            </select>
+            <label class="field-label" for="project-prompt">WHAT SHOULD THE SOFTWARE DO?</label>
+            <textarea id="project-prompt" maxlength="5000" rows="7" placeholder="Describe the app, its screens, behaviour, data and important edge cases..."></textarea>
+            <button class="primary-button" id="generate-code-button" type="submit"><span>⌘</span> Generate code project <span class="button-arrow">→</span></button>
+            <p class="panel-disclaimer">Uses Qwen3-Coder-Next. Generated source is validated and downloaded as ZIP; UNFOLD does not execute it.</p>
+          </form>
+          <div class="panel-divider" id="panel-divider"></div>
           <div class="refine-area" id="refine-area">
             <div class="refine-heading"><span class="refine-icon">↗</span><div><h3>Keep shaping it</h3><p>Refine the open workspace with another instruction.</p></div></div>
             <form id="refine-form"><textarea id="refine-input" rows="3" maxlength="1200" placeholder="Add a section for risks, simplify the layout, or change the checklist..."></textarea><button class="secondary-button" id="refine-button" type="submit" disabled>Apply refinement <span>→</span></button></form>

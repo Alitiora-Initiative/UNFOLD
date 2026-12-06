@@ -1,4 +1,4 @@
-const state = { current: null, apps: [] };
+const state = { current: null, currentProject: null, apps: [], mode: "workspace", searchTimer: null };
 const $ = (id) => document.getElementById(id);
 
 function make(tag, className, text) {
@@ -88,6 +88,8 @@ function renderBlock(block) {
 }
 
 function renderWorkspace(record) {
+  state.currentProject = null;
+  $("code-result").classList.add("hidden");
   state.current = record;
   $("canvas-intro").classList.add("hidden");
   $("result-header").classList.remove("hidden");
@@ -104,15 +106,15 @@ function renderWorkspace(record) {
   renderSaved();
 }
 
-function renderSaved() {
+function renderSaved(items = state.apps) {
   const list = $("saved-list");
   list.replaceChildren();
-  $("saved-count").textContent = String(state.apps.length);
-  if (!state.apps.length) {
+  $("saved-count").textContent = String(items.length);
+  if (!items.length) {
     list.append(make("p", "empty-saved", "Your creations will appear here."));
     return;
   }
-  state.apps.forEach((record) => {
+  items.forEach((record) => {
     const button = make("button", "saved-item" + (state.current && state.current.id === record.id ? " selected" : ""));
     button.type = "button";
     button.append(make("span", "saved-item-mark", "✳"), make("span", "saved-item-name", record.title));
@@ -215,6 +217,8 @@ function exportWorkspace() {
 
 function resetWorkspace() {
   state.current = null;
+  state.currentProject = null;
+  $("code-result").classList.add("hidden");
   $("canvas-intro").classList.remove("hidden");
   $("result-header").classList.add("hidden");
   $("app-canvas").classList.add("hidden");
@@ -226,6 +230,13 @@ function resetWorkspace() {
 }
 
 $("materialize-form").addEventListener("submit", createWorkspace);
+$("project-form").addEventListener("submit", createCodeProject);
+$("mode-workspace").addEventListener("click", () => setMode("workspace"));
+$("mode-code").addEventListener("click", () => setMode("code"));
+$("saved-search").addEventListener("input", () => {
+  clearTimeout(state.searchTimer);
+  state.searchTimer = setTimeout(searchSaved, 280);
+});
 $("refine-form").addEventListener("submit", refineWorkspace);
 $("export-button").addEventListener("click", exportWorkspace);
 $("new-workspace").addEventListener("click", resetWorkspace);
@@ -259,4 +270,85 @@ document.querySelectorAll(".example-chip").forEach((button) => {
   });
 });
 
+setMode("workspace");
 Promise.all([loadConfig(), loadSaved()]).catch((error) => toast(error.message));
+
+
+function setMode(mode) {
+  state.mode = mode;
+  const workspaceMode = mode === "workspace";
+  $("mode-workspace").classList.toggle("active", workspaceMode);
+  $("mode-code").classList.toggle("active", !workspaceMode);
+  $("mode-workspace").setAttribute("aria-selected", String(workspaceMode));
+  $("mode-code").setAttribute("aria-selected", String(!workspaceMode));
+  $("materialize-form").classList.toggle("hidden", !workspaceMode);
+  $("project-form").classList.toggle("hidden", workspaceMode);
+  $("refine-area").classList.toggle("hidden", !workspaceMode);
+  $("panel-divider").classList.toggle("hidden", !workspaceMode);
+}
+
+function renderCodeProject(record) {
+  state.current = null;
+  state.currentProject = record;
+  $("canvas-intro").classList.add("hidden");
+  $("result-header").classList.add("hidden");
+  $("app-canvas").classList.add("hidden");
+  $("code-result").classList.remove("hidden");
+  $("code-title").textContent = record.name;
+  $("code-summary").textContent = record.summary + " · " + record.stack;
+  $("breadcrumb-title").textContent = record.name;
+  $("download-project").href = "/api/projects/" + encodeURIComponent(record.id) + "/download";
+  const fileList = $("code-files");
+  fileList.replaceChildren();
+  const preview = $("code-preview");
+  const files = record.files || [];
+  files.forEach((file, index) => {
+    const button = make("button", "code-file" + (index === 0 ? " selected" : ""), file.path);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      fileList.querySelectorAll(".code-file").forEach((item) => item.classList.remove("selected"));
+      button.classList.add("selected");
+      preview.textContent = file.content;
+    });
+    fileList.append(button);
+  });
+  preview.textContent = files.length ? files[0].content : "No files were returned.";
+}
+
+async function createCodeProject(event) {
+  event.preventDefault();
+  const prompt = $("project-prompt").value.trim();
+  const stack = $("project-stack").value;
+  if (prompt.length < 8) return toast("Describe what the software should do in a little more detail.");
+  const button = $("generate-code-button");
+  button.disabled = true;
+  button.firstChild.textContent = "Generating…";
+  try {
+    const record = await api("/api/projects/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, stack })
+    });
+    renderCodeProject(record);
+    toast("Code project generated. Review its files before using them.");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.firstChild.textContent = "⌘";
+  }
+}
+
+async function searchSaved() {
+  const query = $("saved-search").value.trim();
+  if (!query) return renderSaved();
+  try {
+    const result = await api("/api/search?q=" + encodeURIComponent(query));
+    renderSaved(result.items || []);
+    $("saved-search").title = result.mode === "semantic"
+      ? "Semantic search using " + (result.model || "Hugging Face embeddings")
+      : "Keyword search (Hugging Face embeddings unavailable)";
+  } catch (error) {
+    toast(error.message);
+  }
+}

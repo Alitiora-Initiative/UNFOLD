@@ -129,3 +129,67 @@ def test_huggingface_configuration_never_returns_the_token(tmp_path, monkeypatch
     assert config["huggingface_configured"] is True
     assert config["model"] == "deepseek-ai/DeepSeek-V4.1-Flash:cheapest"
     assert "hf_test_secret_do_not_expose" not in str(config)
+
+
+def test_keyword_search_finds_saved_workspace(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    created = client.post(
+        "/api/materialize", data={"prompt": "Create a weekly habit tracker"}
+    ).json()
+    result = client.get("/api/search", params={"q": "habit tracker"})
+    assert result.status_code == 200
+    assert result.json()["mode"] == "keyword"
+    assert result.json()["items"][0]["id"] == created["id"]
+
+
+def test_code_project_requires_huggingface_token(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    response = client.post(
+        "/api/projects/generate",
+        json={"prompt": "Build a small calculator with keyboard support"},
+    )
+    assert response.status_code == 503
+    assert "HF_TOKEN" in response.json()["detail"]
+
+
+def test_code_project_path_validation_rejects_traversal():
+    from app.project_schema import ProjectFile
+    try:
+        ProjectFile(path="../escape.py", content="print('bad')")
+        assert False, "path traversal must be rejected"
+    except ValueError:
+        pass
+
+
+def test_generated_code_project_zip_download(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from app import project_engine
+    from app.project_schema import CodeProjectDocument, ProjectFile
+
+    client = make_client(tmp_path, monkeypatch)
+
+    async def fake_generate(prompt, stack):
+        return CodeProjectDocument(
+            name="Tiny Calculator",
+            summary="A basic calculator project.",
+            stack=stack,
+            files=[
+                ProjectFile(path="index.html", content="<h1>Calculator</h1>"),
+                ProjectFile(path="app.js", content="console.log('ready');"),
+            ],
+        )
+
+    monkeypatch.setattr(project_engine, "generate_project", fake_generate)
+    created = client.post(
+        "/api/projects/generate",
+        json={"prompt": "Build a basic calculator", "stack": "Vanilla HTML, CSS and JavaScript"},
+    )
+    assert created.status_code == 200
+    record = created.json()
+    assert len(record["files"]) == 2
+    downloaded = client.get("/api/projects/" + record["id"] + "/download")
+    assert downloaded.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(downloaded.content)) as archive:
+        assert set(archive.namelist()) == {"index.html", "app.js"}
