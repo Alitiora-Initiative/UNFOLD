@@ -199,6 +199,30 @@ async def refine_app(
     return result
 
 
+@app.get("/api/apps/{app_id}/versions")
+def list_app_versions(
+    app_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if storage.get_app(app_id, owner_id=owner_id) is None:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    return {"items": storage.list_app_versions(app_id, owner_id=owner_id)}
+
+
+@app.post("/api/apps/{app_id}/restore/{version_number}")
+def restore_app_version(
+    app_id: str,
+    version_number: int,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if version_number < 1:
+        raise HTTPException(status_code=422, detail="Version number must be positive.")
+    restored = storage.restore_app_version(app_id, version_number, owner_id=owner_id)
+    if restored is None:
+        raise HTTPException(status_code=404, detail="Workspace or version not found.")
+    return restored
+
+
 @app.delete("/api/apps/{app_id}")
 def delete_app(app_id: str, owner_id: str = Depends(auth.current_owner_id)) -> dict:
     if not storage.delete_app(app_id, owner_id=owner_id):
