@@ -10,7 +10,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["all"],
+    "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "A modular software creation and engineering environment",
     "longDescription": "UNFOLD is a standalone software environment for creating, inspecting, testing and improving software projects.",
