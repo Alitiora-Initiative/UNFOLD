@@ -209,3 +209,22 @@ textarea::placeholder { color: #656579; }
 .auth-forgot:hover { color: #e1d8ff; }
 .auth-recovery { margin-top: 18px; }
 .auth-recovery .auth-primary { margin-top: 12px; }
+
+
+/* Code Studio project iteration and immutable history */
+.code-tools { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(220px, .8fr); gap: 14px; margin-top: 18px; }
+.code-refine-form, .code-version-panel { min-width: 0; border: 1px solid var(--line); border-radius: 11px; background: #11111b; padding: 14px; }
+.code-tool-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.code-tool-heading .eyebrow { font-size: 8px; }
+.code-version-label { color: #c8bafa; font: 10px "DM Mono", monospace; }
+.code-versions { display: flex; flex-direction: column; gap: 7px; max-height: 230px; overflow: auto; }
+.code-version-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 8px; background: #151521; padding: 9px; }
+.code-version-info { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.code-version-info strong { color: #e5e1f5; font: 10px "DM Mono", monospace; }
+.code-version-info span, .code-version-info small { color: #858399; font-size: 8px; overflow-wrap: anywhere; }
+.code-version-restore { flex: none; border: 1px solid #524a6c; border-radius: 6px; padding: 6px 8px; background: #211c2e; color: #dcd4f5; font-size: 9px; }
+.code-version-restore:disabled { opacity: .45; cursor: default; }
+.code-version-empty { color: #7d7b90; font-size: 9px; }
+@media (max-width: 1050px) {
+  .code-tools { grid-template-columns: 1fr; }
+}
