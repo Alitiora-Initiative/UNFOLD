@@ -29,6 +29,8 @@ jobs:
         run: python -m compileall -q app tests scripts
       - name: Check browser JavaScript syntax
         run: node --check static/app.js
+      - name: Check local llama.cpp launcher syntax
+        run: bash -n scripts/start-qwen4.sh
       - name: Smoke-test Hugging Face inference on pushes
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[hf-smoke]')
         env:
