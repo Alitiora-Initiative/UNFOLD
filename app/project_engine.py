@@ -3,6 +3,7 @@ import json
 
 from app import llm_client
 from app.project_schema import CodeProjectDocument
+from app.project_quality import validate_project_document
 
 
 class ProjectGenerationError(RuntimeError):
@@ -23,7 +24,7 @@ def _system_prompt() -> str:
         "placeholder pages, or pretend integrations. Where a real credential, account, "
         "or external service is required, implement the real integration and document "
         "the exact environment configuration; never invent credentials or claim it "
-        "has been connected. Include a concise README and meaningful tests or a "
+        "has been connected. Include a root README.md and at least one meaningful automated test file or a "
         "repeatable verification script. Test fixtures must be labelled and isolated "
         "from production. Do not include secrets, private keys, or personal data. "
         "Do not generate malware, credential theft, covert access, destructive "
@@ -76,7 +77,14 @@ async def generate_project(prompt: str, stack: str) -> CodeProjectDocument:
             response_schema=CodeProjectDocument.model_json_schema(),
             timeout_seconds=300.0,
         )
-        return CodeProjectDocument.model_validate(_parse_json(content))
+        document = CodeProjectDocument.model_validate(_parse_json(content))
+        issues = validate_project_document(document)
+        if issues:
+            raise ProjectGenerationError(
+                "Generated project failed static quality checks: " + "; ".join(issues[:6]),
+                status_code=422,
+            )
+        return document
     except llm_client.ModelGatewayError as exc:
         raise ProjectGenerationError(str(exc), status_code=exc.status_code) from exc
     except ValueError as exc:
