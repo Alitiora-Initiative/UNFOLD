@@ -1,7 +1,8 @@
 # Build the existing FastAPI application as a local desktop sidecar.
+import os
 from PyInstaller.utils.hooks import collect_submodules
 
-project_root = "."
+project_root = os.path.abspath(os.path.join(SPECPATH, "../.."))
 hidden = collect_submodules("app") + collect_submodules("mcp")
 hidden += collect_submodules("uvicorn") + collect_submodules("jwt")
 analysis = Analysis(
