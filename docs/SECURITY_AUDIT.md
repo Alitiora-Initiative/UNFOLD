@@ -166,13 +166,15 @@ or secure auto-update channel is available at this phase.
 
 The native host generates a new random 256-bit token for each application
 launch. It passes the token to the local Python sidecar through its process
-environment and injects it into the first-party webview before application
-scripts execute. The UI sends it in the X-UNFOLD-Local-Token request header.
+environment and installs a native fetch bridge before first-party scripts
+execute. The bridge keeps the token in a closure and attaches it only to
+same-origin /api/ requests using the X-UNFOLD-Local-Token header. It is not
+exposed as a window property.
 The API validates the exact 127.0.0.1 host/port and, when present, the Origin.
 The token is not written to a URL or command-line argument.
 
 This is a meaningful local-process boundary, not a claim of complete protection
 against malware running as the same OS user or a compromised same-origin UI.
-The token exists in webview memory; a same-origin script compromise could use
-it. A hardened native IPC channel, CSP review, OS credential-store integration,
+A same-origin script compromise could still issue authenticated API requests
+through the fetch bridge. A hardened native IPC channel, CSP review, OS credential-store integration,
 encrypted local database and platform security tests remain required.
