@@ -1,0 +1,34 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def test_auth_and_restricted_preview_controls_are_present():
+    client = TestClient(app)
+    html = client.get("/").text
+    javascript = client.get("/static/app.js").text
+
+    assert 'id="auth-signin"' in html
+    assert 'id="auth-signup"' in html
+    assert 'id="auth-google"' in html
+    assert 'id="auth-forgot"' in html
+    assert 'id="auth-update-password"' in html
+    assert 'sandbox="allow-scripts"' in html
+    assert "allow-same-origin" not in html
+    assert "resetPasswordForEmail" in javascript
+    assert "PASSWORD_RECOVERY" in javascript
+    assert "updateUser({ password })" in javascript
+    assert "refreshSession()" in javascript
+
+
+def test_code_studio_version_history_and_preview_are_present():
+    client = TestClient(app)
+    html = client.get("/").text
+    javascript = client.get("/static/app.js").text
+
+    assert 'id="code-refine-form"' in html
+    assert 'id="code-versions"' in html
+    assert 'id="preview-project-button"' in html
+    assert "createSandboxPreview" in javascript
+    assert "connect-src 'none'" in javascript
+    assert "restoreCodeProjectVersion" in javascript
