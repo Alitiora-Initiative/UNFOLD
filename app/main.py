@@ -6,11 +6,11 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import auth, embedding_engine, engine, llm_client, project_engine, storage
+from app import auth, embedding_engine, engine, llm_client, project_engine, rate_limit, storage
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
 from app.schema import AppDocument, RefineRequest
@@ -71,6 +71,17 @@ async def models_health() -> dict:
     return await llm_client.check_health()
 
 
+def enforce_request_limit(owner_id: str, action: str, request: Request) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = rate_limit.check_user_request(owner_id, action, client_ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit reached. Please wait before trying again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 @app.get("/api/apps")
 def list_apps(owner_id: str = Depends(auth.current_owner_id)) -> dict:
     return {"items": storage.list_apps(owner_id)}
@@ -94,10 +105,12 @@ def _image_mime(suffix: str, content: bytes) -> str | None:
 
 @app.post("/api/materialize")
 async def materialize(
+    request: Request,
     prompt: str = Form(default=""),
     file: UploadFile | None = File(default=None),
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
+    enforce_request_limit(owner_id, "materialize", request)
     prompt = prompt.strip()
     if len(prompt) > 2400:
         raise HTTPException(status_code=422, detail="Prompt is longer than 2,400 characters.")
@@ -182,19 +195,23 @@ def delete_app(app_id: str, owner_id: str = Depends(auth.current_owner_id)) -> d
 
 @app.get("/api/search")
 async def search_saved_apps(
+    request: Request,
     q: str = Query(min_length=1, max_length=200),
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
+    enforce_request_limit(owner_id, "search", request)
     return await embedding_engine.search_apps(q.strip(), owner_id=owner_id)
 
 
 @app.post("/api/projects/generate")
 async def generate_code_project(
-    request: CodeProjectRequest,
+    request: Request,
+    body: CodeProjectRequest,
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
+    enforce_request_limit(owner_id, "code_generate", request)
     try:
-        document = await project_engine.generate_project(request.prompt, request.stack)
+        document = await project_engine.generate_project(body.prompt, body.stack)
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return storage.store_code_project(document, owner_id=owner_id)
@@ -220,9 +237,11 @@ def download_code_project(
 @app.post("/api/projects/{project_id}/refine")
 async def refine_code_project(
     project_id: str,
-    request: CodeProjectRefineRequest,
+    body: CodeProjectRefineRequest,
+    request: Request,
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
+    enforce_request_limit(owner_id, "code_refine", request)
     record = storage.get_code_project(project_id, owner_id=owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Code project not found.")
@@ -233,7 +252,7 @@ async def refine_code_project(
         files=record["files"],
     )
     try:
-        document = await project_engine.refine_project(current, request.prompt)
+        document = await project_engine.refine_project(current, body.prompt)
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     updated = storage.update_code_project(project_id, document, owner_id=owner_id)
