@@ -43,3 +43,14 @@ def test_mcp_gateway_rejects_http_resource_url(monkeypatch):
     monkeypatch.setenv("UNFOLD_MCP_RESOURCE_URL", "http://unfold.example/mcp")
     with pytest.raises(RuntimeError, match="HTTPS"):
         agent_gateway.build_server()
+
+
+def test_configured_mcp_gateway_builds_streamable_http_application(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("UNFOLD_MCP_RESOURCE_URL", "https://unfold.example/mcp")
+    built = agent_gateway.build_server()
+    assert built is not None
+    server, asgi_app = built
+    assert server.name == "UNFOLD Agent Gateway"
+    assert asgi_app is not None
