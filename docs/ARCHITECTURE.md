@@ -37,7 +37,7 @@ Hosted mode calls the base Qwen4 model through an explicitly selected Hugging Fa
 
 ## Rate limiting
 
-The application includes a lock-protected, in-process sliding-window limiter keyed by action, authenticated owner and client IP. It protects model-cost endpoints before inference. This limit is per process and resets on process restart. Multi-worker/multi-instance deployment must replace or augment it with a shared Redis-backed store.
+The application includes an atomic Redis sorted-set/Lua sliding-window limiter keyed by action, authenticated owner and client IP when REDIS_URL is configured. The Redis key contains a SHA-256 digest rather than raw account/IP information. Redis access runs in a worker thread so request event loops are not blocked. If Redis is not configured, a bounded lock-protected in-process limiter is used. A configured Redis outage fails closed with HTTP 503; it does not silently switch to weaker local quotas. Production still needs an actual provisioned Redis service and monthly per-user budget enforcement.
 
 ## Integrity and failure rules
 
