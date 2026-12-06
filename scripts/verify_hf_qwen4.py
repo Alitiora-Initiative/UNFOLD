@@ -33,7 +33,20 @@ def main() -> int:
         with urllib.request.urlopen(request, timeout=180) as response:
             body = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        print(f"HF Qwen4 smoke test failed: HTTP {exc.code}. Check Inference permissions, provider availability and credits.")
+        detail = ""
+        try:
+            error_body = json.loads(exc.read(4096).decode("utf-8", errors="replace"))
+            error_value = error_body.get("error") if isinstance(error_body, dict) else None
+            if isinstance(error_value, dict):
+                error_value = error_value.get("message")
+            if isinstance(error_value, str):
+                detail = " " + error_value[:240]
+        except (ValueError, OSError):
+            pass
+        if exc.code == 402:
+            print("HF Qwen4 inference smoke test is blocked by provider billing/credits (HTTP 402)." + detail)
+        else:
+            print(f"HF Qwen4 inference smoke test failed: HTTP {exc.code}." + detail)
         return 1
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         print(f"HF Qwen4 smoke test failed: {type(exc).__name__}.")
