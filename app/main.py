@@ -1,4 +1,5 @@
 """FastAPI application and HTTP API for UNFOLD."""
+import asyncio
 import base64
 import io
 import re
@@ -71,9 +72,21 @@ async def models_health() -> dict:
     return await llm_client.check_health()
 
 
-def enforce_request_limit(owner_id: str, action: str, request: Request) -> None:
+async def enforce_request_limit(owner_id: str, action: str, request: Request) -> None:
     client_ip = request.client.host if request.client else "unknown"
-    allowed, retry_after = rate_limit.check_user_request(owner_id, action, client_ip)
+    try:
+        allowed, retry_after = await asyncio.to_thread(
+            rate_limit.check_user_request,
+            owner_id,
+            action,
+            client_ip,
+        )
+    except rate_limit.RateLimitBackendUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The configured shared request-limiter is unavailable. Please retry shortly.",
+            headers={"Retry-After": "5"},
+        ) from exc
     if not allowed:
         raise HTTPException(
             status_code=429,
@@ -110,7 +123,7 @@ async def materialize(
     file: UploadFile | None = File(default=None),
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
-    enforce_request_limit(owner_id, "materialize", request)
+    await enforce_request_limit(owner_id, "materialize", request)
     prompt = prompt.strip()
     if len(prompt) > 2400:
         raise HTTPException(status_code=422, detail="Prompt is longer than 2,400 characters.")
@@ -199,7 +212,7 @@ async def search_saved_apps(
     q: str = Query(min_length=1, max_length=200),
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
-    enforce_request_limit(owner_id, "search", request)
+    await enforce_request_limit(owner_id, "search", request)
     return await embedding_engine.search_apps(q.strip(), owner_id=owner_id)
 
 
@@ -225,7 +238,7 @@ async def generate_code_project(
     body: CodeProjectRequest,
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
-    enforce_request_limit(owner_id, "code_generate", request)
+    await enforce_request_limit(owner_id, "code_generate", request)
     try:
         document = await project_engine.generate_project(body.prompt, body.stack)
     except project_engine.ProjectGenerationError as exc:
@@ -267,7 +280,7 @@ async def refine_code_project(
     request: Request,
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
-    enforce_request_limit(owner_id, "code_refine", request)
+    await enforce_request_limit(owner_id, "code_refine", request)
     record = storage.get_code_project(project_id, owner_id=owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Code project not found.")
