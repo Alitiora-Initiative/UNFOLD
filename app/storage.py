@@ -1,4 +1,4 @@
-"""SQLite persistence with owner-scoped access for user data."""
+"""SQLite persistence with owner-scoped access and versioned source projects."""
 import json
 import os
 import sqlite3
@@ -50,11 +50,43 @@ def _connect() -> sqlite3.Connection:
     )
     _ensure_column(connection, "applications", "owner_id", "TEXT NOT NULL DEFAULT 'local'")
     _ensure_column(connection, "code_projects", "owner_id", "TEXT NOT NULL DEFAULT 'local'")
+    _ensure_column(connection, "code_projects", "version_number", "INTEGER NOT NULL DEFAULT 1")
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_applications_owner_updated ON applications(owner_id, updated_at DESC)"
     )
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_code_projects_owner_created ON code_projects(owner_id, created_at DESC)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS project_versions (
+            project_id TEXT NOT NULL,
+            owner_id TEXT NOT NULL,
+            version_number INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            stack TEXT NOT NULL,
+            files_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            restored_from INTEGER,
+            PRIMARY KEY (project_id, owner_id, version_number)
+        )
+        """
+    )
+    # Preserve a snapshot for every project that existed before version history.
+    connection.execute(
+        """
+        INSERT OR IGNORE INTO project_versions
+        (project_id, owner_id, version_number, name, summary, stack, files_json, created_at)
+        SELECT id, owner_id, version_number, name, summary, stack, files_json, created_at
+        FROM code_projects
+        """
+    )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_project_versions_owner
+        ON project_versions(owner_id, project_id, version_number DESC)
+        """
     )
     connection.execute(
         """
@@ -149,25 +181,11 @@ def delete_app(app_id: str, owner_id: str = "local") -> bool:
     return cursor.rowcount > 0
 
 
-def store_code_project(document: CodeProjectDocument, owner_id: str = "local") -> dict:
-    now = datetime.now(timezone.utc).isoformat()
-    project_id = str(uuid4())
-    payload = [item.model_dump(mode="json") for item in document.files]
-    with _connect() as connection:
-        connection.execute(
-            """
-            INSERT INTO code_projects
-            (id, name, summary, stack, files_json, created_at, owner_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (project_id, document.name, document.summary, document.stack,
-             json.dumps(payload, ensure_ascii=False), now, owner_id),
-        )
-        row = connection.execute(
-            "SELECT * FROM code_projects WHERE id = ? AND owner_id = ?",
-            (project_id, owner_id),
-        ).fetchone()
-    return _to_project_record(row)
+def _project_files_json(document: CodeProjectDocument) -> str:
+    return json.dumps(
+        [item.model_dump(mode="json") for item in document.files],
+        ensure_ascii=False,
+    )
 
 
 def _to_project_record(row: sqlite3.Row) -> dict:
@@ -178,7 +196,65 @@ def _to_project_record(row: sqlite3.Row) -> dict:
         "stack": row["stack"],
         "files": json.loads(row["files_json"]),
         "created_at": row["created_at"],
+        "version_number": row["version_number"],
     }
+
+
+def _insert_project_version(
+    connection: sqlite3.Connection,
+    *,
+    project_id: str,
+    owner_id: str,
+    version_number: int,
+    name: str,
+    summary: str,
+    stack: str,
+    files_json: str,
+    created_at: str,
+    restored_from: int | None = None,
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO project_versions
+        (project_id, owner_id, version_number, name, summary, stack, files_json, created_at, restored_from)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            project_id, owner_id, version_number, name, summary, stack,
+            files_json, created_at, restored_from,
+        ),
+    )
+
+
+def store_code_project(document: CodeProjectDocument, owner_id: str = "local") -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    project_id = str(uuid4())
+    payload = _project_files_json(document)
+    with _connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO code_projects
+            (id, name, summary, stack, files_json, created_at, owner_id, version_number)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+            """,
+            (project_id, document.name, document.summary, document.stack, payload, now, owner_id),
+        )
+        _insert_project_version(
+            connection,
+            project_id=project_id,
+            owner_id=owner_id,
+            version_number=1,
+            name=document.name,
+            summary=document.summary,
+            stack=document.stack,
+            files_json=payload,
+            created_at=now,
+        )
+        row = connection.execute(
+            "SELECT * FROM code_projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        ).fetchone()
+    return _to_project_record(row)
 
 
 def get_code_project(project_id: str, owner_id: str = "local") -> dict | None:
@@ -188,6 +264,128 @@ def get_code_project(project_id: str, owner_id: str = "local") -> dict | None:
             (project_id, owner_id),
         ).fetchone()
     return _to_project_record(row) if row else None
+
+
+def update_code_project(
+    project_id: str,
+    document: CodeProjectDocument,
+    owner_id: str = "local",
+) -> dict | None:
+    now = datetime.now(timezone.utc).isoformat()
+    payload = _project_files_json(document)
+    with _connect() as connection:
+        current = connection.execute(
+            "SELECT version_number FROM code_projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        ).fetchone()
+        if current is None:
+            return None
+        next_version = int(current["version_number"]) + 1
+        connection.execute(
+            """
+            UPDATE code_projects
+            SET name = ?, summary = ?, stack = ?, files_json = ?, version_number = ?
+            WHERE id = ? AND owner_id = ?
+            """,
+            (
+                document.name, document.summary, document.stack, payload,
+                next_version, project_id, owner_id,
+            ),
+        )
+        _insert_project_version(
+            connection,
+            project_id=project_id,
+            owner_id=owner_id,
+            version_number=next_version,
+            name=document.name,
+            summary=document.summary,
+            stack=document.stack,
+            files_json=payload,
+            created_at=now,
+        )
+        row = connection.execute(
+            "SELECT * FROM code_projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        ).fetchone()
+    return _to_project_record(row)
+
+
+def list_code_project_versions(project_id: str, owner_id: str = "local") -> list[dict]:
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT version_number, name, summary, stack, created_at, restored_from,
+                   length(files_json) AS source_bytes
+            FROM project_versions
+            WHERE project_id = ? AND owner_id = ?
+            ORDER BY version_number DESC
+            """,
+            (project_id, owner_id),
+        ).fetchall()
+    return [
+        {
+            "version_number": row["version_number"],
+            "name": row["name"],
+            "summary": row["summary"],
+            "stack": row["stack"],
+            "created_at": row["created_at"],
+            "restored_from": row["restored_from"],
+            "source_bytes": row["source_bytes"],
+        }
+        for row in rows
+    ]
+
+
+def restore_code_project_version(
+    project_id: str,
+    version_number: int,
+    owner_id: str = "local",
+) -> dict | None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as connection:
+        current = connection.execute(
+            "SELECT version_number FROM code_projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        ).fetchone()
+        target = connection.execute(
+            """
+            SELECT * FROM project_versions
+            WHERE project_id = ? AND owner_id = ? AND version_number = ?
+            """,
+            (project_id, owner_id, version_number),
+        ).fetchone()
+        if current is None or target is None:
+            return None
+
+        next_version = int(current["version_number"]) + 1
+        connection.execute(
+            """
+            UPDATE code_projects
+            SET name = ?, summary = ?, stack = ?, files_json = ?, version_number = ?
+            WHERE id = ? AND owner_id = ?
+            """,
+            (
+                target["name"], target["summary"], target["stack"],
+                target["files_json"], next_version, project_id, owner_id,
+            ),
+        )
+        _insert_project_version(
+            connection,
+            project_id=project_id,
+            owner_id=owner_id,
+            version_number=next_version,
+            name=target["name"],
+            summary=target["summary"],
+            stack=target["stack"],
+            files_json=target["files_json"],
+            created_at=now,
+            restored_from=version_number,
+        )
+        row = connection.execute(
+            "SELECT * FROM code_projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        ).fetchone()
+    return _to_project_record(row)
 
 
 def get_cached_embedding(content_hash: str) -> list[float] | None:
