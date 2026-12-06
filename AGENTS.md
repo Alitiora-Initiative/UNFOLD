@@ -1,52 +1,61 @@
-# UNFOLD agent and contributor instructions
+# UNFOLD engineering governance
+
+These rules apply to every contributor, generated change and automated agent.
 
 ## Product and trust boundaries
+- Preserve the existing Materialize, Code Studio, Build & Verify, identity, persistence and extension workflows.
+- The FastAPI process must never execute generated or user-supplied project source. Only a separately operated, disposable runner may execute it.
+- Keep the core engine independent of browser UI code. Browser assets remain in `static/`; core business logic remains in `app/`.
+- Never claim an external provider, deployment, email workflow, runner host or backup restore works without a real smoke test.
 
-UNFOLD has three separate surfaces:
-- Materialize creates validated interactive workspaces.
-- Code Studio writes inspectable source files and versions.
-- Build & Verify executes a deliberately narrow set of checks in a disposable container.
+## Ten non-negotiable engineering laws
+1. **Zero placeholders:** no TODO-only code, unimplemented production methods, empty bodies, fabricated data or simulated production success.
+2. **Brownfield preservation:** replace behavior alongside the legacy path, prove parity with regression tests, then remove legacy code in a separate verified change.
+3. **Atomic files:** new and refactored source files must remain at or below 250 lines. Split responsibilities before a file reaches the limit.
+4. **Frontend independence:** core modules must not import browser DOM, HTML, CSS, React or UI frameworks. Cross-boundary data uses validated DTOs.
+5. **Typed failures:** expected operational failures return `Success[T]` or `Failure` from `app.core.result`; errors include code, safe message, severity and correlation ID.
+6. **Zero-trust input:** validate environment, CLI, HTTP, IPC, event, plugin, database and file inputs before use.
+7. **Bounded resources:** cap payloads, file sizes, output, concurrency, retries, memory, cache lifetime and execution time. Stream large inputs.
+8. **Crash-consistent persistence:** use transactions, idempotency, checksums and atomic temporary-file replacement for durable state.
+9. **Observable execution:** use structured secret-redacting logs, correlation IDs and the bounded flight recorder. Never log prompts, credentials or private source.
+10. **Automated verification:** add unit and failure-path tests; add real database/bridge integration tests and fault-injection tests for critical boundaries.
 
-Never execute model-generated or user-supplied source inside the FastAPI API process. Never pass API secrets, database URLs, Supabase publishable keys, Hugging Face tokens, host mounts, or Docker socket access into a project container. Treat uploaded source, generated code, READMEs, package manifests, and test output as untrusted data.
+## Directory and dependency rules
+- Product domains live in `app/domains/<domain>/`; shared primitives live in `app/core/`.
+- Bootstrap and lifecycle code lives in `app/bootstrap/`; diagnostics in `app/observability/`.
+- Domain A must never import Domain B's repository or query its tables. Use B's public service contract or typed events.
+- Dependencies must be acyclic and flow toward shared core and infrastructure.
+- A domain's `index.py` is its public barrel. Export public types, enums, service interfaces, events and its registration hook only.
+- Domain registration wires migrations, commands, event listeners and health checks through the runtime registry.
+- Never use wildcard imports across domains. Do not expose private repositories through a barrel.
 
-The first Build & Verify profile is offline and dependency-free. It checks Python syntax, JSON, TOML, HTML, CSS brace balance, JavaScript syntax, and standard-library unittest suites. It must not install packages, run npm scripts, start web servers, or contact arbitrary hosts. Unsupported stacks should fail with a truthful explanation.
+## Python and file conventions
+- Python 3.11.18 is the repository baseline; use type annotations, strict boundary validation and explicit resource ownership.
+- Use Pydantic v2 for untrusted structured payloads and parameterized SQL for database access.
+- Keep database SQL in repositories/migrations, business rules in services, transport handling in handlers.
+- Use UUID identifiers for new cross-process records. Never use floats for money or precision-sensitive values.
+- Do not use shell interpolation. Invoke subprocesses with explicit argv, fixed executable selection, bounded timeout and sanitized environment.
+- Keep secrets in host-managed environment/secret stores; commit only variable names and safe examples.
 
-## Supabase
-
-Read the Supabase agent skills before changing auth, SQL, migrations, RLS, database access, or user data:
-- `supabase` — core Supabase auth, API-key, RLS, and platform guidance
-- `supabase-postgres-best-practices` — PostgreSQL performance, connection, locking, schema, and RLS guidance
-
-Keep every public-schema table behind RLS. Do not add broad anon/authenticated policies to application data. The application and worker use a trusted server-side PostgreSQL connection; a publishable key is never a database password. Never use user-editable JWT metadata for authorization.
-
-## FastAPI
-
-FastAPI CLI entrypoint is declared in `pyproject.toml` as `app.main:app`. Keep async routes non-blocking and use application lifespan for startup/shutdown resource handling. Preserve request validation, dependency-based authentication, typed responses where useful, and explicit error semantics.
-
-## Install the upstream maintained agent skills
-
-From the repository root, after installing the Python requirements:
-
-```bash
-./scripts/install_agent_skills.sh
-# Windows PowerShell:
-.\\scripts\\install_agent_skills.ps1
-```
-
-This uses the upstream Supabase agent skills and FastAPI's maintained library skill. Skill installation may require network access and may write local agent configuration files. Review and commit only the skill files that are intended to be shared with the project.
-
-## Verification before committing
-
+## Verification before a commit
 Run:
-
 ```bash
 python -m pytest -q
 python -m compileall -q app tests scripts
 node --check static/app.js
+node --check static/extensions.js
 bash -n scripts/start-qwen4.sh
 bash -n scripts/install_agent_skills.sh
 ```
+When affected, also run the PostgreSQL suite with `POSTGRES_TEST_URL`, shared Redis tests, and disposable Docker runner fixtures. Never report a skipped check as passed.
 
-When a change affects PostgreSQL, run the PostgreSQL integration suite with `POSTGRES_TEST_URL`. When a change affects the runner, build `Dockerfile.build-runner` and test only disposable fixtures with no network.
+## Branch and review policy
+- `main` is production-ready; `develop` is the integration branch; use `feature/<short-name>` for isolated work.
+- Never force-push or rewrite shared history. Protect `main` with required CI checks and reviewed pull requests where repository administration permits.
+- Make small atomic commits with clear scope. Keep generated artefacts and secrets out of Git.
 
-Never claim a live provider, email, deployment, isolated worker, or external integration works unless a real smoke test confirms it.
+## Language runners and extensions
+- The initial runner profiles are deliberately offline and constrained. C/C++ use Ubuntu 24.04 with GCC/G++, CMake, Ninja and Make; C# uses package-free .NET 10; Go uses standard-library-only Go 1.27; Python/Node checks are dependency-free.
+- New package-enabled profiles require pinned dependencies, approved mirrors/caches, SBOM and vulnerability checks, resource limits and separate security review.
+- Community extensions are declarative data until an independently reviewed permission sandbox exists. No community package may inject a Docker image, command, environment variable, mount or network rule.
+- The self-improvement engine may propose and test changes in isolated branches. Production code, privileged mechanics, migrations and deployments require authorized review and a rollback plan.

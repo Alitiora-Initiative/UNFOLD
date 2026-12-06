@@ -301,3 +301,25 @@ The initial .NET runner intentionally blocks unreviewed NuGet package downloads.
 ### Go 1.27 runner
 
 Code Studio supports offline Go 1.27 standard-library projects with a root `go.mod` file. The runner executes tests and builds with module downloads disabled; third-party packages are not downloaded by the first profile.
+
+
+## Developer domain scaffolding
+
+UNFOLD now includes a Python-native domain generator. From the repository root:
+
+```bash
+python scripts/generate-domain workspace_assets
+```
+
+The generator creates sixteen atomic Python modules for one new domain, plus the public `index.py` barrel, package initializer and domain README. It validates every generated Python file, rejects placeholder markers, enforces the 250-line ceiling and refuses to overwrite an existing package. Generated domains expose a registration hook for migrations, dispatcher commands, event listeners and health checks.
+
+Shared contracts are in `app/core/result.py` and `app/core/domain_event_bus.py`. The bootstrap layer includes startup preflight, bounded shutdown coordination and an optional parent-process watchdog. Diagnostics can be run with:
+
+```bash
+python scripts/system-doctor.py
+python scripts/run-supervised.py -- uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+The watchdog is an optional process supervisor, not a replacement for a deployment platform's tested service manager. Configure only one restart supervisor for each process. The in-process event bus is not durable messaging; use a transactional outbox for effects that must survive a crash.
+
+See [Phase 2 foundation](docs/PHASE2_FOUNDATION.md) and [engineering governance](AGENTS.md) for the current boundaries. The domain generator creates packages but does not automatically activate them until a runtime supplies migration, command, event and health registries.
