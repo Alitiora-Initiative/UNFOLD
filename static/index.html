@@ -81,7 +81,18 @@
           <section id="code-result" class="code-result hidden">
             <div class="code-result-head"><div><div class="eyebrow"><span class="eyebrow-line"></span>GENERATED SOURCE PROJECT</div><h2 id="code-title"></h2><p id="code-summary"></p></div><a id="download-project" class="download-project" href="#">Download ZIP ↓</a></div>
             <div class="code-workspace"><div id="code-files" class="code-files" aria-label="Generated project files"></div><pre class="code-preview"><code id="code-preview">Select a file to inspect its generated source.</code></pre></div>
-            <p class="code-safety-note">Source preview only · Generated code is not executed on the UNFOLD server.</p>
+            <div class="code-tools">
+              <form id="code-refine-form" class="code-refine-form">
+                <div class="code-tool-heading"><span class="eyebrow"><span class="eyebrow-line"></span>ITERATE ON THE PROJECT</span><span id="code-version-label" class="code-version-label">v1</span></div>
+                <textarea id="code-refine-input" maxlength="1500" rows="3" placeholder="Add a feature, repair a bug, improve validation, or update the tests..."></textarea>
+                <button class="secondary-button" id="code-refine-button" type="submit">Refine project <span>→</span></button>
+              </form>
+              <div class="code-version-panel">
+                <div class="code-tool-heading"><span class="eyebrow"><span class="eyebrow-line"></span>VERSION HISTORY</span></div>
+                <div id="code-versions" class="code-versions"><p class="code-version-empty">Project versions will appear here.</p></div>
+              </div>
+            </div>
+            <p class="code-safety-note">Source preview only · Generated code is not executed on the UNFOLD server. Static checks do not prove runtime correctness.</p>
           </section>
           <div class="canvas-footnote" id="canvas-footnote"><span class="footnote-icon">✳</span> UNFOLD creates structured interfaces. It does not execute model-generated code.</div>
         </section>
