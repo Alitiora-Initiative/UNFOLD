@@ -84,6 +84,10 @@
             <span class="result-category" id="result-category">Custom tool</span>
           </div>
           <div class="app-canvas hidden" id="app-canvas"><div class="canvas-empty"><div class="empty-orb">✳</div><h3>Your next useful thing starts here</h3><p>Describe an idea or drop in a file to create your first workspace.</p></div></div>
+          <section id="workspace-version-panel" class="workspace-version-panel hidden" aria-label="Workspace version history">
+            <div class="workspace-version-toolbar"><strong>WORKSPACE HISTORY</strong><span id="workspace-version-label">v1</span></div>
+            <div id="workspace-versions" class="workspace-versions"><p class="code-version-empty">Workspace versions will appear here.</p></div>
+          </section>
           <section id="code-result" class="code-result hidden">
             <div class="code-result-head"><div><div class="eyebrow"><span class="eyebrow-line"></span>GENERATED SOURCE PROJECT</div><h2 id="code-title"></h2><p id="code-summary"></p></div><div class="code-header-actions"><button id="delete-project-button" class="delete-project-button" type="button">Delete project</button><button id="preview-project-button" class="preview-project-button" type="button">Preview sandbox ↗</button><a id="download-project" class="download-project" href="#">Download ZIP ↓</a></div></div>
             <div class="code-workspace"><div id="code-files" class="code-files" aria-label="Generated project files"></div><pre class="code-preview"><code id="code-preview">Select a file to inspect its generated source.</code></pre></div>
