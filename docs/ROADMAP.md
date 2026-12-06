@@ -45,21 +45,24 @@ This roadmap distinguishes shipped code from work that still depends on external
 
 ## M3 — Abuse and cost controls
 
-**Status: first process-local guard implemented**
+**Status: application controls implemented; production shared services pending**
 
 - Per-owner/per-IP sliding-window limits for materialization, code generation, refinement and search.
-- HTTP 429 responses with Retry-After.
-- Configurable limits.
+- Optional atomic Redis sliding-window enforcement across API workers; configured Redis outages fail closed.
+- Per-owner UTC-monthly request and token reservations before all four model generation/refinement operations.
+- Provider-reported token counts and latency are recorded when available; estimated or mixed totals are explicitly identified.
+- Authenticated GET /api/usage/me and a sidebar allowance meter.
+- Usage events contain safe metadata only; prompts, generated source, files, raw provider payloads and credentials are not stored.
 
-**Remaining:** shared Redis-backed enforcement for multiple workers/instances, per-user monthly quotas, model/token budgets, abuse monitoring and billing/cost telemetry.
+**Remaining:** provision production Redis; migrate the usage ledger and application records together to managed Postgres; add invoice-reconciled provider cost accounting, global spending ceilings, abuse detection and operational alerts.
 
-**Acceptance:** limits remain correct during horizontal scale and process restarts; budget ceilings stop expensive inference before provider calls.
+**Acceptance:** quota reservations remain correct across multiple instances and database failover; provider usage is reconciled against invoices; global emergency limits prevent runaway paid inference.
 
 ## M4 — Production persistence
 
-**Status: not yet implemented**
+**Status: local SQLite implementation only; managed database not wired**
 
-SQLite has owner scoping and project version snapshots, but is suitable only for local/single-instance operation.
+SQLite has owner scoping, project and workspace version snapshots, and a local monthly usage ledger, but is suitable only for local/single-instance operation.
 
 **Remaining:** managed Postgres, migrations, backup/restore, retention/deletion, tenant-scoped indexes, transactional concurrency tests and multi-instance deployment.
 
@@ -77,9 +80,9 @@ Text, Markdown, CSV, JSON, selectable-text PDFs and image source are supported.
 
 ## M6 — Observability and model evaluation
 
-**Status: not yet implemented**
+**Status: partial**
 
-**Remaining:** structured request traces, token/cost/latency telemetry, model/provider error dashboards, prompt/version evaluation suite, regression datasets, per-role smoke checks and alerts.
+The usage ledger records request outcome, provider/model, token measurement source and latency. Full structured request traces, redacted logs, service dashboards, provider-cost reconciliation, model/version evaluation, regression datasets, per-role smoke checks and alerts remain.
 
 **Acceptance:** every model call can be diagnosed without logging prompt secrets, uploaded private content, tokens or authorization headers.
 

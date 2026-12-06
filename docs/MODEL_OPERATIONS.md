@@ -47,3 +47,6 @@ Configure UNFOLD_MONTHLY_MAX_REQUESTS and UNFOLD_MONTHLY_MAX_TOKENS. A value of 
 Inspect the signed-in account's allowance through GET /api/usage/me. This endpoint returns account-specific counts and recent request metadata, not prompt text or model content. The first ledger implementation is SQLite-backed and single-instance only. It must be moved together with application persistence to managed Postgres before horizontal scaling. Do not assume Redis minute-level limits provide monthly token accounting.
 
 No dollar-cost field is presented unless provider/model pricing has been verified for the actual route and reconciled against invoices. A token count is an operational measure, not an invoice.
+
+
+A new token-source marker distinguishes fully provider-reported usage from mixed data (for example, provider prompt tokens plus an estimated completion count) and fully estimated usage. The UI says when the monthly total includes estimates. Existing usage-ledger databases receive an additive token_source column migration with an estimated default. This migration does not reinterpret historical estimates as provider-confirmed measurements.

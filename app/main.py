@@ -97,7 +97,13 @@ async def enforce_request_limit(owner_id: str, action: str, request: Request) ->
 
 @app.get("/api/usage/me")
 def get_my_usage(owner_id: str = Depends(auth.current_owner_id)) -> dict:
-    return usage.summary(owner_id)
+    try:
+        return usage.summary(owner_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The usage ledger is temporarily unavailable.",
+        ) from exc
 
 
 @app.get("/api/apps")

@@ -7,7 +7,6 @@ move with the application database to a transactional managed store.
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -72,6 +71,11 @@ def _connect() -> sqlite3.Connection:
         )
         """
     )
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(usage_events)")}
+    if "token_source" not in columns:
+        connection.execute(
+            "ALTER TABLE usage_events ADD COLUMN token_source TEXT NOT NULL DEFAULT 'estimated'"
+        )
     connection.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_usage_owner_month
@@ -189,6 +193,7 @@ def finish_usage(
     status: str,
     completion_tokens: int = 0,
     provider_prompt_tokens: int | None = None,
+    provider_completion_tokens: int | None = None,
     latency_ms: int | None = None,
     error_code: str | None = None,
 ) -> None:
@@ -207,19 +212,29 @@ def finish_usage(
         prompt = int(row["prompt_tokens"])
         if provider_prompt_tokens is not None:
             prompt = max(0, min(int(provider_prompt_tokens), 10_000_000))
+        if provider_completion_tokens is not None and status == "succeeded":
+            completion = max(0, min(int(provider_completion_tokens), 10_000_000))
         if status == "failed":
             completion = 0
+        token_source = (
+            "provider_reported"
+            if provider_prompt_tokens is not None and provider_completion_tokens is not None
+            else "mixed"
+            if provider_prompt_tokens is not None or provider_completion_tokens is not None
+            else "estimated"
+        )
         connection.execute(
             """
             UPDATE usage_events
             SET status = ?, prompt_tokens = ?, completion_tokens = ?,
-                reserved_tokens = 0, latency_ms = ?, error_code = ?, finished_at = ?
+                reserved_tokens = 0, latency_ms = ?, error_code = ?, finished_at = ?,
+                token_source = ?
             WHERE request_id = ? AND status = 'pending'
             """,
             (
                 status, prompt, completion, latency,
                 (error_code or "")[:80] or None,
-                datetime.now(timezone.utc).isoformat(), request_id,
+                datetime.now(timezone.utc).isoformat(), token_source, request_id,
             ),
         )
 
@@ -233,7 +248,9 @@ def summary(owner_id: str) -> dict:
             SELECT COUNT(*) AS request_count,
                    COALESCE(SUM(prompt_tokens + completion_tokens + reserved_tokens), 0) AS tokens_used,
                    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count,
-                   SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_count
+                   SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+                   SUM(CASE WHEN token_source = 'provider_reported' THEN 1 ELSE 0 END) AS provider_count,
+                   SUM(CASE WHEN token_source IN ('estimated', 'mixed') THEN 1 ELSE 0 END) AS estimated_count
             FROM usage_events
             WHERE owner_id = ? AND month_key = ?
             """,
@@ -242,7 +259,7 @@ def summary(owner_id: str) -> dict:
         recent = connection.execute(
             """
             SELECT action, provider, model, status, prompt_tokens,
-                   completion_tokens, reserved_tokens, latency_ms, started_at
+                   completion_tokens, reserved_tokens, latency_ms, started_at, token_source
             FROM usage_events
             WHERE owner_id = ?
             ORDER BY started_at DESC
@@ -266,6 +283,8 @@ def summary(owner_id: str) -> dict:
         "tokens_remaining": max(0, token_limit - tokens) if token_limit else None,
         "failed_requests": int(totals["failed_count"] or 0),
         "in_flight_requests": int(totals["pending_count"] or 0),
+        "provider_reported_requests": int(totals["provider_count"] or 0),
+        "estimated_or_mixed_requests": int(totals["estimated_count"] or 0),
         "recent": [
             {
                 "action": row["action"],
@@ -277,6 +296,7 @@ def summary(owner_id: str) -> dict:
                 "reserved_tokens": row["reserved_tokens"],
                 "latency_ms": row["latency_ms"],
                 "started_at": row["started_at"],
+                "token_source": row["token_source"],
             }
             for row in recent
         ],

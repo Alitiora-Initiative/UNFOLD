@@ -34,4 +34,6 @@ def test_provider_token_usage_is_recorded(tmp_path, monkeypatch):
     assert result["tokens_used"] == 28
     assert result["recent"][0]["prompt_tokens"] == 21
     assert result["recent"][0]["completion_tokens"] == 7
+    assert result["recent"][0]["token_source"] == "provider_reported"
+    assert result["provider_reported_requests"] == 1
     assert "secret prompt" not in str(result["recent"])

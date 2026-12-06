@@ -13,7 +13,7 @@ UNFOLD is an open-source software materialization workspace. Give it an idea or 
 - **Browser preview:** classic-script static HTML projects with an index.html can be opened in a sandboxed iframe with no same-origin access and a restrictive CSP. This is not an OS/container sandbox and it does not support Vite/React module builds, Python servers, package installation, or arbitrary backend services.
 - **User identity and data ownership:** optional Supabase Auth integration. The backend verifies signed JWTs and scopes workspace, project, version, download and search access to the authenticated user.
 - **Password recovery:** reset-email flow and authenticated password update using Supabase Auth.
-- **Request throttling:** process-local sliding-window limits for model generation, materialization, refinement and search.
+- **Request and AI budgets:** configurable per-minute limits, optional shared Redis sliding windows, and per-owner monthly request/token reservations for all four model generation/refinement routes. The authenticated usage endpoint and sidebar show allowance and whether token totals are provider-reported or include estimates.
 - **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
 - **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
 
@@ -112,7 +112,7 @@ The default process-local limits are:
 | Code refinement | 10 | UNFOLD_CODE_REFINE_RPM |
 | Search | 60 | UNFOLD_SEARCH_RPM |
 
-With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window shared across API workers and instances. Without REDIS_URL, it uses a bounded in-memory limiter for local/single-process deployments. If configured Redis is unavailable, costly requests fail closed with HTTP 503. Redis limits are still only one layer: production also needs monthly per-user budgets, provider-cost monitoring and abuse detection.
+With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window shared across API workers and instances. Without REDIS_URL, it uses a bounded in-memory limiter for local/single-process deployments. If configured Redis is unavailable, costly requests fail closed with HTTP 503. The separate monthly ledger defaults to 120 model requests and 300,000 tokens per owner per UTC month. Set UNFOLD_MONTHLY_MAX_REQUESTS or UNFOLD_MONTHLY_MAX_TOKENS to 0 only when that cap is deliberately disabled. The ledger uses the same SQLite file by default and is therefore single-instance only until it is migrated with application data to managed Postgres. It does not calculate dollars; exact cost reporting needs provider pricing and invoice reconciliation.
 
 ## Configure
 
@@ -133,6 +133,9 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 | UNFOLD_CODE_GENERATE_RPM | code generation limit per minute | 3 |
 | UNFOLD_CODE_REFINE_RPM | code refinement limit per minute | 10 |
 | UNFOLD_SEARCH_RPM | search limit per minute | 60 |
+| UNFOLD_MONTHLY_MAX_REQUESTS | monthly model request ceiling per owner | 120 |
+| UNFOLD_MONTHLY_MAX_TOKENS | monthly token ceiling per owner | 300000 |
+| USAGE_DATABASE_PATH | optional separate usage-ledger SQLite path | unset (shares DATABASE_PATH) |
 | REDIS_URL | optional shared rate-limit Redis connection | unset (local limiter) |
 
 ## Supported inputs
@@ -180,7 +183,7 @@ UNFOLD has owner-scoped SQLite storage, signed-token auth, process-local request
 
 1. Configure and test the dedicated Supabase project on the real deployed domain.
 2. Move from local SQLite to managed shared storage with backups, migrations and retention controls.
-3. Add shared Redis rate limiting, per-user quotas, cost monitoring and abuse detection.
+3. Provision shared Redis and migrate monthly quota ledgers to managed Postgres; add invoice-reconciled provider cost monitoring and abuse detection.
 4. Add a separate disposable build/test worker for package installs, backend apps and runtime tests. Never execute untrusted generated source in the FastAPI process.
 5. Add dependency scanning, SAST, stronger generated-source analysis and independent penetration testing.
 6. Add OCR for scanned PDFs and broader document/media ingestion.
