@@ -2,159 +2,184 @@
 
 **Turn source material into small, useful software.**
 
-UNFOLD is an open-source materialization workspace. Give it an idea or upload a text, Markdown, CSV, JSON, or PDF file. It turns that input into a small interactive application made from a strict, safe component format. You can refine the result with another instruction, save it, reopen it, and export its JSON.
+UNFOLD is an open-source software materialization workspace. Give it an idea or upload text, Markdown, CSV, JSON, PDF, or an image. It can create an interactive structured workspace or a downloadable source project, then refine, version, restore, preview supported web projects, and export the result.
 
-The first release is a real, bounded product rather than an unrestricted code generator:
+## What works today
 
-- Generates a declarative app document, not executable JavaScript or HTML.
-- Renders only allow-listed components in the browser. Generated text is inserted with DOM text APIs, never through an HTML injection sink.
-- Uses Hugging Face Inference Providers through the server-side OpenAI-compatible chat endpoint.
-- Fails closed when no model is available; it does not generate demo workspaces that look like real AI output.
-- Uses Qwen4 for materialization and Code Studio through a shared model gateway.
-- Turns uploaded images into visual source input using a vision-language model.
-- Searches saved creations semantically with Qwen3-Embedding, with keyword fallback.
-- Stores work in SQLite.
-- Includes API tests and a GitHub Actions CI workflow.
+- **Interactive workspace materialization:** prompt and supported file ingestion into an allow-listed AppDocument schema. No arbitrary model-generated HTML is rendered in the workspace renderer.
+- **Code Studio:** creates bounded source projects with safe file paths, credential-pattern checks, static validation for Python, JSON and TOML, README and test/verification requirements.
+- **AI project refinement:** requests a complete revised project and saves it as a new version.
+- **Version history:** each saved project gets an immutable source snapshot; rollback creates a new version rather than deleting later history.
+- **Browser preview:** classic-script static HTML projects with an index.html can be opened in a sandboxed iframe with no same-origin access and a restrictive CSP. This is not an OS/container sandbox and it does not support Vite/React module builds, Python servers, package installation, or arbitrary backend services.
+- **User identity and data ownership:** optional Supabase Auth integration. The backend verifies signed JWTs and scopes workspace, project, version, download and search access to the authenticated user.
+- **Password recovery:** reset-email flow and authenticated password update using Supabase Auth.
+- **Request throttling:** process-local sliding-window limits for model generation, materialization, refinement and search.
+- **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
+- **Automated CI:** pytest, Python compilation, JavaScript syntax and local launcher shell syntax checks.
+
+Generated code is not executed by the FastAPI service. The application fails closed when a model is unavailable; it does not fabricate a saved result.
 
 ## Run locally
 
 Requirements: Python 3.11 or newer.
 
-1. Create and activate a virtual environment.
-2. Install dependencies:
+    python -m venv .venv
+    # Windows PowerShell:
+    .venv\Scripts\Activate.ps1
+    # Linux/macOS:
+    source .venv/bin/activate
 
-       python -m pip install -r requirements.txt
+    python -m pip install -r requirements.txt
+    uvicorn app.main:app --reload
 
-3. Copy .env.example to .env and optionally add a Hugging Face token.
-4. Start the server:
+Open http://127.0.0.1:8000. Local mode is single-user only:
 
-       uvicorn app.main:app --reload
+    APP_ENV=development
+    AUTH_REQUIRED=false
 
-5. Open http://127.0.0.1:8000.
+Configure HF_TOKEN on the server to enable hosted inference. Copy .env.example as a starting point. The model token must never be put in browser JavaScript.
 
-Without a configured model provider, generation returns HTTP 503 and no workspace is saved.
+## Hugging Face inference
 
-## Connect Hugging Face
+Default hosted route:
 
-1. Create a Hugging Face access token at https://huggingface.co/settings/tokens.
-2. Enable Inference permissions for the token.
-3. Set HF_TOKEN in the server environment. Do not put it in browser JavaScript, commit it, or share it.
-4. The default hosted model is Qwen/Qwen4-35B-A3B:featherless-ai. The exact Unsloth GGUF repository is a separate local llama.cpp option.
-5. Restart the server. The status in the app will change to Hugging Face mode.
+    Qwen/Qwen4-35B-A3B:featherless-ai
 
-### Model roles
-
-| Role | Default model | Purpose |
-|---|---|---|
-| Materializer | `Qwen/Qwen4-35B-A3B:featherless-ai` | Creates interactive workspaces |
-| Code Studio | `Qwen/Qwen4-35B-A3B:featherless-ai` | Generates source projects |
-| Vision | `Qwen/Qwen4-35B-A3B:featherless-ai` | Understands supported image input |
-| Embeddings | `Qwen/Qwen3-Embedding-0.6B:deepinfra` | Semantic search over saved creations |
-
-Set model roles using `HF_MODEL`, `HF_CODE_MODEL`, `HF_VISION_MODEL`, and `HF_EMBEDDING_MODEL`. Change `LLM_PROVIDER` explicitly to use the local llama.cpp server. Provider availability can change. Generated project paths and source size are validated; code is zipped for download and never executed by UNFOLD.
-
-UNFOLD sends requests to:
+Endpoint:
 
     https://router.huggingface.co/v1/chat/completions
 
-The model is prompted to return a JSON app document. The backend validates that document with Pydantic before it is stored or rendered. The :cheapest suffix asks Hugging Face to select a cost-efficient provider for the chosen model. Provider availability, usage limits, and prices can change. Inference may incur charges; check the model and provider details on Hugging Face before use.
+The model catalogue listed Featherless AI and Prime Intellect as live providers during the 2026-12-06 audit. Provider availability and pricing change, so confirm current details before use. To choose the alternative, explicitly set HF_MODEL, HF_CODE_MODEL and HF_VISION_MODEL to:
 
-Hugging Face documentation:
-- https://huggingface.co/docs/inference-providers/en/index
-- https://huggingface.co/docs/inference-providers/routing
-- https://huggingface.co/inference/models
+    Qwen/Qwen4-35B-A3B:primeintellect
+
+UNFOLD does not silently switch providers. Real requests may incur provider charges. The CI smoke test is deliberately opt-in: use [hf-smoke] in a push commit message to run one short live inference call. Normal CI does not spend provider credits.
+
+### Model roles
+
+| Role | Default | Purpose |
+|---|---|---|
+| Materializer | Qwen4-35B-A3B via Featherless | Structured interactive workspaces |
+| Code Studio | Qwen4-35B-A3B via Featherless | Source generation and refinement |
+| Vision | Qwen4-35B-A3B via Featherless | Image-source interpretation |
+| Embeddings | Qwen3-Embedding-0.6B via DeepInfra | Semantic search |
+| Local alternative | Unsloth Qwen4 GGUF via llama.cpp | Local text/vision when hardware supports it |
+
+### Local Unsloth GGUF
+
+The repository unsloth/Qwen4-35B-A3B-GGUF is a model-file distribution, not a hosted Inference Providers endpoint. It must be served locally by llama.cpp.
+
+Default quant: UD-Q4_K_M. The selected download is approximately 35.2 GB and needs roughly 24 GB memory according to Unsloth's published guidance. A typical low-memory laptop should use hosted inference instead.
+
+Windows:
+
+    powershell -ExecutionPolicy Bypass -File scripts/start-qwen4.ps1
+
+Linux/macOS:
+
+    chmod +x scripts/start-qwen4.sh
+    ./scripts/start-qwen4.sh
+
+The launcher binds to 127.0.0.1:8081. Do not expose an unauthenticated local model server to the public internet. After llama.cpp is ready, set LLM_PROVIDER=llama_cpp in the UNFOLD server environment.
+
+## Supabase Auth and multi-user access
+
+Authentication is optional only for local development. Production forces authentication even if AUTH_REQUIRED is accidentally set to false.
+
+Create a **dedicated Supabase project for UNFOLD**; do not reuse another application's database without explicit approval. Enable Email authentication and confirmation. Configure Site URL and redirect allow-list. Google sign-in requires enabling Google in Supabase Auth and supplying the OAuth credentials from Google Cloud Console.
+
+Set these variables on the deployed FastAPI host:
+
+    APP_ENV=production
+    SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+    SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+    AUTH_REQUIRED=true
+
+The Supabase publishable key may be used by the browser. Never expose a secret or service-role key. GitHub Actions secrets are available to Actions only; deployed application hosts need their own HF_TOKEN and Supabase environment settings.
+
+Backend auth verifies Supabase access-token signatures from the project's JWKS endpoint, issuer, authenticated audience, expiry and role. It derives ownership only from the trusted JWT subject. Existing local SQLite data is preserved under owner local; it is not automatically transferred to a new account.
+
+See docs/SUPABASE_AUTH.md for the dashboard checklist.
+
+## Request limits
+
+The default process-local limits are:
+
+| Action | Default requests per user and IP per minute | Environment variable |
+|---|---:|---|
+| Workspace materialization | 5 | UNFOLD_MATERIALIZE_RPM |
+| Code generation | 3 | UNFOLD_CODE_GENERATE_RPM |
+| Code refinement | 10 | UNFOLD_CODE_REFINE_RPM |
+| Search | 60 | UNFOLD_SEARCH_RPM |
+
+These in-memory limits protect a single API process from accidental runaway usage. They are not a distributed abuse-control system; multi-worker or multi-instance production needs a shared Redis-backed limiter and cost monitoring.
 
 ## Configure
 
 | Variable | Purpose | Default |
 |---|---|---|
-| HF_TOKEN | Server-side Hugging Face token | unset (Demo mode) |
-| LLM_PROVIDER | Primary provider | hf_router |
+| HF_TOKEN | Server-side Hugging Face token | unset |
+| LLM_PROVIDER | Model route | hf_router |
 | HF_MODEL | Materializer model | Qwen/Qwen4-35B-A3B:featherless-ai |
 | HF_CODE_MODEL | Code Studio model | Qwen/Qwen4-35B-A3B:featherless-ai |
-| HF_VISION_MODEL | Image understanding model | Qwen/Qwen4-35B-A3B:featherless-ai |
-| HF_EMBEDDING_MODEL | Semantic search model | Qwen/Qwen3-Embedding-0.6B:deepinfra |
-| DATABASE_PATH | SQLite database file | data/unfold.sqlite3 |
-| PORT | HTTP port in container hosting | 8000 |
+| HF_VISION_MODEL | Vision model | Qwen/Qwen4-35B-A3B:featherless-ai |
+| HF_EMBEDDING_MODEL | Embeddings model | Qwen/Qwen3-Embedding-0.6B:deepinfra |
+| APP_ENV | deployment mode | development |
+| AUTH_REQUIRED | explicit auth toggle outside production | false |
+| SUPABASE_URL | Supabase project URL | unset |
+| SUPABASE_PUBLISHABLE_KEY | Supabase publishable key | unset |
+| DATABASE_PATH | SQLite database path | data/unfold.sqlite3 |
+| UNFOLD_MATERIALIZE_RPM | materialization limit per minute | 5 |
+| UNFOLD_CODE_GENERATE_RPM | code generation limit per minute | 3 |
+| UNFOLD_CODE_REFINE_RPM | code refinement limit per minute | 10 |
+| UNFOLD_SEARCH_RPM | search limit per minute | 60 |
 
 ## Supported inputs
 
-- Prompt only: describe the tool you want to materialize.
-- TXT and Markdown: turn notes or instructions into a small application.
-- CSV: generate a table-based workspace from uploaded data.
-- JSON: generate a workspace from structured data.
-- PDF: extract text and use it as source material.
-- PNG, JPEG and WEBP: send image input to the configured vision model.
-
-Uploads are limited to 5 MB. PDF extraction is text-based; scanned PDFs need OCR and are not silently treated as readable text.
+- Prompt only.
+- TXT and Markdown.
+- CSV (bounded row/column extraction).
+- JSON.
+- Selectable-text PDF. Scanned PDFs need OCR and are not silently treated as readable.
+- PNG, JPEG and WEBP (5 MB upload cap, file signature checked).
 
 ## API
 
 - GET /api/health — process health.
-- GET /api/config — safe runtime configuration (never returns the token).
-- GET /api/apps — list saved applications.
-- POST /api/materialize — multipart form with prompt and optional file.
-- GET /api/apps/{id} — retrieve a saved application.
-- POST /api/apps/{id}/refine — refine a saved application with a prompt.
-- DELETE /api/apps/{id} — delete an application.
-- POST /api/projects/generate — generate a source-code project.
-- GET /api/projects/{id}/download — download generated files as ZIP.
-- GET /api/search?q=... — semantic search or keyword fallback.
+- GET /api/config — safe runtime model and auth configuration.
+- GET /api/models/health — model status.
+- GET /api/apps — list the signed-in owner's workspaces.
+- POST /api/materialize — create a workspace.
+- GET /api/apps/{id} — retrieve a workspace.
+- POST /api/apps/{id}/refine — refine a workspace.
+- DELETE /api/apps/{id} — delete a workspace.
+- GET /api/search?q=... — semantic or keyword search scoped to the owner.
+- POST /api/projects/generate — create a source project.
+- POST /api/projects/{id}/refine — refine and create a new project version.
+- GET /api/projects/{id}/versions — list project versions.
+- POST /api/projects/{id}/restore/{version_number} — restore an old snapshot as a new version.
+- GET /api/projects/{id}/download — download current source as ZIP.
 
-## Run checks
+## Checks
 
     python -m pip install -r requirements.txt
     python -m pytest -q
-    python -m compileall -q app tests
+    python -m compileall -q app tests scripts
+    node --check static/app.js
+    bash -n scripts/start-qwen4.sh
 
-GitHub Actions runs these checks on pushes and pull requests.
+GitHub Actions runs unit tests, compilation, browser JavaScript syntax and local launcher shell syntax. The live HF request runs only when an explicit [hf-smoke] push is made and may incur provider charges.
 
-## Security and current scope
+## Release gates that remain
 
-- Hugging Face credentials stay on the server. A GitHub Actions secret is available to Actions only; deployed API hosts need their own server-side environment variable.
-- Model output is treated as untrusted data and validated against a strict schema.
-- UNFOLD does not execute generated code, shell commands, browser scripts, or arbitrary HTML.
-- Uploaded content is processed in memory and is not written to an uploads folder.
-- The first release is a single shared workspace backed by SQLite. It is suitable for local evaluation and controlled deployment, not yet a multi-tenant public SaaS. Add authentication, per-user access controls, quotas, and managed database storage before opening it to untrusted public users.
-- Do not upload confidential or sensitive files to an external inference provider unless you have reviewed that provider's data policies.
+UNFOLD has owner-scoped SQLite storage, signed-token auth, process-local request throttling and a restricted browser preview. It is **not yet a public, production-ready multi-tenant SaaS**. Before opening it to untrusted public traffic:
 
-## License
+1. Configure and test the dedicated Supabase project on the real deployed domain.
+2. Move from local SQLite to managed shared storage with backups, migrations and retention controls.
+3. Add shared Redis rate limiting, per-user quotas, cost monitoring and abuse detection.
+4. Add a separate disposable build/test worker for package installs, backend apps and runtime tests. Never execute untrusted generated source in the FastAPI process.
+5. Add dependency scanning, SAST, stronger generated-source analysis and independent penetration testing.
+6. Add OCR for scanned PDFs and broader document/media ingestion.
+7. Test real model calls for every role/provider and instrument latency, cost, errors and token usage.
 
-See LICENSE.
-
-
-## Qwen4 model operations
-
-Hosted default: Qwen/Qwen4-35B-A3B:featherless-ai. Hugging Face listed Featherless AI and Prime Intellect as live providers for the base model at the 2026-12-06 audit; availability and pricing can change. Provider changes are explicit, not automatic.
-
-The local option is unsloth/Qwen4-35B-A3B-GGUF served by llama.cpp. It is not a hosted Inference Providers endpoint. UD-Q4_K_M is about 35.2 GB to download and needs roughly 24 GB memory according to Unsloth guidance. It will not fit comfortably on many ordinary laptops.
-
-Windows launcher: powershell -ExecutionPolicy Bypass -File scripts/start-qwen4.ps1
-
-Linux/macOS launcher: chmod +x scripts/start-qwen4.sh && ./scripts/start-qwen4.sh
-
-Both launchers bind to 127.0.0.1:8081. Do not expose the unauthenticated local model server publicly.
-
-Add HF_TOKEN under repository Settings → Secrets and variables → Actions → Repository secrets. On pushes to main, CI sends one short real completion request. It never prints the token. Provider inference may incur charges. The Actions secret is not a deployment secret; set HF_TOKEN separately on the deployed FastAPI host.
-
-Code Studio now applies non-executing static checks for Python, JSON and TOML syntax, requires a root README and test/verification artifact, and rejects obvious placeholder markers and empty files. These checks do not replace isolated runtime testing.
-
-
-## Supabase Auth and user-owned workspaces
-
-UNFOLD supports Supabase Auth as its identity provider. Authentication is optional in local development, but it is mandatory whenever APP_ENV=production. The API verifies Supabase access tokens against the project's published JWKS and uses the verified token subject as the SQLite owner key. Every workspace, code-project, download and semantic-search query is scoped to that owner.
-
-1. Create or select a dedicated Supabase project for UNFOLD. Do not use a project that belongs to another application.
-2. Enable Email authentication in Supabase Auth. Keep email confirmation enabled for public sign-ups.
-3. Add the website's exact origin to Supabase Auth's Site URL and Redirect URLs.
-4. For Google sign-in, enable Google in Auth → Providers and configure the Google OAuth client/redirect URI shown by Supabase.
-5. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY on the UNFOLD server. Use the sb_publishable_ key; never use a service-role/secret key in the browser.
-6. Set APP_ENV=production and restart the service. The UI displays sign-in/sign-up and Google OAuth. Password reset uses Supabase's email recovery flow.
-
-The browser SDK is pinned to @supabase/supabase-js 2.120.0. The backend verifies ES256/RS256 JWT signatures using the project's published JWKS endpoint at /auth/v1/.well-known/jwks.json, checks issuer, audience, expiry and authenticated role, and derives ownership only from the verified sub claim. User-editable metadata is never used for authorization.
-
-Local development remains single-user only with APP_ENV=development and AUTH_REQUIRED=false. Do not expose this mode to the public internet. Production forces authentication even if AUTH_REQUIRED is accidentally set to false.
-
-Existing records created before authentication are retained under the local owner. They are not automatically assigned to the first account. Export or explicitly migrate those records to the intended account before turning on public multi-user access. SQLite remains the workspace store; Supabase Auth is the identity provider, not an unreviewed substitute database.
-
-See docs/SUPABASE_AUTH.md for the configuration checklist.
+See docs/ARCHITECTURE.md, docs/SECURITY_AUDIT.md, docs/SUPABASE_AUTH.md and docs/MODEL_OPERATIONS.md.
