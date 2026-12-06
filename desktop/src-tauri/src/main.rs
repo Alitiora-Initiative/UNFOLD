@@ -2,7 +2,7 @@
 
 use std::{
     io::{BufRead, BufReader, Write},
-    net::{TcpListener, TcpStream},
+    net::{SocketAddr, TcpListener, TcpStream},
     process::{Child, Command, Stdio},
     sync::Mutex,
     thread,
@@ -22,13 +22,20 @@ impl Drop for BackendProcess {
 }
 
 fn service_ready(address: &str) -> bool {
-    let Ok(socket_address) = address.parse() else { return false; };
+    let Ok(socket_address) = address.parse::<SocketAddr>() else {
+        return false;
+    };
     let Ok(mut stream) = TcpStream::connect_timeout(
         &socket_address,
         Duration::from_millis(300),
-    ) else { return false; };
+    ) else {
+        return false;
+    };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-    if stream.write_all(b"GET /api/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n").is_err() {
+    if stream
+        .write_all(b"GET /api/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
         return false;
     }
     let mut status = String::new();
@@ -39,17 +46,27 @@ fn service_ready(address: &str) -> bool {
 fn free_loopback_port() -> Result<u16, String> {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .map_err(|_| "Could not reserve a local service port".to_string())?;
-    listener.local_addr().map(|address| address.port())
+    listener
+        .local_addr()
+        .map(|address| address.port())
         .map_err(|_| "Could not read the local service port".to_string())
 }
 
 fn backend_path(app: &tauri::App) -> Result<std::path::PathBuf, String> {
-    let resources = app.path().resource_dir()
+    let resources = app
+        .path()
+        .resource_dir()
         .map_err(|_| "Could not locate bundled UNFOLD resources".to_string())?;
-    let name = if cfg!(target_os = "windows") { "unfold-server.exe" } else { "unfold-server" };
+    let name = if cfg!(target_os = "windows") {
+        "unfold-server.exe"
+    } else {
+        "unfold-server"
+    };
     let path = resources.join("unfold-server").join(name);
     if !path.is_file() {
-        return Err("The bundled UNFOLD local service is missing. Reinstall the application.".into());
+        return Err(
+            "The bundled UNFOLD local service is missing. Reinstall the application.".into(),
+        );
     }
     Ok(path)
 }
@@ -66,7 +83,9 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         .env("UNFOLD_DESKTOP_PORT", port.to_string())
         .env("DATABASE_PATH", data_dir.join("unfold.sqlite3"))
         .env("PYTHONUNBUFFERED", "1")
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()?;
     app.manage(BackendProcess(Mutex::new(child)));
 
@@ -76,8 +95,10 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         if service_ready(&address) {
             let endpoint = url::Url::parse(&format!("http://{address}/"))?;
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(endpoint))
-                .title("UNFOLD").inner_size(1440.0, 920.0)
-                .min_inner_size(980.0, 680.0).build()?;
+                .title("UNFOLD")
+                .inner_size(1440.0, 920.0)
+                .min_inner_size(980.0, 680.0)
+                .build()?;
             return Ok(());
         }
         if let Some(state) = app.try_state::<BackendProcess>() {
@@ -105,10 +126,16 @@ fn stop_backend(handle: &tauri::AppHandle) {
 
 fn main() {
     let app = tauri::Builder::default()
-        .setup(|app| { start_backend(app)?; Ok(()) })
+        .setup(|app| {
+            start_backend(app)?;
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("UNFOLD desktop host could not initialize");
+
     app.run(|handle, event| {
-        if matches!(event, RunEvent::Exit) { stop_backend(handle); }
+        if matches!(event, RunEvent::Exit) {
+            stop_backend(handle);
+        }
     });
 }
