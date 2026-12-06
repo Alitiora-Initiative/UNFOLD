@@ -40,9 +40,9 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "SELECT relname, relrowsecurity FROM pg_class "
             "WHERE oid IN ('public.applications'::regclass, 'public.code_projects'::regclass, "
             "'public.build_jobs'::regclass, 'public.extension_packages'::regclass, "
-            "'public.extension_installs'::regclass)"
+            "'public.extension_installs'::regclass, 'public.domain_events'::regclass, 'public.event_outbox'::regclass)"
         ).fetchall()
-    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs"}
+    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs", "domain_events", "event_outbox"}
     assert all(row["relrowsecurity"] for row in rls_rows)
     with database.connect_postgres() as connection:
         public_table_grants = connection.execute(
@@ -73,10 +73,10 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     # separate integration step after the main pytest suite.
     with database.connect_postgres() as connection:
         connection.execute(
-            "TRUNCATE extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
+            "TRUNCATE event_outbox, domain_events, extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5]
+    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6]
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",
