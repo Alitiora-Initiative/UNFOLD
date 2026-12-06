@@ -134,10 +134,10 @@ The browser uses Supabase Auth only. It does not query UNFOLD application tables
 
 The first native host starts the existing API as a local process on 127.0.0.1
 and disables account authentication for the single-user desktop profile. This
-is acceptable only as an early developer foundation, not as a public release
-security posture. A local HTTP listener without a per-install secret or
-equivalent authenticated IPC can be called by other local processes; browser
-cross-origin protections alone are not a complete local-process boundary.
+was the initial Phase 5 developer foundation. Phase 6 adds a per-launch
+credential, exact loopback Host checks and Origin validation for desktop API
+requests. This is a stronger local-process boundary, but it is not a complete
+native IPC security model and is not yet sufficient for public distribution.
 
 Before a public installer:
 - [Implemented in Phase 6] Generate a fresh 256-bit launch-scoped local API
