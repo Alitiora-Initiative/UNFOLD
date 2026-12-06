@@ -233,6 +233,16 @@ async def generate_code_project(
     return storage.store_code_project(document, owner_id=owner_id)
 
 
+@app.delete("/api/projects/{project_id}")
+def delete_code_project(
+    project_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not storage.delete_code_project(project_id, owner_id=owner_id):
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    return {"deleted": True, "id": project_id}
+
+
 @app.get("/api/projects/{project_id}/download")
 def download_code_project(
     project_id: str,
