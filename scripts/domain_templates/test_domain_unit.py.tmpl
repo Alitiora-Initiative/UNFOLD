@@ -1,4 +1,4 @@
-"""Unit tests for the generated domain's pure contracts."""
+"""Unit tests for a generated domain's pure contracts."""
 import pytest
 from pydantic import ValidationError
 from .domain_policy import authorize_record
@@ -10,10 +10,16 @@ from .domain_mapper import decode_cursor, encode_cursor
 from app.core.result import Failure, Success
 
 def test_record_create_rejects_unknown_fields():
-    with pytest.raises(ValidationError): RecordCreate.model_validate({"title": "valid", "unexpected": True})
+    with pytest.raises(ValidationError):
+        RecordCreate.model_validate({"title": "valid", "unexpected": True})
 
 def test_record_update_requires_a_change():
-    with pytest.raises(ValidationError): RecordUpdate.model_validate({"expected_version": 1})
+    with pytest.raises(ValidationError):
+        RecordUpdate.model_validate({"record_id": "r1", "expected_version": 1})
+
+def test_record_update_accepts_a_bounded_update():
+    result = RecordUpdate.model_validate({"record_id": "r1", "title": "updated", "expected_version": 1})
+    assert result.record_id == "r1"
 
 def test_lifecycle_transition_rejects_illegal_jump():
     assert isinstance(transition(DomainRecordStatus.DRAFT, DomainRecordStatus.ACTIVE), Success)

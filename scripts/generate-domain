@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Atomically scaffold a fully implemented 16-file Python domain package."""
+from __future__ import annotations
+import argparse
+import ast
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+DOMAIN_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
+ATOMIC_FILES = {
+    "domain_types.py", "domain_enums.py", "domain_constants.py", "domain_schema.py",
+    "domain_entity.py", "domain_migration.py", "domain_repository.py", "domain_mapper.py",
+    "domain_policy.py", "domain_state_machine.py", "domain_service.py", "domain_commands.py",
+    "domain_events.py", "domain_handlers.py", "test_domain_unit.py", "test_domain_chaos.py",
+}
+TEMPLATES = (
+    "domain_types.py", "domain_enums.py", "domain_schema.py", "domain_entity.py",
+    "domain_migration.py", "domain_repository.py", "domain_mapper.py", "domain_policy.py",
+    "domain_state_machine.py", "domain_service.py", "domain_commands.py", "domain_events.py",
+    "domain_handlers.py", "test_domain_unit.py", "test_domain_chaos.py", "index.py",
+    "__init__.py", "README.md",
+)
+
+def validate_package(package_name: str) -> str:
+    if not DOMAIN_PATTERN.fullmatch(package_name):
+        raise ValueError("Use a lowercase Python package name with letters, numbers and underscores.")
+    return package_name
+
+def validate_generated_file(path: Path) -> None:
+    content = path.read_text(encoding="utf-8")
+    if len(content.splitlines()) > 250:
+        raise ValueError(f"{path.name} exceeds the 250-line atomic file ceiling.")
+    if re.search(r"\b(TODO|FIXME|TBD|NotImplementedError)\b|\{\{|\}\}", content, re.IGNORECASE):
+        raise ValueError(f"{path.name} contains a forbidden placeholder marker.")
+    if path.suffix == ".py":
+        parsed = ast.parse(content, filename=str(path))
+        if any(isinstance(node, ast.Pass) for node in ast.walk(parsed)):
+            raise ValueError(f"{path.name} contains a pass statement.")
+        compile(parsed, str(path), "exec")
+
+def generate_domain(package_name: str, project_root: Path) -> Path:
+    name = validate_package(package_name)
+    templates_dir = Path(__file__).resolve().parent / "domain_templates"
+    domains_dir = project_root.resolve() / "app" / "domains"
+    domains_dir.mkdir(parents=True, exist_ok=True)
+    destination = domains_dir / name
+    if destination.exists():
+        raise FileExistsError(f"Domain already exists and will not be overwritten: {destination}")
+    temporary = Path(tempfile.mkdtemp(prefix=f".{name}-", dir=domains_dir))
+    try:
+        for filename in TEMPLATES:
+            source = templates_dir / f"{filename}.tmpl"
+            if not source.is_file():
+                raise FileNotFoundError(f"Required domain template is missing: {source.name}")
+            content = source.read_text(encoding="utf-8")
+            if filename == "README.md":
+                content = content.replace("# Generated domain", f"# {name} domain", 1)
+            (temporary / filename).write_text(content, encoding="utf-8", newline="\n")
+        constants = (
+            '"""Generated identity and bounded limits for this domain."""\n'
+            f'DOMAIN_SLUG = "{name}"\n'
+            f'TABLE_NAME = "unfold_{name}_records"\n'
+            "MAX_RECORD_BYTES = 131072\n"
+            "MAX_PAGE_SIZE = 100\n"
+        )
+        (temporary / "domain_constants.py").write_text(constants, encoding="utf-8", newline="\n")
+        produced = {item.name for item in temporary.iterdir() if item.is_file()}
+        if not ATOMIC_FILES.issubset(produced):
+            raise ValueError("The generated package does not contain all sixteen atomic files.")
+        for path in sorted(temporary.iterdir()):
+            if path.is_file():
+                validate_generated_file(path)
+        os.replace(temporary, destination)
+        return destination
+    except Exception:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Create a complete, isolated UNFOLD domain package.")
+    parser.add_argument("domain", help="Python package name, such as workspace_assets")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
+                        help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    try:
+        destination = generate_domain(args.domain, args.root)
+    except (OSError, ValueError) as exc:
+        parser.exit(2, f"Domain generation failed: {exc}\n")
+    print(f"Created domain package: {destination}")
+    print(f"Atomic modules: {len(ATOMIC_FILES)}; support files: 3; each Python file is syntax-checked and at most 250 lines.")
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
