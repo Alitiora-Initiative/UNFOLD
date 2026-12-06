@@ -228,3 +228,17 @@ textarea::placeholder { color: #656579; }
 @media (max-width: 1050px) {
   .code-tools { grid-template-columns: 1fr; }
 }
+
+
+.code-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.preview-project-button { border: 1px solid #526e74; border-radius: 8px; padding: 10px 12px; background: #142026; color: #c4f0e8; font-size: 10px; }
+.preview-project-button:disabled { opacity: .4; cursor: not-allowed; }
+.project-preview-panel { margin-top: 18px; overflow: hidden; border: 1px solid #4c4964; border-radius: 12px; background: #11111b; }
+.project-preview-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 13px; border-bottom: 1px solid var(--line); color: #ddd8f1; font-size: 10px; }
+.project-preview-toolbar button { border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; background: #1b1928; color: #c7c2d9; font-size: 9px; }
+.project-preview-panel iframe { display: block; width: 100%; height: 520px; border: 0; background: white; }
+.project-preview-note { margin: 0; padding: 9px 12px; border-top: 1px solid var(--line); color: #858399; font-size: 9px; line-height: 1.6; }
+@media (max-width: 790px) {
+  .code-header-actions { width: 100%; }
+  .project-preview-panel iframe { height: 420px; }
+}
