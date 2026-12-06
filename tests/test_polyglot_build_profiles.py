@@ -54,3 +54,6 @@ def test_go_snapshot_stages_safely(tmp_path):
     _stage_snapshot(json.dumps(snapshot), target)
     assert (target / "go.mod").is_file()
     assert (target / "main.go").is_file()
+    assert (target / "go.mod").read_text(encoding="utf-8") == "module example.com/fixture\ngo 1.27\n"
+    assert "package main" in (target / "main.go").read_text(encoding="utf-8")
+    assert (target / "main_test.go").is_file()
