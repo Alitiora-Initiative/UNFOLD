@@ -5,7 +5,7 @@ import io
 import os
 import re
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from app import auth, build_jobs, capabilities, database, db_migrations, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
+from app import agent_gateway, agent_proposals, auth, build_jobs, capabilities, database, db_migrations, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
 from app.bootstrap.fault_traps import install_global_fault_handlers
 from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownStage
 from app.bootstrap.preflight import run_startup_preflight
@@ -37,6 +37,7 @@ async def lifespan(application):
     shutdown.register("close-database-pool", database.close_postgres_pool,
                       stage=ShutdownStage.CLOSE_CONNECTIONS)
     application.state.shutdown_manager = shutdown
+    mcp_stack = AsyncExitStack()
     try:
         preflight = run_startup_preflight()
         if isinstance(preflight, Failure):
@@ -49,8 +50,11 @@ async def lifespan(application):
                 raise RuntimeError(installed.error.message)
         if database.is_postgres_configured():
             db_migrations.apply_migrations()
+        if AGENT_MCP_SERVER is not None:
+            await mcp_stack.enter_async_context(AGENT_MCP_SERVER.session_manager.run())
         yield
     finally:
+        await mcp_stack.aclose()
         shutdown_result = await shutdown.shutdown()
         if isinstance(shutdown_result, Failure):
             logger.error("Graceful shutdown completed with failures",
@@ -63,6 +67,13 @@ app = FastAPI(
     version="0.7.0",
     lifespan=lifespan,
 )
+
+# The remote MCP surface is enabled only when a real Supabase issuer and exact
+# public HTTPS resource URL are configured. Missing settings disable it safely.
+_AGENT_MCP = agent_gateway.build_server()
+AGENT_MCP_SERVER = _AGENT_MCP[0] if _AGENT_MCP else None
+if _AGENT_MCP is not None:
+    app.mount("/mcp", _AGENT_MCP[1])
 @app.middleware("http")
 async def security_headers(request, call_next):
     response = await call_next(request)
@@ -652,3 +663,65 @@ def restore_code_project_version(
     if restored is None:
         raise HTTPException(status_code=404, detail="Code project or version not found.")
     return restored
+
+
+
+class AgentProposalReviewRequest(__import__("pydantic").BaseModel):
+    model_config = {"extra": "forbid"}
+    decision: str
+    note: str = ""
+
+
+@app.get("/api/agents/status")
+def agent_gateway_status() -> dict:
+    """Expose only non-secret information about the MCP gateway configuration."""
+    return {
+        "enabled": AGENT_MCP_SERVER is not None,
+        "transport": "MCP Streamable HTTP" if AGENT_MCP_SERVER is not None else None,
+        "endpoint": "/mcp/" if AGENT_MCP_SERVER is not None else None,
+        "capabilities": [
+            "list_projects",
+            "read_project",
+            "list_installed_mechanics",
+            "create_mechanic_draft",
+            "submit_mechanic_draft",
+            "propose_project_snapshot",
+            "queue_project_checks",
+            "read_build_status",
+        ] if AGENT_MCP_SERVER is not None else [],
+        "reason": None if AGENT_MCP_SERVER is not None else
+            "Configure Supabase Auth and UNFOLD_MCP_RESOURCE_URL to enable remote agent access.",
+    }
+
+
+@app.get("/api/agent-proposals")
+def list_agent_proposals(
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    try:
+        return {"items": agent_proposals.list_proposals(owner_id)}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/api/agent-proposals/{proposal_id}/review")
+def review_agent_proposal(
+    proposal_id: str,
+    body: AgentProposalReviewRequest,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if body.decision not in {"accept", "reject"}:
+        raise HTTPException(status_code=422, detail="Decision must be accept or reject.")
+    if len(body.note) > 500:
+        raise HTTPException(status_code=422, detail="Review note must be 500 characters or fewer.")
+    try:
+        result = agent_proposals.review_proposal(
+            owner_id, proposal_id, body.decision, body.note
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Pending proposal not found.")
+    return result
