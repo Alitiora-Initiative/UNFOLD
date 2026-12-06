@@ -7,12 +7,13 @@ import re
 import zipfile
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, Literal, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app import agent_gateway, agent_proposals, auth, build_jobs, capabilities, database, db_migrations, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
 from app.bootstrap.fault_traps import install_global_fault_handlers
