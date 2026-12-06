@@ -61,3 +61,9 @@ host can wait for startup.
 
 This credential is ephemeral and is not an OS keychain replacement. It is kept inside a native fetch-wrapper closure and is not exposed as a window property. A compromised same-origin script could still invoke authenticated requests through that wrapper. Persistent credential storage,
 database encryption and native IPC hardening remain future release gates.
+
+
+The hosted MCP HTTP gateway is deliberately disabled when
+UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration
+will use a separately authenticated local bridge; it must not expose the hosted
+remote-agent transport on the loopback desktop service.
