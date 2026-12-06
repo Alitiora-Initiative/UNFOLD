@@ -155,3 +155,6 @@ Set all three image variables in the worker's private environment file. The defa
 
 
 Runnable shell and JavaScript tests must live under the project `tests/` directory. The default profile runs up to eight dependency-free Node test files (`*.test.js`, `*.spec.js`) and up to eight Bash scripts under `tests/`; it does not run arbitrary root-level shell scripts. These commands execute inside the disposable no-network container, not on the worker host.
+
+
+The .NET 10 profile receives a bounded 1 GiB memory limit, 128 PID limit and 1024 open-file limit because the SDK has a larger process footprint than the small Python/Node and native compile profiles. The other two profiles remain at 512 MB, 64 PIDs and 64 open files. All profiles retain one CPU and the same no-network, non-root, read-only-root, dropped-capabilities boundary.

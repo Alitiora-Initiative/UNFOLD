@@ -137,12 +137,21 @@ def run_isolated(
             source_root.chmod(0o755)
             for staged_path in source_root.rglob("*"):
                 staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
+            # The .NET SDK has a larger CLI process/file-descriptor footprint.
+            # Keep the tighter limits for the lightweight Python/Node and native
+            # compilers while granting the .NET profile a bounded 1 GiB/128 PID
+            # envelope and 1024 descriptors.
+            dotnet_profile = profile == "dotnet"
+            pids_limit = 128 if dotnet_profile else 64
+            memory_limit = "1024m" if dotnet_profile else "512m"
+            nofile_limit = "1024:1024" if dotnet_profile else "64:64"
             command = [
                 docker_bin, "run", "--rm", "--name", container_name,
                 "--network=none", "--read-only",
                 "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                "--pids-limit=64", "--memory=512m", "--memory-swap=512m",
-                "--cpus=1", "--ulimit", "nofile=64:64",
+                f"--pids-limit={pids_limit}",
+                f"--memory={memory_limit}", f"--memory-swap={memory_limit}",
+                "--cpus=1", "--ulimit", f"nofile={nofile_limit}",
                 "--tmpfs", "/sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700",
                 "--tmpfs", "/build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700",
                 "--user", "65534:65534", "--workdir", "/workspace",
