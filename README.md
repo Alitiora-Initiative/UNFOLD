@@ -9,7 +9,7 @@ UNFOLD is an open-source software materialization workspace. Give it an idea or 
 - **Interactive workspace materialization:** prompt and supported file ingestion into an allow-listed AppDocument schema. No arbitrary model-generated HTML is rendered in the workspace renderer.
 - **Code Studio:** creates bounded source projects with safe file paths, credential-pattern checks, static validation for Python, JSON and TOML, README and test/verification requirements.
 - **AI project refinement:** requests a complete revised project and saves it as a new version.
-- **Version history:** each saved project gets an immutable source snapshot; rollback creates a new version rather than deleting later history.
+- **Version history:** each saved project gets an immutable source snapshot; rollback creates a new version rather than deleting later history. Saved projects can be reopened, searched by metadata, downloaded, refined, and permanently deleted with their snapshots.
 - **Browser preview:** classic-script static HTML projects with an index.html can be opened in a sandboxed iframe with no same-origin access and a restrictive CSP. This is not an OS/container sandbox and it does not support Vite/React module builds, Python servers, package installation, or arbitrary backend services.
 - **User identity and data ownership:** optional Supabase Auth integration. The backend verifies signed JWTs and scopes workspace, project, version, download and search access to the authenticated user.
 - **Password recovery:** reset-email flow and authenticated password update using Supabase Auth.
@@ -159,6 +159,7 @@ These in-memory limits protect a single API process from accidental runaway usag
 - GET /api/projects/{id}/versions — list project versions.
 - POST /api/projects/{id}/restore/{version_number} — restore an old snapshot as a new version.
 - GET /api/projects/{id}/download — download current source as ZIP.
+- DELETE /api/projects/{id} — delete the project and all of its saved versions, scoped to its owner.
 
 ## Checks
 
