@@ -1,0 +1,111 @@
+"""Semantic search over saved UNFOLD apps using Hugging Face embeddings."""
+import hashlib
+import math
+import os
+
+import httpx
+
+from app import storage
+
+
+DEFAULT_EMBEDDING_MODEL = "Qwen/Qwen3-Embedding-0.6B:deepinfra"
+HF_EMBEDDINGS_ENDPOINT = "https://router.huggingface.co/v1/embeddings"
+
+
+def _search_text(record: dict) -> str:
+    document = record.get("document") or {}
+    pieces = [record.get("title", ""), record.get("summary", ""), document.get("category", "")]
+    for block in document.get("blocks", [])[:24]:
+        for key in ("title", "text", "label", "detail"):
+            if block.get(key):
+                pieces.append(str(block[key]))
+        pieces.extend(str(item) for item in block.get("items", []))
+        pieces.extend(str(cell) for row in block.get("rows", []) for cell in row)
+    return "\n".join(pieces)[:6000]
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+async def _embed(texts: list[str]) -> list[list[float]]:
+    token = os.getenv("HF_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("Hugging Face embeddings are not configured.")
+    model = os.getenv("HF_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip() or DEFAULT_EMBEDDING_MODEL
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+        response = await client.post(
+            HF_EMBEDDINGS_ENDPOINT,
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+            json={"model": model, "input": texts, "encoding_format": "float"},
+        )
+    if response.status_code >= 400:
+        raise RuntimeError("Hugging Face embedding provider returned HTTP " + str(response.status_code))
+    data = response.json().get("data")
+    if not isinstance(data, list) or len(data) != len(texts):
+        raise RuntimeError("Hugging Face returned an incomplete embedding response.")
+    ordered = sorted(data, key=lambda item: item.get("index", 0))
+    vectors = [item.get("embedding") for item in ordered]
+    if any(not isinstance(vector, list) or not vector for vector in vectors):
+        raise RuntimeError("Hugging Face returned an invalid embedding vector.")
+    return vectors
+
+
+def _cosine(left: list[float], right: list[float]) -> float:
+    if len(left) != len(right):
+        return 0.0
+    dot = sum(float(a) * float(b) for a, b in zip(left, right))
+    norm_left = math.sqrt(sum(float(a) ** 2 for a in left))
+    norm_right = math.sqrt(sum(float(b) ** 2 for b in right))
+    return dot / (norm_left * norm_right) if norm_left and norm_right else 0.0
+
+
+def _keyword_results(query: str, records: list[dict]) -> list[dict]:
+    words = {word.lower().strip(".,!?:;") for word in query.split() if len(word) > 1}
+    scored = []
+    for record in records:
+        tokens = set(_search_text(record).lower().split())
+        overlap = len(words & tokens)
+        score = overlap / max(1, len(words))
+        if score > 0:
+            scored.append((score, record))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [
+        {"id": record["id"], "title": record["title"], "summary": record["summary"], "score": round(score, 4)}
+        for score, record in scored
+    ]
+
+
+async def search_apps(query: str) -> dict:
+    records = storage.list_apps()[:40]
+    if not records:
+        return {"mode": "keyword", "items": []}
+    if not os.getenv("HF_TOKEN", "").strip():
+        return {"mode": "keyword", "items": _keyword_results(query, records)}
+
+    texts = [_search_text(record) for record in records]
+    hashes = [_hash(text) for text in texts]
+    cached = [storage.get_cached_embedding(digest) for digest in hashes]
+    missing_indices = [index for index, vector in enumerate(cached) if vector is None]
+    try:
+        request_texts = [query] + [texts[index] for index in missing_indices]
+        vectors = await _embed(request_texts)
+        query_vector = vectors[0]
+        for offset, index in enumerate(missing_indices, start=1):
+            cached[index] = vectors[offset]
+            storage.set_cached_embedding(hashes[index], vectors[offset])
+        scored = []
+        for record, vector in zip(records, cached):
+            if vector is not None:
+                scored.append((_cosine(query_vector, vector), record))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return {
+            "mode": "semantic",
+            "model": os.getenv("HF_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL),
+            "items": [
+                {"id": record["id"], "title": record["title"], "summary": record["summary"], "score": round(score, 4)}
+                for score, record in scored if score > 0
+            ],
+        }
+    except Exception:
+        return {"mode": "keyword-fallback", "items": _keyword_results(query, records)}

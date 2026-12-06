@@ -23,6 +23,12 @@ def runtime_config() -> dict:
         "mode": "huggingface" if configured else "demo",
         "model": os.getenv("HF_MODEL", DEFAULT_MODEL),
         "huggingface_configured": configured,
+        "models": {
+            "materializer": os.getenv("HF_MODEL", DEFAULT_MODEL),
+            "code": os.getenv("HF_CODE_MODEL", "Qwen/Qwen3-Coder-Next:parasail"),
+            "vision": os.getenv("HF_VISION_MODEL", "Qwen/Qwen3.5-9B:deepinfra"),
+            "embeddings": os.getenv("HF_EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B:deepinfra"),
+        },
     }
 
 
@@ -61,17 +67,24 @@ def _extract_json(content: str) -> dict:
     return parsed
 
 
-async def _call_huggingface(user_prompt: str) -> AppDocument:
+async def _call_huggingface(user_prompt: str, image_data_uri: str | None = None) -> AppDocument:
     token = os.getenv("HF_TOKEN", "").strip()
     if not token:
         raise MaterializationError("Hugging Face is not configured.")
 
     model = os.getenv("HF_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    user_content = user_prompt
+    if image_data_uri:
+        model = os.getenv("HF_VISION_MODEL", "Qwen/Qwen3.5-9B:deepinfra").strip()
+        user_content = [
+            {"type": "text", "text": user_prompt},
+            {"type": "image_url", "image_url": {"url": image_data_uri}},
+        ]
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": _system_prompt()},
-            {"role": "user", "content": user_prompt},
+            {"role": "user", "content": user_content},
         ],
         "temperature": 0.25,
         "max_tokens": 2200,
@@ -189,7 +202,8 @@ def _demo_document(
 
 
 async def materialize(
-    prompt: str, source_text: str = "", source_type: str = "", source_name: str = ""
+    prompt: str, source_text: str = "", source_type: str = "", source_name: str = "",
+    image_data_uri: str | None = None,
 ) -> AppDocument:
     if not os.getenv("HF_TOKEN", "").strip():
         return _demo_document(prompt, source_text, source_type, source_name)
@@ -200,7 +214,7 @@ async def materialize(
         + "\nSOURCE TYPE: " + (source_type or "none")
         + "\nSOURCE CONTENT:\n" + (source_text[:12000] or "No source file supplied.")
     )
-    return await _call_huggingface(context)
+    return await _call_huggingface(context, image_data_uri=image_data_uri)
 
 
 async def refine(document: AppDocument, prompt: str) -> AppDocument:

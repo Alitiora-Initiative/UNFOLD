@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.schema import AppDocument
+from app.project_schema import CodeProjectDocument
 
 
 DB_PATH = Path(os.getenv("DATABASE_PATH", "data/unfold.sqlite3"))
@@ -24,6 +25,27 @@ def _connect() -> sqlite3.Connection:
             summary TEXT NOT NULL,
             document_json TEXT NOT NULL,
             created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS code_projects (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            stack TEXT NOT NULL,
+            files_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS embedding_cache (
+            content_hash TEXT PRIMARY KEY,
+            vector_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
         """
@@ -105,3 +127,60 @@ def delete_app(app_id: str) -> bool:
             "DELETE FROM applications WHERE id = ?", (app_id,)
         )
     return cursor.rowcount > 0
+
+
+def store_code_project(document: CodeProjectDocument) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    project_id = str(uuid4())
+    payload = [item.model_dump(mode="json") for item in document.files]
+    with _connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO code_projects (id, name, summary, stack, files_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (project_id, document.name, document.summary, document.stack,
+             json.dumps(payload, ensure_ascii=False), now),
+        )
+    return get_code_project(project_id)
+
+
+def get_code_project(project_id: str) -> dict | None:
+    with _connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM code_projects WHERE id = ?", (project_id,)
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "summary": row["summary"],
+        "stack": row["stack"],
+        "files": json.loads(row["files_json"]),
+        "created_at": row["created_at"],
+    }
+
+
+def get_cached_embedding(content_hash: str) -> list[float] | None:
+    with _connect() as connection:
+        row = connection.execute(
+            "SELECT vector_json FROM embedding_cache WHERE content_hash = ?",
+            (content_hash,),
+        ).fetchone()
+    return json.loads(row["vector_json"]) if row else None
+
+
+def set_cached_embedding(content_hash: str, vector: list[float]) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO embedding_cache (content_hash, vector_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(content_hash) DO UPDATE SET
+                vector_json = excluded.vector_json,
+                updated_at = excluded.updated_at
+            """,
+            (content_hash, json.dumps(vector), now),
+        )
