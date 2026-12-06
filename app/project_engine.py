@@ -30,7 +30,7 @@ def _system_prompt() -> str:
         "Do not generate malware, credential theft, covert access, destructive "
         "payloads, or code intended to compromise systems. Do not request that the "
         "UNFOLD backend execute generated code. Files are downloadable source only. "
-        "Keep the project at most 24 files and 220 KB. Record incomplete items honestly."
+        "Supported source stacks include: Python 3.11; dependency-free JavaScript; C17 or C++20 (one source file, or a CMakeLists.txt/Makefile for a multi-file project); C#/.NET 10 console projects using a package-free .csproj; and Ubuntu/Linux Bash CLI tools. Native C and C++ projects should include a CMakeLists.txt for multi-file builds and CTest tests where appropriate. .NET projects must be restorable from the local SDK without NuGet packages in the current offline runner. Bash scripts must pass bash -n. Do not assume outbound network access or install packages during a build. For every stack, provide repeatable tests or verification steps appropriate to its profile. Keep the project at most 24 files and 220 KB. Record incomplete items honestly."
     )
 
 

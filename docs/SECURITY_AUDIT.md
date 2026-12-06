@@ -89,3 +89,16 @@ This is a code and CI verification, not a production service audit. The dedicate
 Production application startup now validates the presence and HTTPS format of Supabase Auth settings before serving traffic, in addition to requiring TLS PostgreSQL. The new scripts/production_preflight.py command checks PostgreSQL connectivity, expected schema/migration versions, RLS on all application tables, optional Redis connectivity, and (for worker role) Docker daemon plus runner-image availability. It never prints credential values and does not call paid model inference.
 
 These checks still do not prove real signup, SMTP delivery, OAuth, a live model call, backup restore, or a deployed end-to-end build. Those remain operator-run release tests.
+
+
+## Polyglot runner and extension review
+
+The repository now includes three distinct offline runner images: default Python/Node/document verification, native C/C++ on Ubuntu 24.04, and package-free .NET 10 console builds. The worker resolves profile and image from validated file types and a trusted registry. Project manifests cannot select arbitrary images. The container source mount and root filesystem are read-only; network is disabled; the process uses a non-root UID and bounded CPU, RAM, pids, open files, output and duration. A separate executable tmpfs is provided for compiler/build outputs. This remains a container boundary rather than a VM boundary and needs ongoing adversarial testing before accepting hostile multi-tenant workloads.
+
+Docker daemon control remains host-level authority. Only the separate worker account should have it; investigate Docker rootless mode where operationally compatible. The API must never receive the Docker socket. Docker documentation explicitly warns that daemon access should be restricted to trusted users and describes the host-mount risks of the daemon surface.
+
+Community extensions are stored as validated declarative manifests. No contributor package is imported into the API process. Formulas use a restricted AST interpreter, templates pass Code Studio path/content checks, commands map to a fixed operation allow-list, and system mechanics are not auto-executed. Publication requires an account ID listed in UNFOLD_EXTENSION_REVIEWER_IDS. Package-signing, advanced provenance, moderation and compatibility policy remain future hardening items.
+
+## Capability evolution safeguards
+
+The system has a documented improvement workflow but does not autonomously edit or deploy its production code. It requires source provenance, proposal, dedicated branch, tests/scans, human review and staged rollback. No billable model inference was run during this implementation. New compilers, dependency sources or runtime profiles must be version-pinned and tested before rollout.

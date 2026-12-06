@@ -30,7 +30,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 
 ## M2 — Code Studio iteration
 
-**Status: source generation, versioning, static preview, durable Build & Verify queue and constrained offline runner implemented; production worker activation pending**
+**Status: source generation, versioning, static preview, durable queue and three offline runner profiles implemented; production worker activation pending**
 
 - Source generation with path, size and secret checks.
 - Non-executing Python AST, JSON and TOML checks.
@@ -38,8 +38,11 @@ This roadmap distinguishes shipped code from work that still depends on external
 - AI refinement and immutable project versions.
 - Owner-scoped version listing and restore-as-new-version.
 - Restricted browser preview for static HTML projects with classic local JS/CSS.
+- Separate default, native C/C++ and .NET 10 SDK runner images with source-driven profile selection.
+- Bash syntax validation and isolated execution of small C/C++ and package-free .NET console programs.
+- Offline CMake/Ninja/Make and .NET build paths, including CTest/Make test targets where declared.
 
-**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for package-based Python and React/Vite projects; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
+**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, Node/React and NuGet packages; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
 
 **Acceptance:** a real deployed API queues a saved project, a dedicated worker claims it, checks execute under the isolation profile, logs/status return to the owning user, and cancelled or failed jobs stop safely.
 
@@ -111,3 +114,32 @@ Do not market the service as production-ready until the blocking acceptance crit
 ## Further product and engineering design
 
 See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future product and technical plan, and [OPERATIONS.md](OPERATIONS.md) for the deployment and operations runbook.
+
+
+## M8 — Community extension ecosystem
+
+**Status: declarative extension catalogue and review/install workflow implemented; broad runtime integration pending**
+
+- Versioned command, formula, code-project template and system-mechanic packages.
+- Validated manifests, canonical SHA-256 package digests and immutable package identity per owner/slug/version.
+- Owner-scoped drafts, submission queue, reviewer-only publication, install/uninstall and installed extension listing.
+- Safe formula evaluator with a strict Python AST allow-list; no Python eval, imports, attribute access, loops or arbitrary plugin code.
+- Initial runnable command is limited to the existing isolated project Build & Verify operation.
+- Templates instantiate as normal owner-scoped Code Studio projects.
+- System mechanics are stored as declarative event/condition/action definitions; arbitrary event hooks and side effects are not enabled.
+
+**Remaining:** community moderation tools, package signature/provenance verification, version upgrades/deprecation, ratings/discussions, event-engine execution for reviewed mechanics, extension compatibility tests and publisher security review.
+
+
+## M9 — Capability Improvement Engine
+
+**Status: architecture and governance documented; proposal automation and release integration pending**
+
+- Central trusted capability registry for runner profiles, commands and extension types.
+- Public capability API lets the planner understand supported operations and limitations.
+- Controlled design for evidence capture, provenance, opportunity ranking, generated patch branches, isolated testing, security review, human approval, staged rollout and rollback.
+- Community packages provide a separately reviewed path for extending reusable commands, formulas, templates and mechanics.
+
+**Remaining:** implement the evidence and improvement-proposal ledger, connect approved repository sources and release feeds, generate pull requests from isolated branches, attach test/SBOM/provenance attestations, add maintainer approval policy, staging/canary orchestration, health thresholds and automated rollback. The proposal engine must never self-approve or directly rewrite production.
+
+**Acceptance:** every improvement has attributable evidence, a measurable test, a reviewable patch, a signed build record, explicit maintainer approval, staged health checks and a rehearsed rollback.

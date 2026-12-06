@@ -1,0 +1,25 @@
+# .NET 10 LTS SDK runner. Microsoft .NET 10 images are Ubuntu-based.
+# Python is installed only to run UNFOLD's bounded verifier entrypoint.
+FROM mcr.microsoft.com/dotnet/sdk:10.0
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    DOTNET_CLI_HOME=/sandbox-tmp/dotnet \
+    NUGET_PACKAGES=/build-tmp/nuget-packages \
+    HOME=/sandbox-tmp \
+    TMPDIR=/build-tmp
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY scripts/build_runner.py /opt/unfold-runner.py
+RUN chmod 0555 /opt/unfold-runner.py
+
+USER 65534:65534
+ENTRYPOINT ["python3", "/opt/unfold-runner.py"]

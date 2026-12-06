@@ -13,9 +13,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from app import auth, build_jobs, database, db_migrations, embedding_engine, engine, llm_client, project_engine, rate_limit, storage, usage
+from app import auth, build_jobs, capabilities, database, db_migrations, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
+from app.extensions import ExtensionCommandRequest, ExtensionCreateRequest, ExtensionFormulaRequest, ExtensionReviewRequest
 from app.schema import AppDocument, RefineRequest
 
 
@@ -121,6 +122,12 @@ async def enforce_request_limit(owner_id: str, action: str, request: Request) ->
             detail="Rate limit reached. Please wait before trying again.",
             headers={"Retry-After": str(retry_after)},
         )
+
+
+@app.get("/api/capabilities")
+def list_capabilities() -> dict:
+    """Public, non-secret description of trusted orchestration capabilities."""
+    return capabilities.public_capabilities()
 
 
 @app.get("/api/usage/me")
@@ -391,6 +398,157 @@ async def cancel_build_job(
     if record is None:
         raise HTTPException(status_code=404, detail="Build job not found.")
     return record
+
+
+# Community extension catalogue. Packages are declarative data and are never
+# imported or executed as arbitrary Python modules.
+@app.get("/api/extensions")
+def list_extensions(owner_id: str = Depends(auth.current_owner_id)) -> dict:
+    return {
+        "items": extension_catalog.list_extensions(owner_id),
+        "owned": extension_catalog.list_owned_extensions(owner_id),
+        "installed": extension_catalog.list_installed(owner_id),
+        "can_review": extension_catalog.is_reviewer(owner_id),
+    }
+
+
+@app.get("/api/extensions/review-queue")
+def extension_review_queue(owner_id: str = Depends(auth.current_owner_id)) -> dict:
+    if not extension_catalog.is_reviewer(owner_id):
+        raise HTTPException(status_code=403, detail="Extension reviewer permission is required.")
+    return {"items": extension_catalog.list_review_queue(owner_id)}
+
+
+@app.post("/api/extensions")
+def create_extension(
+    body: ExtensionCreateRequest,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    try:
+        return extension_catalog.create_extension(owner_id, body.manifest)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete("/api/extensions/{extension_id}")
+def delete_extension(
+    extension_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not extension_catalog.delete_extension(extension_id, owner_id):
+        raise HTTPException(status_code=404, detail="Only your draft or rejected extension can be deleted.")
+    return {"deleted": True, "id": extension_id}
+
+
+@app.post("/api/extensions/{extension_id}/submit")
+def submit_extension(
+    extension_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    result = extension_catalog.submit_extension(extension_id, owner_id)
+    if result is None or result.get("status") != "submitted":
+        raise HTTPException(status_code=409, detail="Only your draft or rejected extension can be submitted.")
+    return result
+
+
+@app.post("/api/extensions/{extension_id}/review")
+def review_extension(
+    extension_id: str,
+    body: ExtensionReviewRequest,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not extension_catalog.is_reviewer(owner_id):
+        raise HTTPException(status_code=403, detail="Extension reviewer permission is required.")
+    result = extension_catalog.review_extension(
+        extension_id, owner_id, body.decision, body.note
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Submitted extension not found.")
+    if result.get("status") not in {"published", "rejected"}:
+        raise HTTPException(status_code=409, detail="Extension is not awaiting review.")
+    return result
+
+
+@app.post("/api/extensions/{extension_id}/install")
+def install_extension(
+    extension_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not extension_catalog.install_extension(extension_id, owner_id):
+        raise HTTPException(status_code=404, detail="Published extension not found.")
+    return {"installed": True, "id": extension_id}
+
+
+@app.post("/api/extensions/{extension_id}/uninstall")
+def uninstall_extension(
+    extension_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not extension_catalog.uninstall_extension(extension_id, owner_id):
+        raise HTTPException(status_code=404, detail="Installed extension not found.")
+    return {"installed": False, "id": extension_id}
+
+
+@app.post("/api/extensions/{extension_id}/evaluate")
+def evaluate_extension_formula(
+    extension_id: str,
+    body: ExtensionFormulaRequest,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    try:
+        return extension_catalog.evaluate_formula(extension_id, owner_id, body.values)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/extensions/{extension_id}/instantiate")
+def instantiate_extension_template(
+    extension_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    try:
+        return extension_catalog.instantiate_template(extension_id, owner_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/extensions/{extension_id}/run")
+async def run_extension_command(
+    extension_id: str,
+    body: ExtensionCommandRequest,
+    request: Request,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    extension = extension_catalog.get_usable_extension(extension_id, owner_id)
+    if extension is None:
+        raise HTTPException(status_code=404, detail="Installed extension not found.")
+    manifest = extension["manifest"]
+    if manifest["kind"] != "command" or manifest["payload"]["operation"] != "project.run_checks":
+        raise HTTPException(status_code=422, detail="This extension does not use a supported runnable command.")
+    project_id = body.inputs.get("project_id", "").strip()
+    if not project_id or set(body.inputs) != {"project_id"}:
+        raise HTTPException(status_code=422, detail="The project.run_checks command needs only a project_id input.")
+    if not database.is_postgres_configured():
+        raise HTTPException(status_code=503, detail="Command execution requires PostgreSQL and an active Build & Verify queue.")
+    await enforce_request_limit(owner_id, "build", request)
+    record = await asyncio.to_thread(storage.get_code_project, project_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    try:
+        return await asyncio.to_thread(
+            build_jobs.create_job,
+            owner_id=owner_id,
+            project_id=project_id,
+            project=record,
+        )
+    except build_jobs.BuildQueueLimitExceeded as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail="The source project could not be queued.") from exc
 
 
 @app.delete("/api/projects/{project_id}")

@@ -68,3 +68,24 @@ The first profile is deliberately offline: syntax/format checks and standard-lib
 ## PostgreSQL Row Level Security
 
 The checked-in migration 002 enables PostgreSQL Row Level Security on every application table, including the build queue and migration ledger. No public Data API policies are created. The application accesses the database through a trusted server-side connection and continues to include the authenticated owner in every application query; RLS is an additional public Data API boundary, not a replacement for application authorization. Production startup and the deployment preflight now require Supabase Auth configuration and can verify that all expected tables have RLS enabled. Use a server-side database role and never expose DATABASE_URL to the browser.
+
+
+## Polyglot runner profiles
+
+Build & Verify selects a runner from the validated source paths and uses an operator-configured image name. The user cannot choose an arbitrary image or Docker argument. The current images are:
+
+- Default Python/Node profile with JSON/TOML, HTML/CSS and Bash syntax checks.
+- Native Ubuntu 24.04 LTS profile with GCC/G++, CMake, Ninja and Make for C17/C++20.
+- Microsoft .NET 10 LTS SDK profile for package-free offline console builds.
+
+A C/C++ multi-file project uses CMakeLists.txt or Makefile; CMake projects can define CTest tests. The .NET profile refuses PackageReference/remote NuGet packages and runs one selected console project. The API never executes the source. The worker is privileged and must remain separate from the public API. See BUILD_WORKER.md for limits.
+
+## Capability registry and extensions
+
+`app/capabilities.py` is the trusted map of built-in runner profiles and command IDs. The API exposes a safe public view at `GET /api/capabilities`. A project can request a capability, but cannot create a new privileged operation or select an image.
+
+The extension catalogue stores versioned declarative package manifests for commands, formulas, templates and system mechanics. The formula evaluator interprets a restricted AST; templates are validated and instantiated as owner-owned projects; the first command maps to the existing project build queue. System mechanics are definitions awaiting a separate event engine, not executable hooks.
+
+## Controlled system evolution
+
+The Capability Improvement Engine is documented in [SYSTEM_ORCHESTRATION.md](SYSTEM_ORCHESTRATION.md). The intended flow is evidence capture, source provenance, proposal, a separate Git branch, automated tests/security review, authorized human approval and staged rollout. External web content is research input, not trusted system instructions or code to execute.

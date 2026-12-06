@@ -16,7 +16,7 @@ The runner is intentionally offline and does not install dependencies. It curren
 - Basic HTML parsing and CSS brace balance
 - Standard-library Python `unittest` tests, when a `tests/` directory exists
 
-A non-empty Python requirements file, Python package dependencies in pyproject.toml, or external dependencies in package.json are rejected. TypeScript and JSX files are not supported in this first profile. This is an explicit limitation, not a passing build with skipped package installation.
+A non-empty Python requirements file, Python package dependencies in pyproject.toml, external dependencies in package.json, TypeScript and JSX files are rejected by the default profile. Native C/C++ and .NET are handled by separate prebuilt offline profiles, described below. This is an explicit limitation, not a passing build with skipped package installation.
 
 ## Required infrastructure
 
@@ -32,6 +32,8 @@ Build the image on the dedicated worker host:
 
 ```bash
 docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
+docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
+docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
 ```
 
 The CI pipeline runs a harmless fixture through the same image with the same core isolation flags.
@@ -45,6 +47,8 @@ python -m pip install -r requirements.txt
 export APP_ENV=production
 export DATABASE_URL='YOUR_SERVER_SIDE_POSTGRES_CONNECTION'
 export UNFOLD_BUILD_RUNNER_IMAGE=unfold-build-runner:1
+export UNFOLD_BUILD_RUNNER_NATIVE_IMAGE=unfold-build-runner-native:1
+export UNFOLD_BUILD_RUNNER_DOTNET_IMAGE=unfold-build-runner-dotnet:1
 python -m app.build_worker
 ```
 
@@ -67,7 +71,8 @@ The worker uses a fixed argument array; it does not interpolate user strings int
 - `--cap-drop=ALL` and `no-new-privileges`
 - a non-root UID
 - 512 MB memory, one CPU, 64 processes and 64 open files
-- a 64 MB `/tmp` tmpfs mounted `noexec,nosuid`
+- a 64 MB home tmpfs owned by the unprivileged container UID and mounted `noexec,nosuid,nodev`
+- a separate 128 MB build tmpfs owned by the same UID and mounted `exec,nosuid,nodev` so compilers can create and run temporary test binaries without changing the read-only source mount
 - bounded wall-clock time and captured output
 - no application secrets or database connection passed into the container
 
@@ -113,3 +118,35 @@ sudo install -d -o unfold -g docker -m 0750 /var/lib/unfold-worker/tmp
 ```
 
 Do not change TMPDIR to a systemd-private `/tmp` path; Docker would not be able to resolve that source path when creating the project container.
+
+
+## Supported polyglot profiles
+
+The worker selects a fixed image from the validated snapshot. The project cannot select a Docker image or inject arbitrary Docker arguments.
+
+- **Default profile:** Python syntax and standard-library unittest, Node syntax for dependency-free JavaScript, JSON/TOML, HTML/CSS parsing and Bash syntax checks.
+- **Native profile:** Ubuntu 24.04 LTS with GCC/G++, CMake, Ninja and Make. It compiles/runs a single C17/C++20 program, or builds a multi-file C/C++ project with CMake or Make. If CTest or a Makefile test/check target is declared, the runner executes it. Programs run only in the disposable container under the same CPU, memory, process and wall-clock limits.
+- **.NET profile:** Microsoft .NET 10 LTS SDK. It builds package-free .NET projects using the SDK's local framework packs. It runs a single declared console executable after a successful build. NuGet package references and package downloads are rejected because these images run offline.
+
+C/C++ dependencies must already exist in the approved native image. Multi-file projects should supply a CMakeLists.txt or Makefile. .NET projects should target net10.0 and avoid PackageReference until a separate dependency profile with a vetted lockfile, package cache and supply-chain checks is approved.
+
+Ubuntu 24.04 LTS is selected as a stable toolchain base; the profile uses its packaged GCC, CMake and Ninja. The .NET image uses Microsoft's official .NET 10 SDK image, which is Ubuntu-based and supported as an LTS SDK. This profile selection is not an endorsement to use arbitrary images supplied by contributors.
+
+
+## Privileged worker host hardening
+
+The worker process controls the Docker daemon and therefore has host-level authority. Keep it on its own isolated VM with a dedicated OS account and no public API service. Restrict host access, firewall ingress, database privileges and audit logs. Where the selected host and Docker setup support it, evaluate Docker Rootless Mode for the daemon rather than adding the worker account to a rootful docker group. Rootless mode reduces daemon/runtime privilege but has compatibility and networking/storage prerequisites; test the worker, bind mounts and resource limits before switching.
+
+The generated project container uses Docker's default seccomp profile unless the host daemon policy overrides it. Keep the default profile enabled; do not set seccomp=unconfined. Retain --network=none, --cap-drop=ALL, no-new-privileges, unprivileged UID, read-only source/root, bounded tmpfs and resource limits.
+
+## Three image deployment checklist
+
+Build all three trusted images on the same worker VM as the code version:
+
+```bash
+docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
+docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
+docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1
+```
+
+Set all three image variables in the worker's private environment file. The default example file lists the exact names. Run `python -m scripts.production_preflight --role worker` after the API has applied database migrations; this checks Docker and the configured runner images. Preflight does not run an actual customer build.

@@ -1,8 +1,8 @@
-"""Minimal isolated project verifier; copied into Dockerfile.build-runner.
+"""Bounded, offline verifier for UNFOLD's isolated language profiles.
 
-The source mount is read-only. Files are copied into a bounded container tmpfs
-before tests run. No package manager, dependency installation, network or
-application server is invoked.
+The worker copies validated project snapshots into container tmpfs. This program
+never downloads packages. C/C++ and C# programs may be compiled and executed
+only inside their disposable, resource-limited Docker container.
 """
 import ast
 import json
@@ -13,12 +13,13 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-
+import xml.etree.ElementTree as ET
 
 MAX_FILES = 24
 MAX_BYTES = 220_000
 MAX_OUTPUT = 16_000
 MAX_SECONDS_PER_CHECK = 25
+MAX_PROGRAM_SECONDS = 8
 
 
 def emit(message: str) -> None:
@@ -44,7 +45,40 @@ def _safe_source(root: Path) -> list[Path]:
     return files
 
 
-def _check_manifest(files: list[Path], root: Path) -> None:
+def _run(args: list[str], cwd: Path, *, timeout: int = MAX_SECONDS_PER_CHECK) -> str:
+    result = subprocess.run(
+        args,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+        check=False,
+        env={
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": os.environ.get("HOME", "/sandbox-tmp"),
+            "TMPDIR": os.environ.get("TMPDIR", "/build-tmp"),
+            "DOTNET_CLI_HOME": os.environ.get("DOTNET_CLI_HOME", "/sandbox-tmp/dotnet"),
+            "DOTNET_NOLOGO": "1",
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+            "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
+            "NUGET_PACKAGES": "/build-tmp/nuget-packages",
+            "NUGET_XMLDOC_MODE": "skip",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONUNBUFFERED": "1",
+            "NODE_OPTIONS": "--max-old-space-size=128",
+        },
+    )
+    output = (result.stdout or "")[-MAX_OUTPUT:]
+    if output:
+        emit(output.rstrip())
+    if result.returncode != 0:
+        raise RuntimeError("Check failed: " + " ".join(args))
+    return output
+
+
+def _check_manifest(root: Path) -> None:
     package = root / "package.json"
     if package.exists():
         data = json.loads(package.read_text(encoding="utf-8"))
@@ -78,44 +112,37 @@ def _check_manifest(files: list[Path], root: Path) -> None:
             raise ValueError("Python project dependencies require a reviewed, prebuilt runner image.")
 
 
-def _run(args: list[str], cwd: Path) -> None:
-    result = subprocess.run(
-        args,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-        timeout=MAX_SECONDS_PER_CHECK,
-        check=False,
-        env={
-            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            "HOME": "/tmp",
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONUNBUFFERED": "1",
-            "NODE_OPTIONS": "--max-old-space-size=128",
-        },
-    )
-    output = (result.stdout or "")[-MAX_OUTPUT:]
-    if output:
-        emit(output.rstrip())
-    if result.returncode != 0:
-        raise RuntimeError("Check failed: " + " ".join(args))
+def _detect_profile(root: Path) -> str:
+    forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
+    if forced in {"default", "native", "dotnet"}:
+        return forced
+    if forced != "auto":
+        raise ValueError("Unsupported runner profile configuration.")
+    files = [path for path in root.rglob("*") if path.is_file()]
+    names = {path.name.lower() for path in files}
+    suffixes = {path.suffix.lower() for path in files}
+    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
+        return "dotnet"
+    if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
+        {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
+    ):
+        return "native"
+    return "default"
 
 
-def verify(source: Path) -> int:
-    root = source.resolve(strict=True)
-    source_files = _safe_source(root)
-    work = Path(tempfile.gettempdir()) / "unfold-project"
-    if work.exists():
-        shutil.rmtree(work)
-    shutil.copytree(root, work)
-    _check_manifest(source_files, work)
+def _verify_default(work: Path) -> int:
+    _check_manifest(work)
     checked = 0
 
-    unsupported = sorted(path for path in work.rglob("*") if path.is_file() and path.suffix.lower() in {".jsx", ".ts", ".tsx"})
+    unsupported = sorted(
+        path for path in work.rglob("*")
+        if path.is_file() and path.suffix.lower() in {".jsx", ".ts", ".tsx"}
+    )
     if unsupported:
-        raise ValueError("TypeScript/JSX projects need a reviewed, prebuilt frontend toolchain; this worker currently verifies Python and dependency-free JavaScript only.")
+        raise ValueError(
+            "TypeScript/JSX projects need a reviewed frontend toolchain; "
+            "this profile verifies Python and dependency-free JavaScript only."
+        )
 
     for path in sorted(work.rglob("*.py")):
         relative = path.relative_to(work)
@@ -139,6 +166,9 @@ def verify(source: Path) -> int:
     for path in sorted(work.rglob("*.js")):
         _run(["node", "--check", str(path)], work)
         checked += 1
+    for path in sorted(work.rglob("*.sh")):
+        _run(["bash", "-n", str(path)], work)
+        checked += 1
 
     for html in sorted(work.rglob("*.html")):
         from html.parser import HTMLParser
@@ -152,8 +182,7 @@ def verify(source: Path) -> int:
             raise RuntimeError(f"HTML parse error in {html.relative_to(work)}: {exc}") from exc
         checked += 1
 
-    css_files = sorted(work.rglob("*.css"))
-    for path in css_files:
+    for path in sorted(work.rglob("*.css")):
         text = path.read_text(encoding="utf-8")
         if text.count("{") != text.count("}"):
             raise RuntimeError(f"Unbalanced CSS braces in {path.relative_to(work)}.")
@@ -169,12 +198,168 @@ def verify(source: Path) -> int:
     return 0
 
 
+def _verify_native(work: Path) -> int:
+    c_sources = sorted(work.rglob("*.c"))
+    cpp_sources = sorted(
+        path for pattern in ("*.cc", "*.cpp", "*.cxx") for path in work.rglob(pattern)
+    )
+    makefile = next((work / name for name in ("Makefile", "makefile", "GNUmakefile") if (work / name).is_file()), None)
+    if not c_sources and not cpp_sources and not (work / "CMakeLists.txt").is_file() and makefile is None:
+        raise ValueError("The native profile needs C/C++ source files or a CMakeLists.txt file.")
+
+    cmake = work / "CMakeLists.txt"
+    if cmake.is_file():
+        build_dir = Path(os.environ.get("TMPDIR", "/build-tmp")) / "native-build"
+        emit("Configuring the C/C++ project with CMake and Ninja (offline mode)...")
+        _run([
+            "cmake", "-S", str(work), "-B", str(build_dir), "-G", "Ninja",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
+            "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF",
+            "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF",
+        ], work)
+        _run(["cmake", "--build", str(build_dir), "--parallel", "2"], work)
+        test_file = build_dir / "CTestTestfile.cmake"
+        if test_file.is_file():
+            _run(["ctest", "--test-dir", str(build_dir), "--output-on-failure", "--timeout", "8"], work)
+            emit("PASS: CMake build and configured CTest suite completed.")
+        else:
+            emit("PASS: CMake build completed; project did not define CTest tests.")
+        return 0
+
+    if makefile is not None:
+        emit("Building the native project with its Makefile (offline mode)...")
+        _run(["make", "--no-print-directory", "--jobs=2"], work)
+        make_text = makefile.read_text(encoding="utf-8", errors="replace")
+        test_target = re.search(r"(?m)^(test|check)\s*:", make_text)
+        if test_target:
+            _run(["make", "--no-print-directory", test_target.group(1)], work)
+            emit("PASS: Makefile build and test target completed.")
+        else:
+            emit("PASS: Makefile build completed; no test/check target was declared.")
+        return 0
+
+    if c_sources and cpp_sources:
+        raise ValueError("Mixed C and C++ sources need a CMakeLists.txt build definition.")
+    sources = c_sources or cpp_sources
+    if len(sources) != 1:
+        raise ValueError(
+            "A multi-file native project needs a CMakeLists.txt or Makefile. "
+            "Single-file C and C++ programs are supported directly."
+        )
+
+    binary = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-native-program"
+    compiler = "gcc" if c_sources else "g++"
+    standard = "-std=c17" if c_sources else "-std=c++20"
+    emit(f"Compiling {sources[0].relative_to(work)} with {compiler}...")
+    _run([
+        compiler, standard, "-O2", "-Wall", "-Wextra", "-Werror",
+        "-fstack-protector-strong", str(sources[0]), "-o", str(binary),
+    ], work)
+    emit("Running the compiled program inside the isolated container...")
+    _run([str(binary)], work, timeout=MAX_PROGRAM_SECONDS)
+    emit("PASS: native source compiled and the program exited successfully.")
+    return 0
+
+
+def _verify_dotnet(work: Path) -> int:
+    projects = sorted(work.rglob("*.csproj"))
+    solutions = sorted([*work.rglob("*.sln"), *work.rglob("*.slnx")])
+    if not projects:
+        raise ValueError("The .NET profile requires at least one .csproj project file.")
+    if len(projects) > 1 and not solutions:
+        raise ValueError("Multiple .NET projects need a .sln or .slnx solution file.")
+
+    for project in projects:
+        try:
+            root = ET.parse(project).getroot()
+        except ET.ParseError as exc:
+            raise ValueError(f"Invalid XML in {project.relative_to(work)}: {exc}") from exc
+        forbidden = {"PackageReference", "PackageVersion", "PackageDownload", "RestoreSources"}
+        found = [element.tag.rsplit("}", 1)[-1] for element in root.iter()]
+        if forbidden.intersection(found):
+            raise ValueError(
+                "External NuGet package references are disabled in the offline .NET profile. "
+                "A reviewed package-lock and prebuilt dependency image is required."
+            )
+
+    for props in list(work.rglob("*.props")) + list(work.rglob("*.targets")):
+        try:
+            root = ET.parse(props).getroot()
+        except ET.ParseError as exc:
+            raise ValueError(f"Invalid XML in {props.relative_to(work)}: {exc}") from exc
+        if any(
+            element.tag.rsplit("}", 1)[-1] in {
+                "PackageReference", "PackageVersion", "PackageDownload", "RestoreSources"
+            }
+            for element in root.iter()
+        ):
+            raise ValueError("NuGet package declarations in imported build files are not supported.")
+    if (work / "packages.config").exists():
+        raise ValueError("packages.config dependency restore is disabled in the offline .NET profile.")
+
+    target = solutions[0] if solutions else projects[0]
+    feed = Path(os.environ.get("TMPDIR", "/build-tmp")) / "empty-nuget-feed"
+    feed.mkdir(parents=True, exist_ok=True)
+    emit("Restoring .NET framework references from the local SDK only...")
+    _run([
+        "dotnet", "restore", str(target), "--source", str(feed),
+        "--ignore-failed-sources", "-p:NuGetAudit=false",
+    ], work, timeout=MAX_SECONDS_PER_CHECK)
+    emit("Building the .NET project with the .NET 10 SDK...")
+    _run([
+        "dotnet", "build", str(target), "--no-restore",
+        "--configuration", "Release", "-p:NuGetAudit=false",
+    ], work, timeout=MAX_SECONDS_PER_CHECK)
+
+    executable_projects = []
+    for project in projects:
+        try:
+            root = ET.parse(project).getroot()
+        except ET.ParseError:
+            continue
+        output_types = [
+            (element.text or "").strip().lower()
+            for element in root.iter()
+            if element.tag.rsplit("}", 1)[-1] == "OutputType"
+        ]
+        if output_types and output_types[-1] == "exe":
+            executable_projects.append(project)
+
+    if len(executable_projects) == 1:
+        emit("Running the compiled .NET console application inside the isolated container...")
+        _run([
+            "dotnet", "run", "--no-build", "--no-restore",
+            "--configuration", "Release", "--project", str(executable_projects[0]),
+        ], work, timeout=MAX_PROGRAM_SECONDS)
+        emit("PASS: .NET project built and its console application exited successfully.")
+    else:
+        emit("PASS: .NET project build completed; no single console entry project was selected for execution.")
+    return 0
+
+
+def verify(source: Path) -> int:
+    root = source.resolve(strict=True)
+    source_files = _safe_source(root)
+    work = Path(tempfile.gettempdir()) / "unfold-project"
+    if work.exists():
+        shutil.rmtree(work)
+    shutil.copytree(root, work)
+    profile = _detect_profile(work)
+    emit("UNFOLD runner profile: " + profile)
+    if profile == "native":
+        return _verify_native(work)
+    if profile == "dotnet":
+        return _verify_dotnet(work)
+    return _verify_default(work)
+
+
 if __name__ == "__main__":
     try:
         source_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/workspace")
         raise SystemExit(verify(source_path))
     except subprocess.TimeoutExpired:
-        emit("FAIL: a check exceeded its per-command time limit.")
+        emit("FAIL: a check exceeded its time limit.")
         raise SystemExit(124)
     except Exception as exc:
         emit("FAIL: " + str(exc))

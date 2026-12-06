@@ -15,7 +15,7 @@ import tempfile
 import time
 from uuid import uuid4
 
-from app import build_jobs, database
+from app import build_jobs, capabilities, database
 from app.project_schema import CodeProjectDocument
 from pydantic import ValidationError
 
@@ -101,12 +101,20 @@ def run_isolated(
             "logs": "Docker executable was not found on the worker PATH.",
             "error_code": "docker_cli_missing",
         }
-    image = os.getenv("UNFOLD_BUILD_RUNNER_IMAGE", "unfold-build-runner:1").strip()
-    if not image or any(ch.isspace() for ch in image):
+    try:
+        snapshot = json.loads(job["source_json"])
+        source_paths = [
+            item.get("path", "")
+            for item in snapshot.get("files", [])
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        ]
+        profile = capabilities.detect_runner_profile(source_paths)
+        image = capabilities.runner_image(profile)
+    except (KeyError, TypeError, ValueError):
         return {
             "status": "failed", "exit_code": None, "duration_ms": 0,
-            "logs": "Worker configuration error: invalid runner image name.",
-            "error_code": "runner_image_invalid",
+            "logs": "The saved source snapshot or trusted runner profile could not be resolved.",
+            "error_code": "runner_profile_invalid",
         }
 
     logs = bytearray()
@@ -135,11 +143,13 @@ def run_isolated(
                 "--cap-drop=ALL", "--security-opt=no-new-privileges",
                 "--pids-limit=64", "--memory=512m", "--memory-swap=512m",
                 "--cpus=1", "--ulimit", "nofile=64:64",
-                "--tmpfs", "/sandbox-tmp:rw,noexec,nosuid,size=64m",
+                "--tmpfs", "/sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700",
+                "--tmpfs", "/build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700",
                 "--user", "65534:65534", "--workdir", "/workspace",
                 "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
                 "--env", "HOME=/sandbox-tmp",
-                "--env", "TMPDIR=/sandbox-tmp",
+                "--env", "TMPDIR=/build-tmp",
+                "--env", "UNFOLD_RUNNER_PROFILE=" + profile,
                 "--env", "PYTHONDONTWRITEBYTECODE=1",
                 "--env", "PYTHONUNBUFFERED=1",
                 image,
@@ -255,7 +265,7 @@ def run_isolated(
             "status": status,
             "exit_code": exit_code,
             "duration_ms": int((time.monotonic() - started) * 1000),
-            "logs": bytes(logs).decode("utf-8", errors="replace")[-MAX_STORED_LOG_CHARS:],
+            "logs": ("Runner profile: " + profile + "\\n" + bytes(logs).decode("utf-8", errors="replace"))[-MAX_STORED_LOG_CHARS:],
             "error_code": error_code,
         }
 

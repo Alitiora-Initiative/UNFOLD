@@ -255,3 +255,42 @@ UNFOLD has owner-scoped SQLite storage for local development and an optional poo
 7. Test real model calls for every role/provider and instrument latency, cost, errors and token usage.
 
 See docs/ARCHITECTURE.md, docs/SECURITY_AUDIT.md, docs/SUPABASE_AUTH.md, docs/BUILD_WORKER.md and docs/MODEL_OPERATIONS.md.
+
+
+## Polyglot Build & Verify profiles
+
+Code Studio and the isolated worker now include three separate runner profiles:
+
+| Profile | Toolchain | Current boundary |
+|---|---|---|
+| Default | Python 3.11, Node.js and HTML/CSS checks | Python syntax/tests, JSON/TOML, dependency-free JavaScript, HTML/CSS and Bash syntax |
+| Native | Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file programs, or multi-file C/C++ using CMake/Make; configured CTest or Make test targets |
+| .NET | Microsoft .NET 10 LTS SDK image | Package-free .NET console projects restored from the local SDK; NuGet package downloads are disabled |
+
+Build each image on the dedicated worker host:
+
+    docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
+    docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
+    docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
+
+The worker selects a runner from validated source extensions and manifests. It does not accept a caller-supplied image name. Each project container has no network, no secrets, a read-only source mount/root filesystem, dropped Linux capabilities, an unprivileged UID, bounded CPU/memory/processes/output/time, a no-execute home tmpfs, and a separate bounded executable build tmpfs. Compiled programs run only within that disposable container.
+
+This is the first native/.NET profile release. It does not install unreviewed dependencies, access the network, build arbitrary Docker-in-Docker images, or promise full ASP.NET service hosting. Those require separate reviewed profiles and test gates.
+
+
+## Developer Extension Lab
+
+Open **Developer Extension Lab** in the workspace sidebar or visit `/static/extensions.html`. Contributors can save, submit, review and install versioned commands, formulas, Code Studio templates and declarative system mechanics.
+
+The current command allow-list includes only `project.run_checks`, which queues the owner's source snapshot in Build & Verify. Formulas use a restricted numeric interpreter rather than Python `eval`. Templates create ordinary owner-scoped Code Studio projects. Mechanics are validated and stored but are not automatically executed yet.
+
+See [docs/EXTENSION_ECOSYSTEM.md](docs/EXTENSION_ECOSYSTEM.md) for package schemas, lifecycle, API routes and contribution rules, and [docs/SYSTEM_ORCHESTRATION.md](docs/SYSTEM_ORCHESTRATION.md) for the end-to-end architecture and controlled self-improvement design.
+
+## Orchestration capabilities
+
+- GET `/api/capabilities` returns the non-secret runner, command and extension capability map.
+- The worker selects only a server-configured runner image from validated project paths.
+- The default runner checks Python/Node/HTML/CSS/Bash; the native runner uses Ubuntu 24.04 with GCC/G++, CMake/Ninja/Make for C17/C++20; the .NET runner uses the official .NET 10 LTS SDK image for offline, package-free console projects.
+- All generated project builds run inside a disposable offline container, never inside FastAPI.
+
+The initial .NET runner intentionally blocks unreviewed NuGet package downloads. Dependency-enabled .NET, Python and React/Vite profiles require pinned lockfiles, approved package mirrors/caches and separate security tests.

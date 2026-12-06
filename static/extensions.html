@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a12">
+  <meta name="description" content="Create, review and install reusable UNFOLD extensions.">
+  <title>UNFOLD — Developer Extension Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/extensions.css">
+</head>
+<body>
+  <header class="ext-topbar">
+    <a class="brand" href="/" aria-label="UNFOLD home">
+      <span class="brand-mark">U<span>·</span></span>
+      <span class="brand-name">UNFOLD</span>
+    </a>
+    <nav><a href="/">Workspace</a><span> / </span><strong>Developer Extension Lab</strong></nav>
+    <span id="ext-auth-status" class="ext-auth-status">Connecting…</span>
+  </header>
+
+  <main class="ext-page">
+    <section class="ext-hero">
+      <div class="eyebrow"><span class="eyebrow-line"></span>OPEN EXTENSION ECOSYSTEM</div>
+      <h1>Build on <span class="gradient-text">UNFOLD.</span></h1>
+      <p>Contribute reusable commands, formulas, project templates and system-mechanic definitions. Every package has a version, validation, owner and review history.</p>
+      <div class="ext-principles">
+        <span>VERSIONED PACKAGES</span><span>REVIEW BEFORE PUBLISH</span><span>NO UNREVIEWED PLUG-IN CODE</span>
+      </div>
+    </section>
+
+    <section id="ext-auth-warning" class="ext-warning hidden">
+      <strong>Sign in required</strong>
+      <p>Open the main UNFOLD workspace, sign in to your account, then return here.</p>
+      <a href="/">Go to UNFOLD sign in ↗</a>
+    </section>
+
+    <div class="ext-columns">
+      <section class="ext-panel ext-editor-panel">
+        <div class="ext-panel-heading">
+          <div><span class="eyebrow">CONTRIBUTOR WORKSHOP</span><h2>Create an extension</h2></div>
+          <span class="ext-step">01 / DRAFT</span>
+        </div>
+        <p class="ext-help">Start with one small capability. Save it as a draft, test it, then submit it for publication review.</p>
+        <form id="extension-form">
+          <label class="field-label" for="ext-name">PACKAGE NAME</label>
+          <input id="ext-name" required minlength="2" maxlength="64" value="Revenue Margin Formula" placeholder="A name people can understand">
+          <div class="ext-two-fields">
+            <div>
+              <label class="field-label" for="ext-slug">SLUG</label>
+              <input id="ext-slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxlength="48" value="revenue-margin-formula">
+            </div>
+            <div>
+              <label class="field-label" for="ext-version">VERSION</label>
+              <input id="ext-version" required pattern="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?" value="1.0.0">
+            </div>
+          </div>
+          <label class="field-label" for="ext-summary">WHAT DOES IT ADD?</label>
+          <textarea id="ext-summary" rows="2" maxlength="280" required>Calculates the difference between revenue and costs using a safe reusable formula.</textarea>
+          <label class="field-label" for="ext-kind">EXTENSION TYPE</label>
+          <select id="ext-kind">
+            <option value="formula">Formula</option>
+            <option value="command">Command</option>
+            <option value="template">Code project template</option>
+            <option value="mechanic">System mechanic definition</option>
+          </select>
+          <label class="field-label" for="ext-payload">DEFINITION JSON</label>
+          <textarea id="ext-payload" class="ext-json" rows="11" spellcheck="false" required></textarea>
+          <p class="ext-help">This is a declarative definition, not an arbitrary Python or shell plug-in. The platform checks its shape and allowed operations.</p>
+          <button class="primary-button" id="ext-create-button" type="submit">Save extension draft <span class="button-arrow">→</span></button>
+        </form>
+        <div id="ext-message" class="ext-message" role="status" aria-live="polite"></div>
+      </section>
+
+      <section class="ext-panel">
+        <div class="ext-panel-heading">
+          <div><span class="eyebrow">COMMUNITY LIBRARY</span><h2>Browse extensions</h2></div>
+          <button id="ext-refresh" class="ext-refresh" type="button">Refresh ↻</button>
+        </div>
+        <p class="ext-help">Published packages are available to install. Your drafts and submitted packages remain visible only to you and approved reviewers.</p>
+        <div id="ext-library" class="ext-list"><p class="ext-empty">Loading extensions…</p></div>
+        <div class="ext-divider"></div>
+        <div class="ext-panel-heading">
+          <div><span class="eyebrow">YOUR CONTRIBUTIONS</span><h2>My packages</h2></div>
+        </div>
+        <div id="ext-mine" class="ext-list"><p class="ext-empty">Your packages will appear here.</p></div>
+        <section id="ext-review-section" class="ext-review-section hidden">
+          <div class="ext-divider"></div>
+          <div class="ext-panel-heading">
+            <div><span class="eyebrow">TRUST &amp; SAFETY</span><h2>Review queue</h2></div>
+          </div>
+          <p class="ext-help">Only accounts configured as reviewers can publish contributions.</p>
+          <div id="ext-review-queue" class="ext-list"></div>
+        </section>
+      </section>
+    </div>
+
+    <section class="ext-bottom-note">
+      <strong>How the ecosystem grows</strong>
+      <p>Packages are versioned and reviewed. Formulas run through a limited mathematical interpreter. Templates create normal owner-owned Code Studio projects. The initial command can queue isolated Build &amp; Verify checks. System mechanics are validated definitions; automatic event execution is not enabled yet.</p>
+      <a href="https://github.com/Alitiora-Initiative/UNFOLD" target="_blank" rel="noreferrer">Contribute source code through GitHub ↗</a>
+    </section>
+  </main>
+  <div id="ext-toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
+  <script src="/static/extensions.js" defer></script>
+</body>
+</html>

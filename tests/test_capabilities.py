@@ -1,0 +1,33 @@
+from app import capabilities
+
+
+def test_runner_selection_uses_source_manifest_paths():
+    assert capabilities.detect_runner_profile(["Program.cs", "Sample.csproj"]) == "dotnet"
+    assert capabilities.detect_runner_profile(["src/main.cpp", "CMakeLists.txt"]) == "native"
+    assert capabilities.detect_runner_profile(["main.c"]) == "native"
+    assert capabilities.detect_runner_profile(["app/main.py", "README.md"]) == "default"
+    assert capabilities.detect_runner_profile(["scripts/run.sh"]) == "default"
+
+
+def test_runner_images_are_operator_configured_and_option_safe(monkeypatch):
+    assert capabilities.runner_image("native") == "unfold-build-runner-native:1"
+    assert capabilities.runner_image("dotnet") == "unfold-build-runner-dotnet:1"
+    monkeypatch.setenv("UNFOLD_BUILD_RUNNER_NATIVE_IMAGE", "--privileged")
+    try:
+        capabilities.runner_image("native")
+        assert False, "An option-like image name must be rejected."
+    except ValueError:
+        pass
+    try:
+        capabilities.runner_image("untrusted")
+        assert False, "An unregistered profile must be rejected."
+    except ValueError:
+        pass
+
+
+def test_public_capability_registry_does_not_disclose_private_image_names(monkeypatch):
+    monkeypatch.setenv("UNFOLD_BUILD_RUNNER_NATIVE_IMAGE", "internal-build-image")
+    public = capabilities.public_capabilities()
+    assert [item["id"] for item in public["runners"]] == ["default", "native", "dotnet"]
+    assert "project.run_checks" in str(public)
+    assert "internal-build-image" not in str(public)

@@ -8,7 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ALLOWED_SUFFIXES = {
     ".py", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".json",
     ".md", ".toml", ".yaml", ".yml", ".sql", ".txt", ".sh",
-    ".gitignore", ".example",
+    ".gitignore", ".example", ".c", ".h", ".hpp", ".hh", ".hxx",
+    ".cpp", ".cc", ".cxx", ".cmake", ".cs", ".csproj", ".sln",
+    ".slnx", ".props", ".targets", ".mk",
 }
 BLOCKED_PARTS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv",
@@ -52,7 +54,7 @@ class ProjectFile(BaseModel):
             raise ValueError("Generated project cannot contain environment secret files.")
         if any(part.split(".")[0].upper() in WINDOWS_RESERVED for part in path.parts):
             raise ValueError("Generated project contains a reserved file name.")
-        if path.suffix.lower() not in ALLOWED_SUFFIXES and path.name not in {"Dockerfile", ".gitignore"}:
+        if path.suffix.lower() not in ALLOWED_SUFFIXES and path.name not in {"Dockerfile", ".gitignore", "Makefile", "makefile", "GNUmakefile"}:
             raise ValueError("Unsupported generated file type.")
         if path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}:
             raise ValueError("Generated project cannot contain private-key files.")

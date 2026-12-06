@@ -110,3 +110,20 @@ For the separate worker VM, after the API release has applied migrations and the
 Use --strict-warnings when preparing a multi-instance public launch so missing shared Redis and model configuration fail the gate. A passing preflight proves only the settings and infrastructure checks it performs. It does not prove SMTP delivery, real signup/OAuth, model inference, backup restoration, or a real end-to-end Build & Verify job.
 
 The API container must not have Docker socket access. The worker runs on a separate, isolated Linux VM because membership in the Docker group grants host-level privileges. On a systemd-managed VM, install the example unit from deploy/unfold-build-worker.service.example, configure its private EnvironmentFile, and run the worker as a dedicated operating-system account that alone has the required Docker access.
+
+
+## 11. Polyglot worker operations
+
+The worker supports three operator-controlled images. Build them on the isolated worker VM and pin them by digest when moving beyond the first release:
+
+- `unfold-build-runner:1` — Python, dependency-free Node/JavaScript, HTML/CSS and Bash syntax.
+- `unfold-build-runner-native:1` — Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make.
+- `unfold-build-runner-dotnet:1` — official .NET 10 LTS SDK image.
+
+The API and worker must run the same UNFOLD commit. The API has no Docker socket. The worker uses a separate database connection with only the minimum queue privileges practical for the current schema. Before a public release, test Docker Rootless Mode on the selected worker VM and compare its behaviour with the rootful daemon; do not enable rootless mode without testing its systemd user service, storage location, bind mounts and resource controls.
+
+The system supports native C/C++ compile/test, package-free .NET build/run, and the default checks described in BUILD_WORKER.md. It does not yet restore arbitrary packages, build a generic ASP.NET production host, or execute an unrestricted user-selected shell.
+
+## 12. Extension reviewer operations
+
+Set `UNFOLD_EXTENSION_REVIEWER_IDS` on the API host to a comma-separated list of trusted authenticated Supabase user IDs. Without it, users can submit drafts but no account can publish them. Keep the variable in the hosting provider's private environment, not in GitHub source, browser code or a project manifest. Review every package before publication and reject packages with unclear behaviour or unsupported permission requirements.

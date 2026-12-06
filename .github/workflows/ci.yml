@@ -72,15 +72,24 @@ jobs:
       - name: Compile application
         run: python -m compileall -q app tests scripts
       - name: Check browser JavaScript syntax
-        run: node --check static/app.js
+        run: |
+          node --check static/app.js
+          node --check static/extensions.js
       - name: Check shell launcher and agent-skill installer syntax
         run: |
           bash -n scripts/start-qwen4.sh
           bash -n scripts/install_agent_skills.sh
-      - name: Build and run isolated Build & Verify runner
+      - name: Build and run isolated Build & Verify profiles
         run: |
           docker build -f Dockerfile.build-runner -t unfold-build-runner-ci .
-          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /sandbox-tmp:rw,noexec,nosuid,size=64m --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/sandbox-tmp --mount type=bind,source="$PWD/ci/build_runner_fixture",target=/workspace,readonly --workdir=/workspace unfold-build-runner-ci
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp --mount type=bind,source="$PWD/ci/build_runner_fixture",target=/workspace,readonly --workdir=/workspace unfold-build-runner-ci
+          docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native-ci .
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp --env UNFOLD_RUNNER_PROFILE=native --mount type=bind,source="$PWD/ci/build_runner_native_fixture",target=/workspace,readonly --workdir=/workspace unfold-build-runner-native-ci
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp --env UNFOLD_RUNNER_PROFILE=native --mount type=bind,source="$PWD/ci/build_runner_native_cpp_fixture",target=/workspace,readonly --workdir=/workspace unfold-build-runner-native-ci
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp --env UNFOLD_RUNNER_PROFILE=native --mount type=bind,source="$PWD/ci/build_runner_native_cmake_fixture",target=/workspace,readonly --workdir=/workspace unfold-build-runner-native-ci
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp --env UNFOLD_RUNNER_PROFILE=native --mount type=bind,source="$PWD/ci/build_runner_native_make_fixture",target=/workspace,readonly --workdir=/workspace unfold-build-runner-native-ci
+          docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet-ci .
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=1024m --memory-swap=1024m --cpus=1 --ulimit nofile=64:64 --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp --env UNFOLD_RUNNER_PROFILE=dotnet --mount type=bind,source="$PWD/ci/build_runner_dotnet_fixture",target=/workspace,readonly --workdir=/workspace unfold-build-runner-dotnet-ci
       - name: Check Supabase Email Auth configuration (read only)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

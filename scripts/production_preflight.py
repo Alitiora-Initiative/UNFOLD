@@ -21,6 +21,8 @@ EXPECTED_TABLES = (
     "embedding_cache",
     "usage_events",
     "build_jobs",
+    "extension_packages",
+    "extension_installs",
     "schema_migrations",
 )
 
@@ -129,7 +131,7 @@ class Preflight:
         if unprotected:
             raise RuntimeError("Row Level Security is not enabled on: " + ", ".join(unprotected))
         applied_versions = {int(row["version"]) for row in versions}
-        missing_versions = sorted({1, 2} - applied_versions)
+        missing_versions = sorted({1, 2, 3} - applied_versions)
         if missing_versions:
             raise RuntimeError(
                 "Application migration ledger is incomplete. Apply checked-in migrations before starting the worker."
@@ -150,16 +152,18 @@ class Preflight:
                 timeout=10,
                 check=True,
             )
-            image = os.getenv("UNFOLD_BUILD_RUNNER_IMAGE", "unfold-build-runner:1").strip()
-            subprocess.run(
-                [docker_bin, "image", "inspect", image],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-                check=True,
-            )
-            self.passed("Worker Docker", "Docker daemon responds and the configured runner image is available.")
+            from app.capabilities import RUNNER_PROFILES, runner_image
+            for profile in RUNNER_PROFILES:
+                image = runner_image(profile)
+                subprocess.run(
+                    [docker_bin, "image", "inspect", image],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                    check=True,
+                )
+            self.passed("Worker Docker", "Docker daemon responds and all trusted runner images are available.")
         except (OSError, subprocess.SubprocessError) as exc:
             self.fail("Worker Docker", "Docker daemon or runner image check failed (" + exc.__class__.__name__ + ").")
 

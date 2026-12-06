@@ -25,19 +25,20 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         rls_rows = connection.execute(
             "SELECT relname, relrowsecurity FROM pg_class "
             "WHERE oid IN ('public.applications'::regclass, 'public.code_projects'::regclass, "
-            "'public.build_jobs'::regclass)"
+            "'public.build_jobs'::regclass, 'public.extension_packages'::regclass, "
+            "'public.extension_installs'::regclass)"
         ).fetchall()
-    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs"}
+    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs"}
     assert all(row["relrowsecurity"] for row in rls_rows)
 
     # This CI database is disposable. Reset it so the test can be rerun as a
     # separate integration step after the main pytest suite.
     with database.connect_postgres() as connection:
         connection.execute(
-            "TRUNCATE build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
+            "TRUNCATE extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2]
+    assert db_migrations.apply_migrations() == [1, 2, 3]
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",

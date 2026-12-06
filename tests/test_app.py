@@ -285,3 +285,22 @@ def test_build_endpoints_require_postgres_and_do_not_run_in_sqlite(tmp_path, mon
 
     status = client.get("/api/build-jobs/unknown-job")
     assert status.status_code == 503
+
+
+
+def test_public_capabilities_and_extension_catalogue_are_safe(tmp_path, monkeypatch):
+    monkeypatch.delenv("UNFOLD_EXTENSION_REVIEWER_IDS", raising=False)
+    client = make_client(tmp_path, monkeypatch)
+    capabilities_response = client.get("/api/capabilities")
+    assert capabilities_response.status_code == 200
+    capability_data = capabilities_response.json()
+    assert [item["id"] for item in capability_data["runners"]] == ["default", "native", "dotnet"]
+    assert "Docker" not in str(capability_data.get("private_environment", {}))
+
+    extension_response = client.get("/api/extensions")
+    assert extension_response.status_code == 200
+    extension_data = extension_response.json()
+    assert extension_data["items"] == []
+    assert extension_data["owned"] == []
+    assert extension_data["installed"] == []
+    assert extension_data["can_review"] is False
