@@ -1,0 +1,138 @@
+"""Real PostgreSQL integration tests. Skipped unless POSTGRES_TEST_URL is provided."""
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from app import database, db_migrations, storage, usage
+from app.schema import AppBlock, AppDocument
+from app.project_schema import CodeProjectDocument, ProjectFile
+
+
+POSTGRES_URL = os.getenv("POSTGRES_TEST_URL", "").strip()
+pytestmark = pytest.mark.skipif(
+    not POSTGRES_URL,
+    reason="POSTGRES_TEST_URL is not configured",
+)
+
+
+def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", POSTGRES_URL)
+    first_application = db_migrations.apply_migrations()
+    assert all(version >= 1 for version in first_application)
+    assert db_migrations.apply_migrations() == []
+
+    # This CI database is disposable. Reset it so the test can be rerun as a
+    # separate integration step after the main pytest suite.
+    with database.connect_postgres() as connection:
+        connection.execute(
+            "TRUNCATE usage_events, embedding_cache, project_versions, code_projects, "
+            "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
+        )
+    assert db_migrations.apply_migrations() == [1]
+
+    document = AppDocument(
+        title="PostgreSQL tenant fixture",
+        summary="An integration fixture stored in the PostgreSQL test service.",
+        category="Test",
+        blocks=[AppBlock(kind="paragraph", text="PostgreSQL storage test.")],
+    )
+    alice = storage.store_app(document, owner_id="alice")
+    bob = storage.store_app(
+        document.model_copy(update={"title": "Bob workspace"}),
+        owner_id="bob",
+    )
+    assert storage.get_app(alice["id"], owner_id="alice")["title"] == "PostgreSQL tenant fixture"
+    assert storage.get_app(alice["id"], owner_id="bob") is None
+    assert [item["id"] for item in storage.list_apps("alice")] == [alice["id"]]
+
+    updated = storage.update_app(
+        alice["id"], document.model_copy(update={"title": "Alice v2"}), owner_id="alice"
+    )
+    assert updated["version_number"] == 2
+    assert len(storage.list_app_versions(alice["id"], "alice")) == 2
+    restored = storage.restore_app_version(alice["id"], 1, owner_id="alice")
+    assert restored["version_number"] == 3
+    assert storage.get_app(bob["id"], owner_id="alice") is None
+
+    project = CodeProjectDocument(
+        name="PostgreSQL source fixture",
+        summary="Integration fixture",
+        stack="Python",
+        files=[
+            ProjectFile(path="README.md", content="# Fixture"),
+            ProjectFile(path="tests/test_fixture.py", content="def test_fixture():\n    assert True\n"),
+            ProjectFile(path="app.py", content="def answer():\n    return 42\n"),
+        ],
+    )
+    saved_project = storage.store_code_project(project, owner_id="alice")
+    assert storage.get_code_project(saved_project["id"], "bob") is None
+    assert storage.get_code_project(saved_project["id"], "alice")["name"] == project.name
+
+    request_id, _ = usage.reserve_usage(
+        owner_id="alice",
+        action="code",
+        provider="test",
+        model="fake",
+        messages=[{"role": "user", "content": "private test prompt"}],
+        max_tokens=64,
+    )
+    usage.finish_usage(
+        request_id,
+        status="succeeded",
+        completion_tokens=9,
+        provider_prompt_tokens=11,
+        provider_completion_tokens=9,
+    )
+    assert usage.summary("alice")["tokens_used"] == 20
+    assert usage.summary("alice")["provider_reported_requests"] == 1
+    assert usage.summary("bob")["tokens_used"] == 0
+    assert "private test prompt" not in str(usage.summary("alice"))
+
+    monkeypatch.setenv("UNFOLD_MONTHLY_MAX_REQUESTS", "1")
+    monkeypatch.setenv("UNFOLD_MONTHLY_MAX_TOKENS", "10000")
+
+    def reserve_limit_slot():
+        try:
+            return usage.reserve_usage(
+                owner_id="concurrent-owner",
+                action="materialize",
+                provider="test",
+                model="fake",
+                messages=[{"role": "user", "content": "concurrent"}],
+                max_tokens=50,
+            )
+        except usage.UsageLimitExceeded:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        reservations = list(executor.map(lambda _: reserve_limit_slot(), range(2)))
+    accepted = [entry for entry in reservations if entry is not None]
+    assert len(accepted) == 1
+    usage.finish_usage(accepted[0][0], status="succeeded", completion_tokens=5)
+    assert usage.summary("concurrent-owner")["requests_used"] == 1
+
+    # Concurrent writes lock the owner record before incrementing version_number.
+    race_document = AppDocument(
+        title="Race fixture",
+        summary="Version lock concurrency test.",
+        category="Test",
+        blocks=[AppBlock(kind="paragraph", text="Concurrent write test.")],
+    )
+    race_app = storage.store_app(race_document, owner_id="version-race")
+
+    def update_race(index):
+        return storage.update_app(
+            race_app["id"],
+            race_document.model_copy(update={"title": f"Version {index}"}),
+            owner_id="version-race",
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        updated_versions = list(executor.map(update_race, (1, 2)))
+    assert sorted(item["version_number"] for item in updated_versions) == [2, 3]
+    assert len(storage.list_app_versions(race_app["id"], "version-race")) == 3
+
+    assert storage.delete_app(alice["id"], owner_id="alice")
+    assert storage.get_app(alice["id"], owner_id="alice") is None
+    database.close_postgres_pool()

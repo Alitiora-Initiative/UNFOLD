@@ -1,5 +1,4 @@
 """Explicit model routing for hosted Qwen4 and local Unsloth GGUF via llama.cpp."""
-import asyncio
 import os
 import time
 from typing import Any
@@ -188,18 +187,12 @@ async def chat_completion(
     started = time.perf_counter()
     if owner_id:
         try:
-            usage_request_id, _estimated_prompt_tokens = await asyncio.to_thread(
-                usage.reserve_usage,
+            usage_request_id, _estimated_prompt_tokens = usage.reserve_usage(
                 owner_id=owner_id, action=role, provider=provider, model=model,
                 messages=messages, max_tokens=max_tokens,
             )
         except usage.UsageLimitExceeded as exc:
             raise ModelGatewayError(str(exc), status_code=429) from exc
-        except Exception as exc:
-            raise ModelGatewayError(
-                "Monthly usage controls are temporarily unavailable; no model request was sent.",
-                status_code=503,
-            ) from exc
 
     payload: dict[str, Any] = {
         "model": model, "messages": messages,
@@ -256,19 +249,14 @@ async def chat_completion(
             if not isinstance(provider_usage, dict):
                 provider_usage = {}
             prompt_tokens = provider_usage.get("prompt_tokens")
-            reported_completion_tokens = provider_usage.get("completion_tokens")
+            completion_tokens = provider_usage.get("completion_tokens")
             try:
                 prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else None
-                reported_completion_tokens = (
-                    int(reported_completion_tokens) if reported_completion_tokens is not None else None
-                )
+                completion_tokens = int(completion_tokens) if completion_tokens is not None else None
             except (TypeError, ValueError):
-                prompt_tokens = reported_completion_tokens = None
-            completion_tokens = (
-                reported_completion_tokens
-                if reported_completion_tokens is not None
-                else max(1, (len(content) + 2) // 3)
-            )
+                prompt_tokens = completion_tokens = None
+            if completion_tokens is None:
+                completion_tokens = max(1, (len(content) + 2) // 3)
         except ModelGatewayError:
             raise
         except httpx.TimeoutException as exc:
@@ -287,12 +275,10 @@ async def chat_completion(
 
         if usage_request_id:
             try:
-                await asyncio.to_thread(
-                    usage.finish_usage,
+                usage.finish_usage(
                     usage_request_id, status="succeeded",
                     completion_tokens=completion_tokens or 0,
                     provider_prompt_tokens=prompt_tokens,
-                    provider_completion_tokens=reported_completion_tokens,
                     latency_ms=int((time.perf_counter() - started) * 1000),
                 )
             except Exception:
@@ -302,8 +288,7 @@ async def chat_completion(
     except Exception as exc:
         if usage_request_id:
             try:
-                await asyncio.to_thread(
-                    usage.finish_usage,
+                usage.finish_usage(
                     usage_request_id, status="failed",
                     latency_ms=int((time.perf_counter() - started) * 1000),
                     error_code=type(exc).__name__,

@@ -54,19 +54,25 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Authenticated GET /api/usage/me and a sidebar allowance meter.
 - Usage events contain safe metadata only; prompts, generated source, files, raw provider payloads and credentials are not stored.
 
-**Remaining:** provision production Redis; migrate the usage ledger and application records together to managed Postgres; add invoice-reconciled provider cost accounting, global spending ceilings, abuse detection and operational alerts.
+**Remaining:** configure the optional PostgreSQL backend against a dedicated managed database; provision production Redis; explicitly import existing SQLite records where needed; add invoice-reconciled provider cost accounting, global spending ceilings, abuse detection and operational alerts.
 
 **Acceptance:** quota reservations remain correct across multiple instances and database failover; provider usage is reconciled against invoices; global emergency limits prevent runaway paid inference.
 
 ## M4 — Production persistence
 
-**Status: local SQLite implementation only; managed database not wired**
+**Status: optional PostgreSQL backend and core migrations implemented; production database/import/backup not configured**
 
-SQLite has owner scoping, project and workspace version snapshots, and a local monthly usage ledger, but is suitable only for local/single-instance operation.
+- SQLite remains the simple local default.
+- DATABASE_URL activates a pooled Psycopg 3 PostgreSQL backend for workspaces, projects, versions and usage events.
+- Versioned SQL migration 001 creates the core schema, owner-scoped indexes, usage ledger, and backfills snapshots from existing PostgreSQL records.
+- Startup migration uses a transaction-scoped advisory lock; a release command is also available.
+- PostgreSQL version updates use row-level locks, and monthly quota reservations use per-owner/per-month advisory locks.
+- Readiness endpoint checks the selected database; Docker health check uses readiness rather than process liveness.
+- CI provisions PostgreSQL 16 and exercises migrations, CRUD, tenant isolation, version restore and usage metering against the real database engine.
 
-**Remaining:** managed Postgres, migrations, backup/restore, retention/deletion, tenant-scoped indexes, transactional concurrency tests and multi-instance deployment.
+**Remaining:** dedicated managed database configuration, verified SQLite-to-PostgreSQL import/cutover, provider backups, restore rehearsal, retention/deletion policy, production pool tuning and multi-instance hosting tests.
 
-**Acceptance:** restore from backup; no loss on redeploy; concurrent sessions work across more than one API instance.
+**Acceptance:** a controlled import preserves all records and snapshots; restore from managed backup is rehearsed; two independent API replicas can safely update the same project and reserve the same account's budget.
 
 ## M5 — Rich source ingestion
 

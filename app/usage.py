@@ -11,6 +11,9 @@ import os
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
+import hashlib
+
+from app import database
 
 
 _owner_context: ContextVar[str | None] = ContextVar("unfold_usage_owner", default=None)
@@ -45,7 +48,9 @@ def _database_path() -> Path:
         return Path(os.getenv("DATABASE_PATH", "data/unfold.sqlite3"))
 
 
-def _connect() -> sqlite3.Connection:
+def _connect():
+    if database.is_postgres_configured():
+        return database.connect_postgres()
     path = _database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=15.0)
@@ -151,6 +156,10 @@ def reserve_usage(
 
     with _connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
+        if database.is_postgres_configured():
+            lock_bytes = hashlib.sha256((owner_id + ":" + month).encode("utf-8")).digest()[:8]
+            lock_id = int.from_bytes(lock_bytes, byteorder="big", signed=True)
+            connection.execute("SELECT pg_advisory_xact_lock(?)", (lock_id,))
         usage = connection.execute(
             """
             SELECT COUNT(*) AS request_count,

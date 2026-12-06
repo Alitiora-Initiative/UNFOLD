@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request,
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import auth, embedding_engine, engine, llm_client, project_engine, rate_limit, storage, usage
+from app import auth, database, db_migrations, embedding_engine, engine, llm_client, project_engine, rate_limit, storage, usage
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
 from app.schema import AppDocument, RefineRequest
@@ -20,7 +20,7 @@ from app.schema import AppDocument, RefineRequest
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "static"
 
-app = FastAPI(title="UNFOLD", description="Turn source material into small, useful software.", version="0.5.0")
+app = FastAPI(title="UNFOLD", description="Turn source material into small, useful software.", version="0.6.0")
 
 
 @app.middleware("http")
@@ -47,6 +47,18 @@ async def security_headers(request, call_next):
     return response
 
 
+@app.on_event("startup")
+def initialize_database() -> None:
+    database.validate_configuration()
+    if database.is_postgres_configured():
+        db_migrations.apply_migrations()
+
+
+@app.on_event("shutdown")
+def close_database_pool() -> None:
+    database.close_postgres_pool()
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -57,7 +69,16 @@ def home() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "service": "unfold", "version": "0.5.0"}
+    return {"status": "ok", "service": "unfold", "version": "0.6.0", "database_backend": database.backend_name()}
+
+
+@app.get("/api/ready")
+def readiness() -> dict:
+    try:
+        database.check_connection()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The configured database is not ready.") from exc
+    return {"status": "ready", "database_backend": database.backend_name()}
 
 
 @app.get("/api/config")
@@ -178,7 +199,7 @@ async def materialize(
             )
     except engine.MaterializationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    return storage.store_app(document, owner_id=owner_id)
+    return await asyncio.to_thread(storage.store_app, document, owner_id)
 
 
 @app.get("/api/apps/{app_id}")
@@ -195,7 +216,7 @@ async def refine_app(
     request: RefineRequest,
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
-    record = storage.get_app(app_id, owner_id=owner_id)
+    record = await asyncio.to_thread(storage.get_app, app_id, owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Workspace not found.")
     try:
@@ -206,7 +227,7 @@ async def refine_app(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Saved workspace could not be validated.") from exc
-    result = storage.update_app(app_id, updated, owner_id=owner_id)
+    result = await asyncio.to_thread(storage.update_app, app_id, updated, owner_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Workspace no longer exists.")
     return result
@@ -281,7 +302,7 @@ async def generate_code_project(
             document = await project_engine.generate_project(body.prompt, body.stack)
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    return storage.store_code_project(document, owner_id=owner_id)
+    return await asyncio.to_thread(storage.store_code_project, document, owner_id)
 
 
 @app.delete("/api/projects/{project_id}")
@@ -319,7 +340,7 @@ async def refine_code_project(
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
     await enforce_request_limit(owner_id, "code_refine", request)
-    record = storage.get_code_project(project_id, owner_id=owner_id)
+    record = await asyncio.to_thread(storage.get_code_project, project_id, owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Code project not found.")
     current = CodeProjectDocument(
@@ -333,7 +354,7 @@ async def refine_code_project(
             document = await project_engine.refine_project(current, body.prompt)
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    updated = storage.update_code_project(project_id, document, owner_id=owner_id)
+    updated = await asyncio.to_thread(storage.update_code_project, project_id, document, owner_id)
     if updated is None:
         raise HTTPException(status_code=404, detail="Code project no longer exists.")
     return updated

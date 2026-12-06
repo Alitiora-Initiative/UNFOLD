@@ -11,5 +11,8 @@ data
 .env.*
 tests
 scripts
+!scripts/
+scripts/*
+!scripts/migrate_database.py
 docs
 node_modules

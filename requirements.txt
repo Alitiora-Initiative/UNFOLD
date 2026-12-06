@@ -7,3 +7,5 @@ pypdf>=5.0,<7.0
 
 PyJWT[crypto]>=2.10,<3.0
 redis>=5.0,<7.0
+
+psycopg[binary,pool]>=3.2,<4

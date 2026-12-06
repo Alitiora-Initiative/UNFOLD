@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from app.schema import AppDocument
 from app.project_schema import CodeProjectDocument
+from app import database
 
 
 DB_PATH = Path(os.getenv("DATABASE_PATH", "data/unfold.sqlite3"))
@@ -19,7 +20,9 @@ def _ensure_column(connection: sqlite3.Connection, table: str, column: str, defi
         connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
-def _connect() -> sqlite3.Connection:
+def _connect():
+    if database.is_postgres_configured():
+        return database.connect_postgres()
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=8.0)
     connection.row_factory = sqlite3.Row
@@ -231,7 +234,7 @@ def update_app(app_id: str, document: AppDocument, owner_id: str = "local") -> d
     with _connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         current = connection.execute(
-            "SELECT version_number FROM applications WHERE id = ? AND owner_id = ?",
+            "SELECT version_number FROM applications WHERE id = ? AND owner_id = ? /*LOCK_ROW*/",
             (app_id, owner_id),
         ).fetchone()
         if current is None:
@@ -297,7 +300,7 @@ def restore_app_version(
     with _connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         current = connection.execute(
-            "SELECT version_number FROM applications WHERE id = ? AND owner_id = ?",
+            "SELECT version_number FROM applications WHERE id = ? AND owner_id = ? /*LOCK_ROW*/",
             (app_id, owner_id),
         ).fetchone()
         target = connection.execute(
@@ -489,7 +492,7 @@ def update_code_project(
     with _connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         current = connection.execute(
-            "SELECT version_number FROM code_projects WHERE id = ? AND owner_id = ?",
+            "SELECT version_number FROM code_projects WHERE id = ? AND owner_id = ? /*LOCK_ROW*/",
             (project_id, owner_id),
         ).fetchone()
         if current is None:
@@ -559,7 +562,7 @@ def restore_code_project_version(
     with _connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         current = connection.execute(
-            "SELECT version_number FROM code_projects WHERE id = ? AND owner_id = ?",
+            "SELECT version_number FROM code_projects WHERE id = ? AND owner_id = ? /*LOCK_ROW*/",
             (project_id, owner_id),
         ).fetchone()
         target = connection.execute(

@@ -35,12 +35,20 @@ def sample_document(title="Verified test workspace"):
 
 def test_health_config_and_no_secret_leak(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
-    assert client.get("/api/health").json()["version"] == "0.5.0"
+    assert client.get("/api/health").json()["version"] == "0.6.0"
     config = client.get("/api/config").json()
     assert config["provider"] == "hf_router"
     assert config["configured"] is False
     assert config["fake_data_fallback"] is False
     assert "token" not in str(config).lower()
+
+
+def test_readiness_reports_the_selected_database_backend(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    response = client.get("/api/ready")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"
+    assert response.json()["database_backend"] == "sqlite"
 
 
 def test_model_health_reports_missing_token(tmp_path, monkeypatch):

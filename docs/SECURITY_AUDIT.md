@@ -30,13 +30,13 @@ Audit date: 2026-12-06. This is a source, automated-test and configuration revie
 ## Remaining launch blockers
 
 1. Live Supabase sign-in and OAuth have not been tested because no dedicated UNFOLD project/provider credentials have been configured.
-2. SQLite remains a local/single-instance database; production needs managed shared storage, migrations, backups, retention and restore testing.
-3. No production Redis service is configured. Monthly quotas currently use the local SQLite ledger and are not shared across instances; production needs one managed transactional database, global spend limits, invoice-reconciled provider costs and abuse alerts.
+2. An optional pooled PostgreSQL backend and versioned migrations are now implemented and covered by a real PostgreSQL CI service. No managed production database has been provisioned, no SQLite import/cutover has been performed, and production backups, retention and restore testing remain.
+3. No production Redis service is configured. Monthly quotas use SQLite in local mode and share PostgreSQL when DATABASE_URL is configured. Production still needs the actual managed database and Redis services, global spend limits, invoice-reconciled provider costs and abuse alerts.
 4. No separate disposable OS/container worker for arbitrary build execution, package installation, backend servers or runtime test execution.
 5. Static source checks do not replace SAST, dependency scanning, runtime tests or independent penetration testing.
 6. Browser preview is limited to static HTML with classic local JS/CSS and is not a full application execution environment.
 7. No OCR for scanned PDFs or robust ingestion for video/audio/web pages.
-8. Per-request token measurement and latency are recorded in the local usage ledger, but full inference-cost reconciliation, distributed traces, structured operational telemetry and alerting are not implemented.
+8. Per-request token measurement and latency are recorded in the usage ledger. The PostgreSQL backend supports sharing that ledger across API instances, but full inference-cost reconciliation, distributed traces, structured operational telemetry and alerting are not implemented.
 9. No complete end-to-end tests against each provider/model role.
 
 ## Integrity rules
@@ -73,3 +73,12 @@ Token totals are not dollar totals. Provider pricing, discounts, free tiers, reg
 - A pending reservation is retained if settling the ledger fails after a provider success. That intentionally errs toward reserving capacity rather than silently recording an unmetered successful call.
 - Monthly UTC boundaries are explicit. Product copy and support materials should state the UTC reset rule.
 - The usage endpoint is protected by the same account identity dependency as workspace and project APIs. Do not add an unauthenticated all-account usage listing.
+
+
+## PostgreSQL code-path audit
+
+A pooled PostgreSQL backend is now available when DATABASE_URL is configured. It uses Psycopg 3, a bounded connection pool, versioned SQL migrations, an advisory lock around migration application, row locks for workspace/project version assignment, and per-owner/month advisory locks for AI quota reservations. Unsupported DATABASE_URL schemes fail instead of silently selecting SQLite. Remote PostgreSQL connections in production require an explicit TLS sslmode.
+
+A real PostgreSQL 16 service is added to CI. The integration suite exercises migration idempotency, owner-scoped application/project reads, workspace version updates/restores, monthly usage accounting, concurrent version writes and concurrent monthly quota reservations.
+
+This is a code and CI verification, not a production service audit. No external managed PostgreSQL project has been created, no live SQLite-to-PostgreSQL migration has been run, and no backup/restore rehearsal has been completed. The PostgreSQL adapter does not yet enable Postgres Row Level Security; application-level owner predicates remain the enforcement layer and require dedicated authorization testing before public launch.

@@ -1,4 +1,5 @@
 """Semantic search over saved UNFOLD apps using Hugging Face embeddings."""
+import asyncio
 import hashlib
 import math
 import os
@@ -77,7 +78,7 @@ def _keyword_results(query: str, records: list[dict]) -> list[dict]:
 
 
 async def search_apps(query: str, owner_id: str = 'local') -> dict:
-    records = storage.list_apps(owner_id)[:40]
+    records = (await asyncio.to_thread(storage.list_apps, owner_id))[:40]
     if not records:
         return {"mode": "keyword", "items": []}
     if not os.getenv("HF_TOKEN", "").strip():
@@ -85,7 +86,9 @@ async def search_apps(query: str, owner_id: str = 'local') -> dict:
 
     texts = [_search_text(record) for record in records]
     hashes = [_hash(text) for text in texts]
-    cached = [storage.get_cached_embedding(digest) for digest in hashes]
+    cached = await asyncio.gather(*(
+        asyncio.to_thread(storage.get_cached_embedding, digest) for digest in hashes
+    ))
     missing_indices = [index for index, vector in enumerate(cached) if vector is None]
     try:
         request_texts = [query] + [texts[index] for index in missing_indices]
@@ -93,7 +96,7 @@ async def search_apps(query: str, owner_id: str = 'local') -> dict:
         query_vector = vectors[0]
         for offset, index in enumerate(missing_indices, start=1):
             cached[index] = vectors[offset]
-            storage.set_cached_embedding(hashes[index], vectors[offset])
+            await asyncio.to_thread(storage.set_cached_embedding, hashes[index], vectors[offset])
         scored = []
         for record, vector in zip(records, cached):
             if vector is not None:

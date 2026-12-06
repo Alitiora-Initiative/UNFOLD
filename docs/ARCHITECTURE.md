@@ -7,7 +7,7 @@
 3. **Identity:** optional local single-user mode; Supabase Auth in production. The backend verifies ES256/RS256 access tokens using the project's JWKS endpoint and uses the verified JWT subject as the owner key.
 4. **Model gateway:** explicit Hugging Face Inference Providers route or local llama.cpp server.
 5. **Models:** Qwen4 for materialization, code generation/refinement and image interpretation; Qwen3 Embedding for semantic search.
-6. **Persistence:** SQLite with owner_id on applications and code projects; project_versions stores immutable, owner-scoped source snapshots.
+6. **Persistence:** SQLite for local development or pooled PostgreSQL when DATABASE_URL is set. Both store owner-scoped workspaces, projects and immutable snapshots; PostgreSQL schema is maintained by versioned SQL migrations. The same PostgreSQL database stores the AI usage ledger.
 
 ## Materialization
 
@@ -46,3 +46,14 @@ The application includes an atomic Redis sorted-set/Lua sliding-window limiter k
 - Keyword fallback is labelled when embeddings are unavailable.
 - Token presence does not mean hosted inference has been successfully probed.
 - Local readiness requires llama.cpp health and model-list checks.
+
+
+## PostgreSQL backend and transaction semantics
+
+Set DATABASE_URL to a dedicated PostgreSQL connection string to switch all workspace, project, version and usage-ledger persistence from SQLite to PostgreSQL. A bounded Psycopg 3 connection pool is shared by the API process. SQLite remains the default when DATABASE_URL is blank. Do not run API instances with different DATABASE_URL values for the same tenant population.
+
+The checked-in migrations/postgres scripts create the core tables and indexes, add the current owner/version/usage columns, and backfill version snapshots from existing PostgreSQL application and project records. The migration runner records applied versions and uses a transaction-scoped advisory lock so multiple application instances starting at the same time do not concurrently apply the same migration.
+
+Project and workspace version updates use row-level locking on PostgreSQL to serialize version-number assignment. Monthly usage reservations use an advisory lock derived from the owner and UTC billing month before reading and inserting a reservation, preventing separate API processes from passing the same remaining monthly allowance concurrently. The SQLite backend uses its existing immediate write transaction.
+
+A PostgreSQL deployment does not automatically import an existing SQLite file. A separate verified import/cutover process must be performed if local data needs to be preserved. Production still needs provider-specific backups, restore rehearsals, retention rules, connection-pool sizing based on the hosting/database limits, monitoring, and a managed service configuration with TLS.

@@ -44,9 +44,22 @@ Every authenticated model operation runs inside an owner context. The gateway re
 
 Configure UNFOLD_MONTHLY_MAX_REQUESTS and UNFOLD_MONTHLY_MAX_TOKENS. A value of 0 disables that one limit. Defaults are 120 calls and 300,000 tokens per authenticated owner per UTC month. The application responds with HTTP 429 when an account has reached either ceiling. Failed calls are counted as requests; the reserved output ceiling is released, while estimated or provider-reported input usage remains as a conservative record.
 
-Inspect the signed-in account's allowance through GET /api/usage/me. This endpoint returns account-specific counts and recent request metadata, not prompt text or model content. The first ledger implementation is SQLite-backed and single-instance only. It must be moved together with application persistence to managed Postgres before horizontal scaling. Do not assume Redis minute-level limits provide monthly token accounting.
+Inspect the signed-in account's allowance through GET /api/usage/me. This endpoint returns account-specific counts and recent request metadata, not prompt text or model content. With DATABASE_URL configured, the usage ledger uses the same pooled PostgreSQL database as workspaces and projects, allowing reservations to be shared across API instances. Without DATABASE_URL, it uses the local SQLite file and is single-instance only. The PostgreSQL path is covered by a PostgreSQL 16 integration service in CI, but no managed production database has been configured or tested. Do not assume Redis minute-level limits provide monthly token accounting.
 
 No dollar-cost field is presented unless provider/model pricing has been verified for the actual route and reconciled against invoices. A token count is an operational measure, not an invoice.
 
 
 A new token-source marker distinguishes fully provider-reported usage from mixed data (for example, provider prompt tokens plus an estimated completion count) and fully estimated usage. The UI says when the monthly total includes estimates. Existing usage-ledger databases receive an additive token_source column migration with an estimated default. This migration does not reinterpret historical estimates as provider-confirmed measurements.
+
+
+## PostgreSQL persistence path
+
+Set DATABASE_URL to a dedicated PostgreSQL connection URL to switch the workspace, project, version and monthly usage stores from SQLite to a pooled PostgreSQL backend. The Psycopg pool defaults to 10 connections, configurable with DB_POOL_MAX_SIZE. Production remote connection URLs must request TLS with sslmode=require, verify-ca or verify-full.
+
+The API applies versioned SQL migrations during startup. For a controlled release, run the repository migration command before switching traffic:
+
+    python scripts/migrate_database.py
+
+Migration application uses an advisory lock and records applied versions in schema_migrations. Concurrent workspace/project version increments use row-level locks. Concurrent monthly usage reservations take an advisory lock derived from account ID and UTC month. The CI integration suite checks those PostgreSQL semantics.
+
+This does not import an existing SQLite file. Do a verified data export/import, preserving owner IDs, current rows and snapshots, before pointing an existing production user base at PostgreSQL. Configure backups, retention, point-in-time recovery and restore drills at the database provider before public multi-instance use.

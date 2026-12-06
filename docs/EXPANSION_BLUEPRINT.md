@@ -404,3 +404,20 @@ The account-level monthly request and token ledger is being added as an applicat
 The following are still external or future work until they are provisioned and verified: a dedicated Supabase project, managed Postgres storage and migrations, a production Redis instance, global invoice-reconciled spending controls, live inference credits for each enabled model, OCR and audio/video processors, secure public-web ingestion, a durable background job system, isolated build workers, full OpenTelemetry collection and dashboards, independent penetration testing, public release terms and a live public deployment.
 
 No feature in this blueprint should be marked shipped because it appears in a product plan. A feature is complete only when its code is committed, tests cover its meaningful acceptance criteria, deployment requirements are documented, and the real external path has been verified where external services are involved. This is the release discipline that will make UNFOLD dependable as it grows.
+
+
+---
+
+## 33. Implementation update — PostgreSQL persistence foundation
+
+The expansion plan's production-persistence milestone has advanced. UNFOLD now includes an optional pooled PostgreSQL backend selected through DATABASE_URL. SQLite remains the default for local development. The PostgreSQL path uses Psycopg 3 with a bounded connection pool, a versioned SQL migration runner, a schema_migrations history table, and a transaction-scoped advisory lock to prevent multiple API instances from applying the same schema change simultaneously.
+
+The first PostgreSQL migration creates the workspace, source project, immutable version, embedding-cache and AI usage tables, indexes owner-scoped lookups, adds the current owner/version/usage columns, and backfills version snapshots from existing PostgreSQL application/project rows. It does not copy data from a local SQLite file. SQLite-to-PostgreSQL migration needs a separate explicit export/import tool and a verified cutover plan that preserves owner assignments and all version records.
+
+PostgreSQL transactions now lock the current workspace/project row while assigning the next version number. Monthly AI budget reservations use a transaction-scoped advisory lock derived from the account identifier and UTC month, so requests running on separate API instances cannot both consume the same remaining account allowance based on a stale aggregate read. Remote production PostgreSQL URLs must use an explicit TLS mode. An unsupported database URL scheme fails closed instead of silently using SQLite.
+
+The API now exposes a readiness endpoint that verifies the selected database connection, and the Docker health check uses readiness rather than process liveness. A migration command is available for controlled release use. CI provisions a disposable PostgreSQL 16 service and exercises migrations, tenant isolation, workspace/project storage, restore, monthly usage, concurrent version writes and simultaneous quota reservations.
+
+**Remaining production work:** create and configure the dedicated managed database; perform an explicit SQLite export/import if existing user data is to be retained; enable provider backups and point-in-time recovery; rehearse restoration; decide retention and deletion policy; tune pool size against the actual host/replica count and database connection budget; add PostgreSQL Row Level Security as a defence-in-depth layer; and verify the deployed service using two real user accounts.
+
+This update describes committed code and automated integration tests. It does not claim that a managed database has been provisioned or that a production migration, backup recovery exercise or multi-replica deployment has occurred.

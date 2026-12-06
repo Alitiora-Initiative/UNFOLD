@@ -76,3 +76,20 @@ For data loss, stop writes, snapshot the database and storage volumes, identify 
 ## 8. Release gate
 
 Do not announce production readiness until all required production services are actually provisioned and verified. Required checks include managed Postgres, migrations, backups, restore rehearsal, shared Redis, per-account and global spend controls, live Supabase authentication, model-role smoke tests, isolated execution worker, logs and alerting, privacy and retention policy, and an independent security review. A green CI run is evidence for the code covered by that CI run; it is not proof that external services or a live deployment are ready.
+
+
+## 9. PostgreSQL deployment and migrations
+
+SQLite remains the default for local development. To use shared PostgreSQL storage, install the repository requirements and set DATABASE_URL to the dedicated database URL provided by the managed database service. Use the provider's TLS-required connection URL. Do not commit the URL to Git or expose it in browser code. DATABASE_URL overrides DATABASE_PATH and USAGE_DATABASE_PATH; the workspace, source projects, version snapshots and monthly usage ledger share the same PostgreSQL database.
+
+The Psycopg connection pool defaults to a maximum size of 10. Set DB_POOL_MAX_SIZE only after checking the host concurrency, number of application replicas, database connection ceiling and any provider pooler. The sum of all application pool limits must stay below the provider's connection budget, leaving capacity for migrations, administrators, workers and monitoring. Transaction poolers should use the supported provider URL and must not depend on session-level state. UNFOLD disables automatic prepared statements in its pool configuration for compatibility with transaction pooling.
+
+The application applies checked-in PostgreSQL migrations during startup. For controlled releases, the migration can be applied explicitly as a release step with:
+
+    python -m scripts.migrate_database
+
+Migrations are transactionally protected by a PostgreSQL advisory lock and tracked in schema_migrations. Do not edit schema manually in production. Add a new numbered SQL file for each schema change and test upgrades from the previous version.
+
+**Important:** setting DATABASE_URL does not copy records from an existing SQLite file. Before switching a live deployment, make a SQLite backup, create an export/import plan that preserves owner IDs and version history, validate source and target row counts, verify representative records for every owner, and test restore. The first PostgreSQL migration creates the application schema and backfills version history from PostgreSQL application/project tables; it is not a SQLite importer.
+
+The CI workflow starts an isolated PostgreSQL 16 service and tests migration idempotency, workspace/project CRUD, tenant isolation, version restore and monthly usage reservations against a real server. This validates the code path but does not provision or verify a production database. Before production use, enable backups, complete a restore rehearsal, confirm TLS and least-privilege credentials, observe connection-pool saturation and run two-account end-to-end authorization tests on the real hostname.

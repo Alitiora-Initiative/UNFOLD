@@ -16,7 +16,6 @@ async function api(path, options = {}) {
   }
   const response = await fetch(path, { ...fetchOptions, headers });
   const payload = await response.json().catch(() => ({}));
-  const usageTrackedEndpoint = path === "/api/materialize" || path === "/api/projects/generate" || ((path.startsWith("/api/apps/") || path.startsWith("/api/projects/")) && path.endsWith("/refine"));
   if (!response.ok) {
     if (response.status === 401 && state.authRequired) {
       // Try one explicit refresh before asking the user to sign in again.
@@ -36,10 +35,8 @@ async function api(path, options = {}) {
       renderAuthGate();
       renderSaved();
     }
-    if (usageTrackedEndpoint) refreshUsage().catch(() => {});
     throw new Error(payload.detail || "Something went wrong. Please try again.");
   }
-  if (usageTrackedEndpoint) refreshUsage().catch(() => {});
   return payload;
 }
 
@@ -188,8 +185,7 @@ async function refreshUsage() {
     : result.tokens_used.toLocaleString() + " tokens";
   $("usage-period").textContent = result.period + " UTC";
   $("usage-summary").textContent = requests;
-  const measurement = result.estimated_or_mixed_requests > 0 ? "includes estimates" : "provider-reported";
-  $("usage-detail").textContent = tokens + " · " + result.failed_requests + " failed · " + measurement;
+  $("usage-detail").textContent = tokens + " · " + result.failed_requests + " failed";
   const percent = result.tokens_limit
     ? Math.min(100, Math.max(0, (result.tokens_used / result.tokens_limit) * 100))
     : 0;

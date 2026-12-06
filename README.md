@@ -11,6 +11,7 @@ UNFOLD is an open-source software materialization workspace. Give it an idea or 
 - **AI project refinement:** requests a complete revised project and saves it as a new version.
 - **Version history:** each saved project gets an immutable source snapshot; rollback creates a new version rather than deleting later history. Saved projects can be reopened, searched by metadata, downloaded, refined, and permanently deleted with their snapshots.
 - **Browser preview:** classic-script static HTML projects with an index.html can be opened in a sandboxed iframe with no same-origin access and a restrictive CSP. This is not an OS/container sandbox and it does not support Vite/React module builds, Python servers, package installation, or arbitrary backend services.
+- **Database backends:** SQLite for local single-user use, or pooled PostgreSQL selected with DATABASE_URL for shared deployments. PostgreSQL schema changes use versioned migrations and transaction-scoped advisory locks.
 - **User identity and data ownership:** optional Supabase Auth integration. The backend verifies signed JWTs and scopes workspace, project, version, download and search access to the authenticated user.
 - **Password recovery:** reset-email flow and authenticated password update using Supabase Auth.
 - **Request and AI budgets:** configurable per-minute limits, optional shared Redis sliding windows, and per-owner monthly request/token reservations for all four model generation/refinement routes. The authenticated usage endpoint and sidebar show allowance and whether token totals are provider-reported or include estimates.
@@ -18,6 +19,16 @@ UNFOLD is an open-source software materialization workspace. Give it an idea or 
 - **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
 
 Generated code is not executed by the FastAPI service. The application fails closed when a model is unavailable; it does not fabricate a saved result.
+
+## Database configuration
+
+SQLite remains the default for local development. For a shared deployment, set DATABASE_URL to a dedicated PostgreSQL database connection string, for example a provider-issued URL with sslmode=require. When DATABASE_URL is set, workspace, project, version and AI usage data all use PostgreSQL; local DATABASE_PATH and USAGE_DATABASE_PATH files are not used. A bounded connection pool is enabled by default and can be adjusted with DB_POOL_MAX_SIZE (default 10, maximum 40).
+
+On application startup, UNFOLD applies versioned migrations under a PostgreSQL advisory lock. You can also apply them as a release step with:
+
+    python -m scripts.migrate_database
+
+The current migration creates the core workspace, project, version, embedding-cache and usage-ledger tables and backfills version snapshots from existing PostgreSQL rows. **It does not automatically copy a local SQLite database into PostgreSQL.** Back up the SQLite file and perform an explicit, verified data export/import before switching DATABASE_URL if you need to preserve existing local creations. Never point two environments at the same database without an intentional migration plan. PostgreSQL mode is covered by a real PostgreSQL 16 service in CI; a live managed production database has not been provisioned by this repository change.
 
 ## Run locally
 
@@ -128,7 +139,9 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 | AUTH_REQUIRED | explicit auth toggle outside production | false |
 | SUPABASE_URL | Supabase project URL | unset |
 | SUPABASE_PUBLISHABLE_KEY | Supabase publishable key | unset |
-| DATABASE_PATH | SQLite database path | data/unfold.sqlite3 |
+| DATABASE_URL | optional pooled PostgreSQL connection; overrides SQLite when set | unset (SQLite) |
+| DB_POOL_MAX_SIZE | maximum PostgreSQL connection-pool size | 10 |
+| DATABASE_PATH | SQLite database path when DATABASE_URL is blank | data/unfold.sqlite3 |
 | UNFOLD_MATERIALIZE_RPM | materialization limit per minute | 5 |
 | UNFOLD_CODE_GENERATE_RPM | code generation limit per minute | 3 |
 | UNFOLD_CODE_REFINE_RPM | code refinement limit per minute | 10 |
@@ -149,7 +162,8 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 
 ## API
 
-- GET /api/health — process health.
+- GET /api/health — process liveness and selected database backend.
+- GET /api/ready — database readiness; returns HTTP 503 when the selected database is unavailable.
 - GET /api/usage/me — authenticated account's monthly AI request/token allowance and safe usage summary.
 - GET /api/config — safe runtime model and auth configuration.
 - GET /api/models/health — model status.
@@ -179,10 +193,10 @@ GitHub Actions runs unit tests, compilation, browser JavaScript syntax and local
 
 ## Release gates that remain
 
-UNFOLD has owner-scoped SQLite storage, signed-token auth, process-local request throttling and a restricted browser preview. It is **not yet a public, production-ready multi-tenant SaaS**. Before opening it to untrusted public traffic:
+UNFOLD has owner-scoped SQLite storage for local development and an optional pooled PostgreSQL backend with versioned schema migrations for shared deployments, signed-token auth, request throttling and a restricted browser preview. It is **not yet a public, production-ready multi-tenant SaaS**. Before opening it to untrusted public traffic:
 
 1. Configure and test the dedicated Supabase project on the real deployed domain.
-2. Move from local SQLite to managed shared storage with backups, migrations and retention controls.
+2. Configure a dedicated managed PostgreSQL database, move existing SQLite data through a verified import, and test backups, migrations, restore and tenant isolation.
 3. Provision shared Redis and migrate monthly quota ledgers to managed Postgres; add invoice-reconciled provider cost monitoring and abuse detection.
 4. Add a separate disposable build/test worker for package installs, backend apps and runtime tests. Never execute untrusted generated source in the FastAPI process.
 5. Add dependency scanning, SAST, stronger generated-source analysis and independent penetration testing.
