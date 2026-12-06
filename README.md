@@ -15,7 +15,7 @@ UNFOLD is an open-source software materialization workspace. Give it an idea or 
 - **Password recovery:** reset-email flow and authenticated password update using Supabase Auth.
 - **Request throttling:** process-local sliding-window limits for model generation, materialization, refinement and search.
 - **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
-- **Automated CI:** pytest, Python compilation, JavaScript syntax and local launcher shell syntax checks.
+- **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
 
 Generated code is not executed by the FastAPI service. The application fails closed when a model is unavailable; it does not fabricate a saved result.
 
