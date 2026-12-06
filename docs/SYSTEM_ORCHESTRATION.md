@@ -67,6 +67,7 @@ Each hand-off carries an owner ID, immutable source version, capability ID, job 
 |---|---|---|
 | Python / FastAPI | Orchestration, authentication, planning, model gateway, validation, API and worker coordination | Never executes generated project source inside the API process |
 | C17 / C++20 | Native programs, performance-focused components, command-line tools and systems utilities | Compile/test only in an unprivileged disposable native runner |
+| Go 1.27 | Go CLI tools, libraries and standard-library services | The first runner disables module downloads and rejects third-party dependencies |
 | C# / .NET 10 LTS | Cross-platform .NET applications and services | The first runner supports package-free console projects; NuGet restore is offline/blocked |
 | Bash / Linux CLI | Small deployment utilities, scripts and automation | Syntax-checked and executed only in approved containers; no user-chosen host commands |
 | Ubuntu 24.04 LTS | Stable Linux build environment for native compilation and system tools | Container base only; not the privileged worker host |

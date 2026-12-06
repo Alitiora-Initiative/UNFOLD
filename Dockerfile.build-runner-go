@@ -1,0 +1,26 @@
+# Go 1.27 offline runner for standard-library projects.
+# Third-party modules are rejected and network access is disabled by Docker.
+FROM golang:1.27-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/sandbox-tmp \
+    TMPDIR=/build-tmp \
+    GOTOOLCHAIN=local \
+    GOPROXY=off \
+    GOSUMDB=off \
+    GOWORK=off \
+    GOFLAGS=-mod=readonly \
+    GOCACHE=/build-tmp/go-cache \
+    GOMODCACHE=/build-tmp/go-mod
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY scripts/build_runner.py /opt/unfold-runner.py
+RUN chmod 0555 /opt/unfold-runner.py
+
+USER 65534:65534
+ENTRYPOINT ["python3", "/opt/unfold-runner.py"]

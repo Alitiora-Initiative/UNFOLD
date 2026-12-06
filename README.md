@@ -259,12 +259,13 @@ See docs/ARCHITECTURE.md, docs/SECURITY_AUDIT.md, docs/SUPABASE_AUTH.md, docs/BU
 
 ## Polyglot Build & Verify profiles
 
-Code Studio and the isolated worker now include three separate runner profiles:
+Code Studio and the isolated worker now include four separate runner profiles:
 
 | Profile | Toolchain | Current boundary |
 |---|---|---|
 | Default | Python 3.11, Node.js and HTML/CSS checks | Python unittest, dependency-free Node `node --test`, explicit Bash tests under `tests/`, JSON/TOML, HTML/CSS and Bash syntax |
 | Native | Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file programs, or multi-file C/C++ using CMake/Make; configured CTest or Make test targets |
+| Go | Official Go 1.27 image | Standard-library Go projects with offline tests and builds; external module downloads are disabled |
 | .NET | Microsoft .NET 10 LTS SDK image | Package-free .NET console projects restored from the local SDK; NuGet package downloads are disabled |
 
 Build each image on the dedicated worker host:
@@ -272,6 +273,7 @@ Build each image on the dedicated worker host:
     docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
     docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
     docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
+    docker build -f Dockerfile.build-runner-go -t unfold-build-runner-go:1 .
 
 The worker selects a runner from validated source extensions and manifests. It does not accept a caller-supplied image name. Each project container has no network, no secrets, a read-only source mount/root filesystem, dropped Linux capabilities, an unprivileged UID, bounded CPU/memory/processes/output/time, a no-execute home tmpfs, and a separate bounded executable build tmpfs. Compiled programs run only within that disposable container.
 
@@ -294,3 +296,8 @@ See [docs/EXTENSION_ECOSYSTEM.md](docs/EXTENSION_ECOSYSTEM.md) for package schem
 - All generated project builds run inside a disposable offline container, never inside FastAPI.
 
 The initial .NET runner intentionally blocks unreviewed NuGet package downloads. Dependency-enabled .NET, Python and React/Vite profiles require pinned lockfiles, approved package mirrors/caches and separate security tests.
+
+
+### Go 1.27 runner
+
+Code Studio supports offline Go 1.27 standard-library projects with a root `go.mod` file. The runner executes tests and builds with module downloads disabled; third-party packages are not downloaded by the first profile.

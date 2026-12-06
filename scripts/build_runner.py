@@ -69,6 +69,13 @@ def _run(args: list[str], cwd: Path, *, timeout: int = MAX_SECONDS_PER_CHECK) ->
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONUNBUFFERED": "1",
             "NODE_OPTIONS": "--max-old-space-size=128",
+            "GOPROXY": "off",
+            "GOSUMDB": "off",
+            "GOTOOLCHAIN": "local",
+            "GOWORK": "off",
+            "GOFLAGS": "-mod=readonly",
+            "GOCACHE": "/build-tmp/go-cache",
+            "GOMODCACHE": "/build-tmp/go-mod",
         },
     )
     output = (result.stdout or "")[-MAX_OUTPUT:]
@@ -115,7 +122,7 @@ def _check_manifest(root: Path) -> None:
 
 def _detect_profile(root: Path) -> str:
     forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
-    if forced in {"default", "native", "dotnet"}:
+    if forced in {"default", "native", "dotnet", "go"}:
         return forced
     if forced != "auto":
         raise ValueError("Unsupported runner profile configuration.")
@@ -124,6 +131,8 @@ def _detect_profile(root: Path) -> str:
     suffixes = {path.suffix.lower() for path in files}
     if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
         return "dotnet"
+    if "go.mod" in names or ".go" in suffixes:
+        return "go"
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
         {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
     ):
@@ -263,6 +272,43 @@ def _verify_native(work: Path) -> int:
     return 0
 
 
+
+def _verify_go(work: Path) -> int:
+    """Build and test Go projects without network/module downloads."""
+    module_file = work / "go.mod"
+    if not module_file.is_file():
+        raise ValueError("The Go profile requires a root go.mod file.")
+    module_lines = []
+    for raw_line in module_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("//", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith(("module ", "go ", "toolchain ")):
+            module_lines.append(line)
+            continue
+        raise ValueError("Go dependencies and advanced module directives are disabled in this offline profile.")
+    if not any(line.startswith("module ") for line in module_lines):
+        raise ValueError("go.mod must declare one module path.")
+    if not any(line.startswith("go ") for line in module_lines):
+        raise ValueError("go.mod must declare a Go language version.")
+    go_sum = work / "go.sum"
+    if go_sum.exists() and go_sum.read_text(encoding="utf-8").strip():
+        raise ValueError("go.sum entries indicate external modules; dependency restore is disabled.")
+    if (work / "vendor").exists():
+        raise ValueError("Vendored dependencies are not accepted by the offline Go profile.")
+    emit("Running Go tests with module downloads disabled...")
+    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    emit("Building Go packages with module downloads disabled...")
+    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    main_file = work / "main.go"
+    if main_file.is_file() and re.search(r"(?m)^\\s*package\\s+main\\s*(?://.*)?$", main_file.read_text(encoding="utf-8")):
+        binary = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-go-program"
+        _run(["go", "build", "-mod=readonly", "-o", str(binary), "."], work)
+        _run([str(binary)], work, timeout=MAX_PROGRAM_SECONDS)
+    emit("PASS: Go build and test checks completed offline. No packages were downloaded.")
+    return 0
+
+
 def _verify_dotnet(work: Path) -> int:
     projects = sorted(work.rglob("*.csproj"))
     solutions = sorted([*work.rglob("*.sln"), *work.rglob("*.slnx")])
@@ -352,6 +398,8 @@ def verify(source: Path) -> int:
         return _verify_native(work)
     if profile == "dotnet":
         return _verify_dotnet(work)
+    if profile == "go":
+        return _verify_go(work)
     return _verify_default(work)
 
 

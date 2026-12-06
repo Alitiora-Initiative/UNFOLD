@@ -31,3 +31,26 @@ def test_native_and_dotnet_snapshots_stage_safely(tmp_path):
     _stage_snapshot(json.dumps(snapshot), target)
     assert (target / "main.c").is_file()
     assert (target / "Demo.csproj").is_file()
+
+
+def test_go_source_and_module_files_are_allowed():
+    for path in ("main.go", "go.mod", "go.sum"):
+        ProjectFile(path=path, content="module example.com/fixture")
+
+
+def test_go_snapshot_stages_safely(tmp_path):
+    snapshot = {
+        "name": "Go fixture",
+        "summary": "Go source staging",
+        "stack": "Go",
+        "files": [
+            {"path": "go.mod", "content": "module example.com/fixture\\ngo 1.27\\n"},
+            {"path": "main.go", "content": "package main\\nfunc main() {}\\n"},
+            {"path": "main_test.go", "content": "package main\\nimport \\"testing\\"\\nfunc TestOK(t *testing.T) {}\\n"},
+        ],
+    }
+    target = tmp_path / "go-workspace"
+    target.mkdir()
+    _stage_snapshot(json.dumps(snapshot), target)
+    assert (target / "go.mod").is_file()
+    assert (target / "main.go").is_file()

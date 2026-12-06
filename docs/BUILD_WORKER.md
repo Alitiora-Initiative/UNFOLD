@@ -36,6 +36,7 @@ Build the image on the dedicated worker host:
 docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
 docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
 docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
+docker build -f Dockerfile.build-runner-go -t unfold-build-runner-go:1 .
 ```
 
 The CI pipeline runs a harmless fixture through the same image with the same core isolation flags.
@@ -156,5 +157,7 @@ Set all three image variables in the worker's private environment file. The defa
 
 Runnable shell and JavaScript tests must live under the project `tests/` directory. The default profile runs up to eight dependency-free Node test files (`*.test.js`, `*.spec.js`) and up to eight Bash scripts under `tests/`; it does not run arbitrary root-level shell scripts. These commands execute inside the disposable no-network container, not on the worker host.
 
+
+The Go profile uses the official Go 1.27 Bookworm image, requires a root go.mod file, and disables GOPROXY, GOSUMDB, toolchain downloads and workspace mode. It rejects third-party module directives, vendor folders and non-empty go.sum files. It runs standard-library tests and builds offline.
 
 The .NET 10 profile receives a bounded 1 GiB memory limit, 128 PID limit and 1024 open-file limit because the SDK has a larger process footprint than the small Python/Node and native compile profiles. The other two profiles remain at 512 MB, 64 PIDs and 64 open files. All profiles retain one CPU and the same no-network, non-root, read-only-root, dropped-capabilities boundary.

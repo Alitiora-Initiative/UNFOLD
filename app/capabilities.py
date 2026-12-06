@@ -27,6 +27,15 @@ RUNNER_PROFILES = {
             "No network package installation or remote dependencies",
         ],
     },
+    "go": {
+        "image_env": "UNFOLD_BUILD_RUNNER_GO_IMAGE",
+        "default_image": "unfold-build-runner-go:1",
+        "label": "Go 1.27 CLI and library projects",
+        "limitations": [
+            "Go standard library only; external module downloads are disabled",
+            "A root go.mod file is required",
+        ],
+    },
     "dotnet": {
         "image_env": "UNFOLD_BUILD_RUNNER_DOTNET_IMAGE",
         "default_image": "unfold-build-runner-dotnet:1",
@@ -66,6 +75,13 @@ PROJECT_STACKS = [
         "runner_profile": "native",
         "build_ready": True,
         "description": "Single-file C++, or multi-file projects with CMake or Make. CTest and Make test targets are supported.",
+    },
+    {
+        "value": "Go 1.27 CLI application",
+        "label": "Go — 1.27 CLI and services",
+        "runner_profile": "go",
+        "build_ready": True,
+        "description": "Go test/build and console execution using the standard library; external modules are disabled in the offline profile.",
     },
     {
         "value": "C# / .NET 10 console application",
@@ -119,6 +135,8 @@ def detect_runner_profile(source_paths: list[str]) -> str:
     suffixes = {Path(value).suffix.lower() for value in source_paths}
     if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
         return "dotnet"
+    if "go.mod" in names or ".go" in suffixes:
+        return "go"
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
         {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
     ):
