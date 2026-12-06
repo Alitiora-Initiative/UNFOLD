@@ -19,7 +19,7 @@ Keep HF_TOKEN in a local environment file that is excluded from Git. Never put i
 
 Production must use HTTPS, Supabase Auth, an explicitly configured Hugging Face or local model route, persistent storage and a request limiter appropriate to the number of instances. Production forces authentication even if AUTH_REQUIRED=false is mistakenly supplied. The public Supabase publishable key is not a service-role credential. Never put Supabase secret keys or a JWT signing secret in the browser.
 
-The current application uses SQLite for workspace and project records. It is a local/single-instance store, not a multi-instance managed database. Deploying several API workers against separate container filesystems creates different accounts of the data and different usage ledgers. A redeploy may lose ephemeral storage. Do not describe that deployment as production durability.
+Production requires the shared PostgreSQL backend configured with DATABASE_URL and TLS. SQLite remains for local development only. The dedicated UNFOLD Supabase schema has been provisioned, but provisioning alone does not connect a deployment: configure the trusted server-side DATABASE_URL on the API and worker hosts. Use REDIS_URL for shared rate limits before multi-instance scale. GitHub Actions secrets do not automatically become runtime host variables.
 
 ## 2. Monthly usage controls
 
@@ -93,3 +93,20 @@ Migrations are transactionally protected by a PostgreSQL advisory lock and track
 **Important:** setting DATABASE_URL does not copy records from an existing SQLite file. Before switching a live deployment, make a SQLite backup, create an export/import plan that preserves owner IDs and version history, validate source and target row counts, verify representative records for every owner, and test restore. The first PostgreSQL migration creates the application schema and backfills version history from PostgreSQL application/project tables; it is not a SQLite importer.
 
 The CI workflow starts an isolated PostgreSQL 16 service and tests migration idempotency, workspace/project CRUD, tenant isolation, version restore and monthly usage reservations against a real server. This validates the code path but does not provision or verify a production database. Before production use, enable backups, complete a restore rehearsal, confirm TLS and least-privilege credentials, observe connection-pool saturation and run two-account end-to-end authorization tests on the real hostname.
+
+
+## 10. Deployment preflight
+
+Run the preflight command from the repository checkout on the deployment host after setting the host's environment variables. It never prints credential values and does not make a billable model call.
+
+For the API release step (the explicit flag applies any pending checked-in schema migrations):
+
+    python -m scripts.production_preflight --role api --apply-migrations
+
+For the separate worker VM, after the API release has applied migrations and the runner image has been built:
+
+    python -m scripts.production_preflight --role worker
+
+Use --strict-warnings when preparing a multi-instance public launch so missing shared Redis and model configuration fail the gate. A passing preflight proves only the settings and infrastructure checks it performs. It does not prove SMTP delivery, real signup/OAuth, model inference, backup restoration, or a real end-to-end Build & Verify job.
+
+The API container must not have Docker socket access. The worker runs on a separate, isolated Linux VM because membership in the Docker group grants host-level privileges. On a systemd-managed VM, install the example unit from deploy/unfold-build-worker.service.example, configure its private EnvironmentFile, and run the worker as a dedicated operating-system account that alone has the required Docker access.

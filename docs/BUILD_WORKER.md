@@ -87,3 +87,16 @@ The queue is disabled in SQLite mode and returns HTTP 503. A queued build remain
 ## Operational release gate
 
 The code and CI tests do not provision the Supabase database password, hosting environment, worker VM, Docker daemon, backups, or SMTP delivery. End-to-end production status remains pending until the operator configures the database connection, deploys the separate worker, and runs a real job through the deployed API. Package-based Python, React/Vite, and server runtimes require reviewed, pinned prebuilt runner profiles before they can be enabled.
+
+
+## systemd example for a dedicated worker VM
+
+The repository includes `deploy/unfold-build-worker.service.example` and `deploy/worker.env.example`. These are templates, not a hosted deployment. On a dedicated Linux VM:
+
+1. Create a dedicated `unfold` operating-system account and grant it Docker access only on this isolated worker host. Docker group membership is effectively host-level privilege.
+2. Check out the same UNFOLD commit as the API into `/opt/unfold`, create the virtual environment at `/opt/unfold/.venv`, and install `requirements.txt`.
+3. Build `Dockerfile.build-runner` locally on this worker VM.
+4. Copy the environment template to `/etc/unfold/worker.env`, replace the database placeholder with the real TLS connection URL, and restrict the file to the worker account (for example, mode 0600). Do not commit the populated file.
+5. Install the service template as `/etc/systemd/system/unfold-build-worker.service`, reload systemd, enable and start the service, then inspect its journal.
+
+Keep this VM separate from the public API host. Do not expose the Docker socket to the API service or to any generated project container. The service file is a starting point; adapt paths and OS hardening to the VM image before enabling it.

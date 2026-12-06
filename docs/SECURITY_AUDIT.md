@@ -30,9 +30,9 @@ Audit date: 2026-12-06. This is a source, automated-test and configuration revie
 ## Remaining launch blockers
 
 1. Live Supabase sign-in and OAuth have not been tested because no dedicated UNFOLD project/provider credentials have been configured.
-2. An optional pooled PostgreSQL backend and versioned migrations are now implemented and covered by a real PostgreSQL CI service. No managed production database has been provisioned, no SQLite import/cutover has been performed, and production backups, retention and restore testing remain.
+2. The dedicated UNFOLD Supabase PostgreSQL schema is provisioned and the code path is covered by a real PostgreSQL CI service. The API/worker runtime connection is not yet configured, no SQLite import/cutover has been performed, and production backups, retention and restore testing remain.
 3. No production Redis service is configured. Monthly quotas use SQLite in local mode and share PostgreSQL when DATABASE_URL is configured. Production still needs the actual managed database and Redis services, global spend limits, invoice-reconciled provider costs and abuse alerts.
-4. No separate disposable OS/container worker for arbitrary build execution, package installation, backend servers or runtime test execution.
+4. The durable queue and constrained offline Docker verifier are implemented and exercised in CI. The separate production worker host is not yet deployed or connected; dependency installation, arbitrary package resolution, backend servers and full runtime test profiles remain disabled.
 5. Static source checks do not replace SAST, dependency scanning, runtime tests or independent penetration testing.
 6. Browser preview is limited to static HTML with classic local JS/CSS and is not a full application execution environment.
 7. No OCR for scanned PDFs or robust ingestion for video/audio/web pages.
@@ -81,4 +81,11 @@ A pooled PostgreSQL backend is now available when DATABASE_URL is configured. It
 
 A real PostgreSQL 16 service is added to CI. The integration suite exercises migration idempotency, owner-scoped application/project reads, workspace version updates/restores, monthly usage accounting, concurrent version writes and concurrent monthly quota reservations.
 
-This is a code and CI verification, not a production service audit. No external managed PostgreSQL project has been created, no live SQLite-to-PostgreSQL migration has been run, and no backup/restore rehearsal has been completed. The PostgreSQL adapter does not yet enable Postgres Row Level Security; application-level owner predicates remain the enforcement layer and require dedicated authorization testing before public launch.
+This is a code and CI verification, not a production service audit. The dedicated UNFOLD Supabase project has its core schema and Build & Verify queue provisioned, with RLS enabled on every public application table and no public client policies. The API/worker are not yet connected through a deployed DATABASE_URL; no live SQLite-to-PostgreSQL data import or backup/restore rehearsal has been completed. Application-level owner predicates remain mandatory; RLS is an additional public Data API boundary, not a replacement for authorization.
+
+
+## Production startup and deployment preflight
+
+Production application startup now validates the presence and HTTPS format of Supabase Auth settings before serving traffic, in addition to requiring TLS PostgreSQL. The new scripts/production_preflight.py command checks PostgreSQL connectivity, expected schema/migration versions, RLS on all application tables, optional Redis connectivity, and (for worker role) Docker daemon plus runner-image availability. It never prints credential values and does not call paid model inference.
+
+These checks still do not prove real signup, SMTP delivery, OAuth, a live model call, backup restore, or a deployed end-to-end build. Those remain operator-run release tests.

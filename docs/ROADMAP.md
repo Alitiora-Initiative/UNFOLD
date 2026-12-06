@@ -30,7 +30,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 
 ## M2 — Code Studio iteration
 
-**Status: implemented in repository; runtime execution not yet available**
+**Status: source generation, versioning, static preview, durable Build & Verify queue and constrained offline runner implemented; production worker activation pending**
 
 - Source generation with path, size and secret checks.
 - Non-executing Python AST, JSON and TOML checks.
@@ -39,9 +39,9 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Owner-scoped version listing and restore-as-new-version.
 - Restricted browser preview for static HTML projects with classic local JS/CSS.
 
-**Remaining:** build/test arbitrary stacks inside disposable OS/container workers, install dependencies, run Python/Node tests, start backend apps and capture test logs. Never run generated source inside FastAPI.
+**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for package-based Python and React/Vite projects; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
 
-**Acceptance:** generate, refine, diff, restore, export and run a project in an isolated worker with time, memory, process and network controls.
+**Acceptance:** a real deployed API queues a saved project, a dedicated worker claims it, checks execute under the isolation profile, logs/status return to the owning user, and cancelled or failed jobs stop safely.
 
 ## M3 — Abuse and cost controls
 
@@ -95,7 +95,7 @@ The usage ledger records request outcome, provider/model, token measurement sour
 
 ## M7 — Public release and security review
 
-**Status: blocked pending M1 external setup and M2/M3/M4/M6 controls**
+**Status: blocked pending real production service activation, full model/auth tests, backup restore, shared abuse/cost controls, worker deployment and security review**
 
 - Independent threat model and penetration test.
 - Dependency scanning and SAST.

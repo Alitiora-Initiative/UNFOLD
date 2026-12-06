@@ -24,6 +24,7 @@ STATIC_DIR = ROOT / "static"
 
 @asynccontextmanager
 async def lifespan(_application):
+    auth.validate_configuration()
     database.validate_configuration()
     if database.is_postgres_configured():
         db_migrations.apply_migrations()

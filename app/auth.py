@@ -43,6 +43,40 @@ def public_auth_config() -> dict:
     }
 
 
+
+def validate_configuration() -> None:
+    """Fail application startup when required authentication settings are unsafe."""
+    if not auth_required():
+        return
+
+    supabase_url, publishable_key = supabase_settings()
+    if not supabase_url or not publishable_key:
+        raise RuntimeError(
+            "Authentication is required but SUPABASE_URL and "
+            "SUPABASE_PUBLISHABLE_KEY must both be configured."
+        )
+
+    parsed = urlsplit(supabase_url)
+    if (
+        parsed.scheme not in {"https", "http"}
+        or not parsed.netloc
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in {"", "/"}
+    ):
+        raise RuntimeError(
+            "SUPABASE_URL must be a clean absolute HTTP(S) project URL."
+        )
+
+    production = os.getenv("APP_ENV", "development").strip().lower() in {
+        "production", "prod"
+    }
+    if production and parsed.scheme != "https":
+        raise RuntimeError("Production Supabase authentication requires HTTPS.")
+
+
 @lru_cache(maxsize=8)
 def _jwks_client(jwks_url: str) -> PyJWKClient:
     return PyJWKClient(

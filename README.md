@@ -142,7 +142,18 @@ The durable queue and isolated runner are implemented, and the queue schema is p
     docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
     python -m app.build_worker
 
-See [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md) for the full worker environment, limits and threat boundary. The worker has Docker-daemon privileges, so it must not share the public API host. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued builds do not pass until an actual worker runs them.
+See [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md) for the full worker environment, limits and threat boundary.
+
+Before activating a production deployment, run the infrastructure preflight from the API host:
+
+    python -m scripts.production_preflight --role api --apply-migrations
+
+On the isolated worker VM, run:
+
+    python -m scripts.production_preflight --role worker
+
+The preflight verifies production Auth settings, PostgreSQL connectivity, the application migration ledger, RLS on all expected tables, configured Redis connectivity and (for the worker) Docker plus the runner image. It never prints secret values or makes a billable model request. Warnings remain visible for services such as shared Redis and unverified model access; use `--strict-warnings` as a public-launch gate.
+ The worker has Docker-daemon privileges, so it must not share the public API host. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued builds do not pass until an actual worker runs them.
 
 ## Request limits
 

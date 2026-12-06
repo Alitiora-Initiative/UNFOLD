@@ -57,3 +57,14 @@ The checked-in migrations/postgres scripts create the core tables and indexes, a
 Project and workspace version updates use row-level locking on PostgreSQL to serialize version-number assignment. Monthly usage reservations use an advisory lock derived from the owner and UTC billing month before reading and inserting a reservation, preventing separate API processes from passing the same remaining monthly allowance concurrently. The SQLite backend uses its existing immediate write transaction.
 
 A PostgreSQL deployment does not automatically import an existing SQLite file. A separate verified import/cutover process must be performed if local data needs to be preserved. Production still needs provider-specific backups, restore rehearsals, retention rules, connection-pool sizing based on the hosting/database limits, monitoring, and a managed service configuration with TLS.
+
+
+## Build & Verify worker boundary
+
+The API creates an immutable, owner-scoped build job in PostgreSQL. A separate worker host claims jobs using row-level queue locking and runs only a fixed verifier entrypoint in a disposable container. The generated project container has no network, no application credentials, a read-only source mount and root filesystem, no Linux capabilities, a non-root UID, and bounded CPU, memory, processes, output and wall-clock time. The worker host itself has Docker-daemon privileges and must be isolated; never mount its Docker socket into a generated project container or place the worker on the public API host.
+
+The first profile is deliberately offline: syntax/format checks and standard-library tests only. It does not install dependencies or claim that a React/Vite, package-based Python, or backend service has passed. Those profiles require separate reviewed runner images and security gates.
+
+## PostgreSQL Row Level Security
+
+The checked-in migration 002 enables PostgreSQL Row Level Security on every application table, including the build queue and migration ledger. No public Data API policies are created. The application accesses the database through a trusted server-side connection and continues to include the authenticated owner in every application query; RLS is an additional public Data API boundary, not a replacement for application authorization. Production startup and the deployment preflight now require Supabase Auth configuration and can verify that all expected tables have RLS enabled. Use a server-side database role and never expose DATABASE_URL to the browser.
