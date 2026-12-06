@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app import database, db_migrations, storage, usage
+from app import build_jobs, database, db_migrations, storage, usage
 from app.schema import AppBlock, AppDocument
 from app.project_schema import CodeProjectDocument, ProjectFile
 
@@ -21,15 +21,23 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     first_application = db_migrations.apply_migrations()
     assert all(version >= 1 for version in first_application)
     assert db_migrations.apply_migrations() == []
+    with database.connect_postgres() as connection:
+        rls_rows = connection.execute(
+            "SELECT relname, relrowsecurity FROM pg_class "
+            "WHERE oid IN ('public.applications'::regclass, 'public.code_projects'::regclass, "
+            "'public.build_jobs'::regclass)"
+        ).fetchall()
+    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs"}
+    assert all(row["relrowsecurity"] for row in rls_rows)
 
     # This CI database is disposable. Reset it so the test can be rerun as a
     # separate integration step after the main pytest suite.
     with database.connect_postgres() as connection:
         connection.execute(
-            "TRUNCATE usage_events, embedding_cache, project_versions, code_projects, "
+            "TRUNCATE build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1]
+    assert db_migrations.apply_migrations() == [1, 2]
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",
@@ -68,6 +76,35 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     saved_project = storage.store_code_project(project, owner_id="alice")
     assert storage.get_code_project(saved_project["id"], "bob") is None
     assert storage.get_code_project(saved_project["id"], "alice")["name"] == project.name
+
+    # Build jobs retain immutable source snapshots and enforce owner isolation.
+    source_record = storage.get_code_project(saved_project["id"], "alice")
+    queued = build_jobs.create_job(
+        owner_id="alice",
+        project_id=saved_project["id"],
+        project=source_record,
+    )
+    assert queued["status"] == "queued"
+    assert build_jobs.get_job(queued["id"], "bob") is None
+    claimed = build_jobs.claim_next_job("postgres-ci-worker")
+    assert claimed["id"] == queued["id"]
+    assert claimed["status"] == "running"
+    assert build_jobs.heartbeat_job(queued["id"], "postgres-ci-worker") is True
+    assert build_jobs.finish_job(
+        queued["id"],
+        "postgres-ci-worker",
+        status="succeeded",
+        exit_code=0,
+        duration_ms=12,
+        logs="PASS: source checks",
+    ) is True
+    completed = build_jobs.get_job(queued["id"], "alice")
+    assert completed["status"] == "succeeded"
+    assert completed["logs"] == "PASS: source checks"
+    assert completed["exit_code"] == 0
+    assert build_jobs.get_job(queued["id"], "bob") is None
+    assert storage.delete_code_project(saved_project["id"], owner_id="alice") is True
+    assert build_jobs.get_job(queued["id"], "alice") is None
 
     request_id, _ = usage.reserve_usage(
         owner_id="alice",

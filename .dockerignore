@@ -14,5 +14,6 @@ scripts
 !scripts/
 scripts/*
 !scripts/migrate_database.py
+!scripts/build_runner.py
 docs
 node_modules

@@ -1,0 +1,18 @@
+# Build once on a dedicated worker host. Never mount the Docker socket into
+# generated-code containers; only the trusted worker process talks to Docker.
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY scripts/build_runner.py /opt/unfold-runner.py
+RUN chmod 0555 /opt/unfold-runner.py
+
+USER 65534:65534
+ENTRYPOINT ["python", "/opt/unfold-runner.py"]

@@ -95,7 +95,7 @@
             <div id="workspace-versions" class="workspace-versions"><p class="code-version-empty">Workspace versions will appear here.</p></div>
           </section>
           <section id="code-result" class="code-result hidden">
-            <div class="code-result-head"><div><div class="eyebrow"><span class="eyebrow-line"></span>GENERATED SOURCE PROJECT</div><h2 id="code-title"></h2><p id="code-summary"></p></div><div class="code-header-actions"><button id="delete-project-button" class="delete-project-button" type="button">Delete project</button><button id="preview-project-button" class="preview-project-button" type="button">Preview sandbox ↗</button><a id="download-project" class="download-project" href="#">Download ZIP ↓</a></div></div>
+            <div class="code-result-head"><div><div class="eyebrow"><span class="eyebrow-line"></span>GENERATED SOURCE PROJECT</div><h2 id="code-title"></h2><p id="code-summary"></p></div><div class="code-header-actions"><button id="build-project-button" class="build-project-button" type="button">Run isolated checks</button><button id="delete-project-button" class="delete-project-button" type="button">Delete project</button><button id="preview-project-button" class="preview-project-button" type="button">Preview sandbox ↗</button><a id="download-project" class="download-project" href="#">Download ZIP ↓</a></div></div>
             <div class="code-workspace"><div id="code-files" class="code-files" aria-label="Generated project files"></div><pre class="code-preview"><code id="code-preview">Select a file to inspect its generated source.</code></pre></div>
             <div class="code-tools">
               <form id="code-refine-form" class="code-refine-form">
@@ -108,6 +108,14 @@
                 <div id="code-versions" class="code-versions"><p class="code-version-empty">Project versions will appear here.</p></div>
               </div>
             </div>
+            <section id="build-panel" class="build-panel hidden" aria-label="Build and Verify results" aria-live="polite">
+              <div class="build-toolbar">
+                <div><strong>BUILD &amp; VERIFY</strong><span id="build-job-meta"></span></div>
+                <div class="build-toolbar-actions"><span id="build-status">NOT RUN</span><button id="build-cancel-button" class="hidden" type="button">Cancel build</button></div>
+              </div>
+              <pre id="build-logs" class="build-logs"></pre>
+              <p class="build-note">Checks run in a disposable container with no network, no secrets, a read-only source mount, CPU, memory, process and time limits. External package installation and full-stack runtime builds are not enabled yet.</p>
+            </section>
             <section id="project-preview-panel" class="project-preview-panel hidden" aria-label="Sandboxed project preview">
               <div class="project-preview-toolbar"><strong>Browser sandbox preview</strong><button id="close-project-preview" type="button">Close preview</button></div>
               <iframe id="project-preview-frame" title="Generated project sandbox preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>

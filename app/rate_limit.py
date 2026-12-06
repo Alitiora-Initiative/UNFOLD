@@ -60,6 +60,7 @@ _LIMITS = {
     "code_generate": ("UNFOLD_CODE_GENERATE_RPM", 3),
     "code_refine": ("UNFOLD_CODE_REFINE_RPM", 10),
     "search": ("UNFOLD_SEARCH_RPM", 60),
+    "build": ("UNFOLD_BUILD_RPM", 3),
 }
 
 

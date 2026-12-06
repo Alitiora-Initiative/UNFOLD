@@ -274,3 +274,14 @@ def test_frontend_discloses_qwen4_and_no_demo_generator(tmp_path, monkeypatch):
     assert "configured Qwen4 engine" in home
     assert "Qwen3-Coder-Next" not in home
     assert '.png,.jpg,.jpeg,.webp' in home
+
+
+
+def test_build_endpoints_require_postgres_and_do_not_run_in_sqlite(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    response = client.post("/api/projects/any-project/build")
+    assert response.status_code == 503
+    assert "requires PostgreSQL" in response.json()["detail"]
+
+    status = client.get("/api/build-jobs/unknown-job")
+    assert status.status_code == 503

@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_hf_smoke:
+        description: Run one billable Hugging Face inference request
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -66,8 +73,19 @@ jobs:
         run: python -m compileall -q app tests scripts
       - name: Check browser JavaScript syntax
         run: node --check static/app.js
-      - name: Check local llama.cpp launcher syntax
-        run: bash -n scripts/start-qwen4.sh
+      - name: Check shell launcher and agent-skill installer syntax
+        run: |
+          bash -n scripts/start-qwen4.sh
+          bash -n scripts/install_agent_skills.sh
+      - name: Build and run isolated Build & Verify runner
+        run: |
+          docker build -f Dockerfile.build-runner -t unfold-build-runner-ci .
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /tmp:rw,noexec,nosuid,size=64m --user 65534:65534 --mount type=bind,source="$PWD/tests/fixtures/build_runner",target=/workspace,readonly --workdir=/workspace unfold-build-runner-ci
+      - name: Check Supabase Email Auth configuration (read only)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: python scripts/supabase_auth_smoke_test.py
       - name: Build and health-check Docker image
         run: |
           docker build -t unfold-ci .
@@ -89,8 +107,8 @@ jobs:
       - name: Remove Docker test container
         if: always()
         run: docker rm -f unfold-ci || true
-      - name: Smoke-test Hugging Face inference on pushes
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[hf-smoke]')
+      - name: Smoke-test Hugging Face inference (explicit opt-in)
+        if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[hf-smoke]')) || (github.event_name == 'workflow_dispatch' && inputs.run_hf_smoke == true)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_SMOKE_MODEL: Qwen/Qwen4-35B-A3B:featherless-ai

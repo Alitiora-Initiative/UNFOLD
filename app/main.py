@@ -4,14 +4,16 @@ import base64
 import io
 import re
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
-from app import auth, database, db_migrations, embedding_engine, engine, llm_client, project_engine, rate_limit, storage, usage
+from app import auth, build_jobs, database, db_migrations, embedding_engine, engine, llm_client, project_engine, rate_limit, storage, usage
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
 from app.schema import AppDocument, RefineRequest
@@ -20,7 +22,23 @@ from app.schema import AppDocument, RefineRequest
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "static"
 
-app = FastAPI(title="UNFOLD", description="Turn source material into small, useful software.", version="0.6.0")
+@asynccontextmanager
+async def lifespan(_application):
+    database.validate_configuration()
+    if database.is_postgres_configured():
+        db_migrations.apply_migrations()
+    try:
+        yield
+    finally:
+        database.close_postgres_pool()
+
+
+app = FastAPI(
+    title="UNFOLD",
+    description="Turn source material into small, useful software.",
+    version="0.7.0",
+    lifespan=lifespan,
+)
 
 
 @app.middleware("http")
@@ -47,18 +65,6 @@ async def security_headers(request, call_next):
     return response
 
 
-@app.on_event("startup")
-def initialize_database() -> None:
-    database.validate_configuration()
-    if database.is_postgres_configured():
-        db_migrations.apply_migrations()
-
-
-@app.on_event("shutdown")
-def close_database_pool() -> None:
-    database.close_postgres_pool()
-
-
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -69,7 +75,7 @@ def home() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "service": "unfold", "version": "0.6.0", "database_backend": database.backend_name()}
+    return {"status": "ok", "service": "unfold", "version": "0.7.0", "database_backend": database.backend_name()}
 
 
 @app.get("/api/ready")
@@ -303,6 +309,87 @@ async def generate_code_project(
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return await asyncio.to_thread(storage.store_code_project, document, owner_id)
+
+
+@app.post("/api/projects/{project_id}/build")
+async def queue_build_job(
+    project_id: str,
+    request: Request,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not database.is_postgres_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Build & Verify requires PostgreSQL. Configure DATABASE_URL before queueing builds.",
+        )
+    await enforce_request_limit(owner_id, "build", request)
+    record = await asyncio.to_thread(storage.get_code_project, project_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    try:
+        return await asyncio.to_thread(
+            build_jobs.create_job,
+            owner_id=owner_id,
+            project_id=project_id,
+            project=record,
+        )
+    except build_jobs.BuildQueueLimitExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": "30"},
+        ) from exc
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="The saved source snapshot could not be validated for Build & Verify.",
+        ) from exc
+
+
+@app.get("/api/projects/{project_id}/builds")
+async def list_project_builds(
+    project_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not database.is_postgres_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Build history requires PostgreSQL. Configure DATABASE_URL first.",
+        )
+    record = await asyncio.to_thread(storage.get_code_project, project_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    return {
+        "items": await asyncio.to_thread(
+            build_jobs.list_project_jobs, project_id, owner_id, 10
+        )
+    }
+
+
+@app.get("/api/build-jobs/{job_id}")
+async def get_build_job(
+    job_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not database.is_postgres_configured():
+        raise HTTPException(status_code=503, detail="Build status requires PostgreSQL.")
+    record = await asyncio.to_thread(build_jobs.get_job, job_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Build job not found.")
+    return record
+
+
+@app.post("/api/build-jobs/{job_id}/cancel")
+async def cancel_build_job(
+    job_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if not database.is_postgres_configured():
+        raise HTTPException(status_code=503, detail="Build cancellation requires PostgreSQL.")
+    record = await asyncio.to_thread(build_jobs.cancel_job, job_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Build job not found.")
+    return record
 
 
 @app.delete("/api/projects/{project_id}")

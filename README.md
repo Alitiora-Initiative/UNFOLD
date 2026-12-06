@@ -28,7 +28,7 @@ On application startup, UNFOLD applies versioned migrations under a PostgreSQL a
 
     python -m scripts.migrate_database
 
-The current migration creates the core workspace, project, version, embedding-cache and usage-ledger tables and backfills version snapshots from existing PostgreSQL rows. **It does not automatically copy a local SQLite database into PostgreSQL.** Back up the SQLite file and perform an explicit, verified data export/import before switching DATABASE_URL if you need to preserve existing local creations. Never point two environments at the same database without an intentional migration plan. PostgreSQL mode is covered by a real PostgreSQL 16 service in CI; a live managed production database has not been provisioned by this repository change.
+The current migration creates the core workspace, project, version, embedding-cache and usage-ledger tables and backfills version snapshots from existing PostgreSQL rows. **It does not automatically copy a local SQLite database into PostgreSQL.** Back up the SQLite file and perform an explicit, verified data export/import before switching DATABASE_URL if you need to preserve existing local creations. Never point two environments at the same database without an intentional migration plan. PostgreSQL mode is covered by a real PostgreSQL 16 service in CI. The dedicated UNFOLD Supabase project has also had migrations 001 and 002 applied: the core workspace/project/version/usage schema and Build & Verify queue now exist, with RLS enabled on every public table. The API is not yet connected to that database; set DATABASE_URL on the API and worker hosts using a server-side TLS connection string before enabling shared persistence. Schema provisioning is not a production cutover: backups, restore rehearsal, and an explicit SQLite import remain outstanding.
 
 ## Run locally
 
@@ -49,6 +49,25 @@ Open http://127.0.0.1:8000. Local mode is single-user only:
     AUTH_REQUIRED=false
 
 Configure HF_TOKEN on the server to enable hosted inference. Copy .env.example as a starting point. The model token must never be put in browser JavaScript.
+
+## Agent skills for contributors
+
+UNFOLD includes a reproducible installer for the upstream Supabase and FastAPI agent skills. These add current, version-aware instructions for agents working in this repository; they do not replace or vendor either framework.
+
+From the repository root, with Node.js/npm and `uvx` available:
+
+    npx skills add supabase/agent-skills --all
+    uvx library-skills install --skill fastapi --yes
+
+Or use the helper script:
+
+    ./scripts/install_agent_skills.sh
+
+Windows PowerShell:
+
+    .\scripts\install_agent_skills.ps1
+
+FastAPI's skill is bundled with the installed FastAPI package, and `pyproject.toml` declares the `app.main:app` entrypoint so the tooling can find this application.
 
 ## Hugging Face inference
 
@@ -99,7 +118,7 @@ Authentication is optional only for local development. Production forces authent
 
 Create a **dedicated Supabase project for UNFOLD**; do not reuse another application's database without explicit approval. Enable Email authentication and confirmation. Configure Site URL and redirect allow-list. Google sign-in requires enabling Google in Supabase Auth and supplying the OAuth credentials from Google Cloud Console.
 
-Set these variables on the deployed FastAPI host:
+Set these variables on the deployed FastAPI host. The two Supabase values you added as GitHub organization secrets are read by the CI configuration check when this repository is permitted to access those secrets, but they must also be configured separately on the API deployment host. The publishable key is safe for the browser; keep HF_TOKEN server-side.
 
     APP_ENV=production
     SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
@@ -110,7 +129,20 @@ The Supabase publishable key may be used by the browser. Never expose a secret o
 
 Backend auth verifies Supabase access-token signatures from the project's JWKS endpoint, issuer, authenticated audience, expiry and role. It derives ownership only from the trusted JWT subject. Existing local SQLite data is preserved under owner local; it is not automatically transferred to a new account.
 
-See docs/SUPABASE_AUTH.md for the dashboard checklist.
+See docs/SUPABASE_AUTH.md for the dashboard checklist. CI performs a read-only Supabase Auth settings check when the two Supabase organization secrets are available to this repository; it checks Email enablement, sign-ups and required email confirmation, but does not send email or create an account.
+
+## Build & Verify
+
+Code Studio includes a **Run isolated checks** action. It queues an immutable project-version snapshot in PostgreSQL; a separate worker claims it and executes a fixed verifier command in a disposable container. The FastAPI API process never executes generated source.
+
+The first offline runner profile checks Python syntax, JSON and TOML, basic HTML parsing, CSS brace balance, JavaScript syntax and standard-library `unittest` suites. It does **not** install external packages, run npm scripts, start arbitrary servers, or build dependency-based React/Vite applications. Unsupported dependency manifests fail with a clear message rather than silently skipping package installation.
+
+The durable queue and isolated runner are implemented, and the queue schema is provisioned in the dedicated UNFOLD Supabase database. To activate it, set a server-side PostgreSQL `DATABASE_URL` on the API and worker hosts, build `Dockerfile.build-runner`, and run the worker on a separate dedicated Linux VM:
+
+    docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
+    python -m app.build_worker
+
+See [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md) for the full worker environment, limits and threat boundary. The worker has Docker-daemon privileges, so it must not share the public API host. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued builds do not pass until an actual worker runs them.
 
 ## Request limits
 
@@ -146,6 +178,9 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 | UNFOLD_CODE_GENERATE_RPM | code generation limit per minute | 3 |
 | UNFOLD_CODE_REFINE_RPM | code refinement limit per minute | 10 |
 | UNFOLD_SEARCH_RPM | search limit per minute | 60 |
+| UNFOLD_BUILD_RPM | build queue requests per minute | 3 |
+| UNFOLD_BUILD_TIMEOUT_SECONDS | maximum isolated build duration | 90 |
+| UNFOLD_BUILD_RUNNER_IMAGE | isolated runner image tag | unfold-build-runner:1 |
 | UNFOLD_MONTHLY_MAX_REQUESTS | monthly model request ceiling per owner | 120 |
 | UNFOLD_MONTHLY_MAX_TOKENS | monthly token ceiling per owner | 300000 |
 | USAGE_DATABASE_PATH | optional separate usage-ledger SQLite path | unset (shares DATABASE_PATH) |
@@ -176,6 +211,10 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 - POST /api/projects/generate — create a source project.
 - POST /api/projects/{id}/refine — refine and create a new project version.
 - GET /api/projects/{id}/versions — list project versions.
+- POST /api/projects/{id}/build — queue isolated checks for the current immutable snapshot (PostgreSQL only).
+- GET /api/projects/{id}/builds — latest build jobs for a project.
+- GET /api/build-jobs/{id} — owner-scoped job status and bounded logs.
+- POST /api/build-jobs/{id}/cancel — cancel a queued job or signal a running worker.
 - POST /api/projects/{id}/restore/{version_number} — restore an old snapshot as a new version.
 - GET /api/projects/{id}/download — download current source as ZIP.
 - DELETE /api/projects/{id} — delete the project and all of its saved versions, scoped to its owner.
@@ -188,19 +227,20 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
     python -m compileall -q app tests scripts
     node --check static/app.js
     bash -n scripts/start-qwen4.sh
+    bash -n scripts/install_agent_skills.sh
 
-GitHub Actions runs unit tests, compilation, browser JavaScript syntax and local launcher shell syntax. The live HF request runs only when an explicit [hf-smoke] push is made and may incur provider charges.
+GitHub Actions runs unit tests, compilation, browser JavaScript syntax and local launcher shell syntax. The read-only Supabase Email Auth settings check runs when the two Supabase organization secrets are available to this repository. The live HF request is opt-in through a `[hf-smoke]` push marker or a manual workflow dispatch and may consume provider credits.
 
 ## Release gates that remain
 
 UNFOLD has owner-scoped SQLite storage for local development and an optional pooled PostgreSQL backend with versioned schema migrations for shared deployments, signed-token auth, request throttling and a restricted browser preview. It is **not yet a public, production-ready multi-tenant SaaS**. Before opening it to untrusted public traffic:
 
 1. Configure and test the dedicated Supabase project on the real deployed domain.
-2. Configure a dedicated managed PostgreSQL database, move existing SQLite data through a verified import, and test backups, migrations, restore and tenant isolation.
+2. Configure the server-side DATABASE_URL on the API and worker hosts, plan any needed SQLite-to-PostgreSQL import, and test backups, migrations, restore and tenant isolation.
 3. Provision shared Redis and migrate monthly quota ledgers to managed Postgres; add invoice-reconciled provider cost monitoring and abuse detection.
-4. Add a separate disposable build/test worker for package installs, backend apps and runtime tests. Never execute untrusted generated source in the FastAPI process.
+4. Deploy the separate disposable Build & Verify worker on a dedicated host; then add reviewed, pinned dependency profiles for package-based projects and backend runtime tests. Never execute untrusted generated source in the FastAPI process.
 5. Add dependency scanning, SAST, stronger generated-source analysis and independent penetration testing.
 6. Add OCR for scanned PDFs and broader document/media ingestion.
 7. Test real model calls for every role/provider and instrument latency, cost, errors and token usage.
 
-See docs/ARCHITECTURE.md, docs/SECURITY_AUDIT.md, docs/SUPABASE_AUTH.md and docs/MODEL_OPERATIONS.md.
+See docs/ARCHITECTURE.md, docs/SECURITY_AUDIT.md, docs/SUPABASE_AUTH.md, docs/BUILD_WORKER.md and docs/MODEL_OPERATIONS.md.

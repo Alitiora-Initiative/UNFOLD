@@ -1,4 +1,4 @@
-const state = { current: null, currentProject: null, apps: [], projects: [], mode: "workspace", searchTimer: null, supabase: null, session: null, authRequired: false, authConfigured: false, authClientMissing: false, passwordRecovery: false };
+const state = { current: null, currentProject: null, currentBuildJob: null, apps: [], projects: [], mode: "workspace", searchTimer: null, buildPollTimer: null, supabase: null, session: null, authRequired: false, authConfigured: false, authClientMissing: false, passwordRecovery: false };
 const $ = (id) => document.getElementById(id);
 
 function make(tag, className, text) {
@@ -576,6 +576,8 @@ $("project-form").addEventListener("submit", createCodeProject);
 $("code-refine-form").addEventListener("submit", refineCodeProject);
 $("preview-project-button").addEventListener("click", previewCodeProject);
 $("delete-project-button").addEventListener("click", deleteCodeProject);
+$("build-project-button").addEventListener("click", startProjectBuild);
+$("build-cancel-button").addEventListener("click", () => cancelProjectBuild().catch((error) => toast(error.message)));
 $("close-project-preview").addEventListener("click", () => {
   $("project-preview-frame").srcdoc = "";
   $("project-preview-panel").classList.add("hidden");
@@ -725,6 +727,104 @@ function previewCodeProject() {
   }
 }
 
+function renderBuildJob(job) {
+  state.currentBuildJob = job;
+  const panel = $("build-panel");
+  panel.classList.remove("hidden");
+  $("build-status").textContent = String(job.status || "unknown").replaceAll("_", " ").toUpperCase();
+  const queued = job.queued_at ? new Date(job.queued_at).toLocaleString() : "time unavailable";
+  const detail = job.duration_ms == null ? "Duration pending" : (job.duration_ms / 1000).toFixed(1) + "s";
+  $("build-job-meta").textContent = "Project v" + job.project_version + " · " + queued + " · " + detail;
+  $("build-logs").textContent = job.logs || (
+    job.status === "queued" ? "Waiting for an isolated worker…" :
+    job.status === "running" ? "The worker is checking this source snapshot…" :
+    "No build log was recorded."
+  );
+  const active = ["queued", "running"].includes(job.status);
+  $("build-cancel-button").classList.toggle("hidden", !active);
+  $("build-cancel-button").disabled = Boolean(job.cancel_requested);
+  $("build-cancel-button").textContent = job.cancel_requested ? "Stopping…" : "Cancel build";
+  $("build-project-button").disabled = active;
+}
+
+function resetBuildPanel() {
+  state.currentBuildJob = null;
+  $("build-panel").classList.add("hidden");
+  $("build-status").textContent = "NOT RUN";
+  $("build-job-meta").textContent = "";
+  $("build-logs").textContent = "";
+  $("build-cancel-button").classList.add("hidden");
+  $("build-project-button").disabled = false;
+}
+
+async function pollBuildJob(jobId, projectId) {
+  while (state.currentProject?.id === projectId) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (state.currentProject?.id !== projectId) return;
+    const job = await api("/api/build-jobs/" + encodeURIComponent(jobId));
+    if (state.currentProject?.id !== projectId) return;
+    renderBuildJob(job);
+    if (!["queued", "running"].includes(job.status)) return;
+  }
+}
+
+async function loadProjectBuilds(projectId) {
+  try {
+    const result = await api("/api/projects/" + encodeURIComponent(projectId) + "/builds");
+    const latest = (result.items || [])[0];
+    if (!latest) {
+      resetBuildPanel();
+      return;
+    }
+    renderBuildJob(latest);
+    if (["queued", "running"].includes(latest.status)) {
+      await pollBuildJob(latest.id, projectId);
+    }
+  } catch (error) {
+    resetBuildPanel();
+    if (String(error.message).toLowerCase().includes("requires postgresql")) {
+      $("build-panel").classList.remove("hidden");
+      $("build-status").textContent = "POSTGRESQL REQUIRED";
+      $("build-job-meta").textContent = "Build queue is not enabled in local SQLite mode.";
+      $("build-logs").textContent = "Configure DATABASE_URL for PostgreSQL and deploy a separate Build & Verify worker to enable isolated checks.";
+      $("build-project-button").disabled = false;
+    }
+  }
+}
+
+async function startProjectBuild() {
+  if (!state.currentProject) return;
+  const project = state.currentProject;
+  const button = $("build-project-button");
+  button.disabled = true;
+  button.textContent = "Queueing…";
+  try {
+    const job = await api("/api/projects/" + encodeURIComponent(project.id) + "/build", { method: "POST" });
+    renderBuildJob(job);
+    toast("Build job queued. It will run only when an isolated worker is available.");
+    await pollBuildJob(job.id, project.id);
+  } catch (error) {
+    if (String(error.message).toLowerCase().includes("requires postgresql")) {
+      $("build-panel").classList.remove("hidden");
+      $("build-status").textContent = "POSTGRESQL REQUIRED";
+      $("build-job-meta").textContent = "Build could not be queued.";
+      $("build-logs").textContent = error.message;
+    } else {
+      toast(error.message);
+    }
+  } finally {
+    button.textContent = "Run isolated checks";
+    button.disabled = Boolean(state.currentBuildJob && ["queued", "running"].includes(state.currentBuildJob.status));
+  }
+}
+
+async function cancelProjectBuild() {
+  if (!state.currentBuildJob) return;
+  const job = await api("/api/build-jobs/" + encodeURIComponent(state.currentBuildJob.id) + "/cancel", { method: "POST" });
+  renderBuildJob(job);
+  toast(job.status === "cancelled" ? "Build cancelled." : "Cancellation requested.");
+}
+
 function renderCodeProject(record) {
   $("workspace-version-panel").classList.add("hidden");
   $("project-preview-panel").classList.add("hidden");
@@ -758,7 +858,9 @@ function renderCodeProject(record) {
   });
   preview.textContent = files.length ? files[0].content : "No files were returned.";
   $("code-refine-input").value = "";
+  resetBuildPanel();
   loadCodeProjectVersions(record.id).catch((error) => toast(error.message));
+  loadProjectBuilds(record.id);
 }
 
 async function loadCodeProjectVersions(projectId) {

@@ -24,9 +24,9 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Email/password registration and login, Google OAuth UI, password reset and token refresh.
 - Legacy SQLite data remains under owner local until an intentional migration.
 
-**External prerequisites:** create a dedicated Supabase project, enable Email and Google providers, allow-list production redirect URLs, add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY to the deployed service.
+**External prerequisites:** the dedicated UNFOLD Supabase project is created and healthy, and Email provider enablement has been reported. CI read-only verification is pending. Still configure/verify email confirmation, production Site URL and redirect allow-list, custom SMTP, Google only if desired, and SUPABASE_URL plus SUPABASE_PUBLISHABLE_KEY on the deployed API host.
 
-**Acceptance:** two real accounts cannot read, modify, download, restore, refine or search each other's records; email confirmation, password recovery, refresh and OAuth tested on deployed domain.
+**Acceptance:** two real accounts cannot read, modify, download, restore, refine or search each other's records; real email confirmation, SMTP delivery, password recovery, refresh and any enabled OAuth provider are tested on the deployed domain.
 
 ## M2 — Code Studio iteration
 
@@ -60,7 +60,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 
 ## M4 — Production persistence
 
-**Status: optional PostgreSQL backend and core migrations implemented; production database/import/backup not configured**
+**Status: optional PostgreSQL backend implemented; dedicated Supabase Postgres schema provisioned; runtime connection/import/backup pending**
 
 - SQLite remains the simple local default.
 - DATABASE_URL activates a pooled Psycopg 3 PostgreSQL backend for workspaces, projects, versions and usage events.
@@ -68,9 +68,10 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Startup migration uses a transaction-scoped advisory lock; a release command is also available.
 - PostgreSQL version updates use row-level locks, and monthly quota reservations use per-owner/per-month advisory locks.
 - Readiness endpoint checks the selected database; Docker health check uses readiness rather than process liveness.
-- CI provisions PostgreSQL 16 and exercises migrations, CRUD, tenant isolation, version restore and usage metering against the real database engine.
+- CI provisions PostgreSQL 16 and exercises migrations, CRUD, tenant isolation, version restore, build queue and usage metering against the real database engine.
+- The dedicated UNFOLD Supabase project has migrations 001 and 002 applied, creating the core tables and Build & Verify queue with RLS enabled on every public table.
 
-**Remaining:** dedicated managed database configuration, verified SQLite-to-PostgreSQL import/cutover, provider backups, restore rehearsal, retention/deletion policy, production pool tuning and multi-instance hosting tests.
+**Remaining:** configure the server-side DATABASE_URL on the API/worker hosts, verify the application migration ledger against the already-provisioned schema, perform an explicit SQLite-to-PostgreSQL import if needed, configure backups and restore rehearsal, set retention/deletion policy, tune the pool and test multiple production instances.
 
 **Acceptance:** a controlled import preserves all records and snapshots; restore from managed backup is rehearsed; two independent API replicas can safely update the same project and reserve the same account's budget.
 

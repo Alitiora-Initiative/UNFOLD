@@ -1,0 +1,289 @@
+"""Dedicated-host Build & Verify worker.
+
+Run this only on a separate, disposable worker host with Docker installed and
+DATABASE_URL pointing at the same PostgreSQL database as the API. The worker
+process has Docker-daemon privileges; generated containers do not.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import tempfile
+import time
+from uuid import uuid4
+
+from app import build_jobs, database
+from app.project_schema import CodeProjectDocument
+from pydantic import ValidationError
+
+MAX_RUNTIME_SECONDS = 90
+MAX_CONTAINER_OUTPUT_BYTES = 256_000
+MAX_STORED_LOG_CHARS = 24_000
+
+
+def _kill_container(name: str) -> None:
+    try:
+        subprocess.run(
+            ["docker", "kill", name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _stage_snapshot(source_json: str, destination: Path) -> None:
+    try:
+        data = json.loads(source_json)
+        document = CodeProjectDocument.model_validate(data)
+    except (ValueError, TypeError, ValidationError) as exc:
+        raise ValueError("The saved source snapshot could not be validated.") from exc
+
+    total = 0
+    for file in document.files:
+        path = destination.joinpath(*file.path.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # The staging folder is freshly created and is never shared with user input.
+        if path.exists() or path.is_symlink():
+            raise ValueError("The source snapshot contains colliding paths.")
+        payload = file.content.encode("utf-8")
+        total += len(payload)
+        if total > 220_000:
+            raise ValueError("The source snapshot exceeds the 220 KB limit.")
+        with path.open("xb") as stream:
+            stream.write(payload)
+
+
+def _remove_previous_attempt(container_name: str) -> None:
+    """Remove a container left behind by a worker crash before retrying the job."""
+    try:
+        subprocess.run(
+            ["docker", "rm", "-f", container_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def run_isolated(
+    job: dict,
+    worker_id: str,
+    *,
+    heartbeat_interval: float = 10.0,
+) -> dict:
+    """Run the fixed verifier command with strict Docker isolation flags."""
+    started = time.monotonic()
+    job_suffix = "".join(ch for ch in str(job["id"]) if ch.isalnum())[:32]
+    container_name = "unfold-build-" + job_suffix
+    image = os.getenv("UNFOLD_BUILD_RUNNER_IMAGE", "unfold-build-runner:1").strip()
+    if not image or any(ch.isspace() for ch in image):
+        return {
+            "status": "failed", "exit_code": None, "duration_ms": 0,
+            "logs": "Worker configuration error: invalid runner image name.",
+            "error_code": "runner_image_invalid",
+        }
+
+    logs = bytearray()
+    total_output = 0
+    try:
+        configured_timeout = int(os.getenv("UNFOLD_BUILD_TIMEOUT_SECONDS", str(MAX_RUNTIME_SECONDS)))
+    except ValueError:
+        configured_timeout = MAX_RUNTIME_SECONDS
+    timeout = max(10, min(configured_timeout, 180))
+    last_heartbeat = time.monotonic()
+    process = None
+    _remove_previous_attempt(container_name)
+
+    with tempfile.TemporaryDirectory(prefix="unfold-build-source-", dir="/tmp") as temp:
+        source_root = Path(temp).resolve()
+        try:
+            _stage_snapshot(job["source_json"], source_root)
+            # The runner uses a different unprivileged UID; expose only readable
+            # staged source. The Docker bind mount itself is explicitly read-only.
+            source_root.chmod(0o755)
+            for staged_path in source_root.rglob("*"):
+                staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
+            command = [
+                "docker", "run", "--rm", "--name", container_name,
+                "--network=none", "--read-only",
+                "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                "--pids-limit=64", "--memory=512m", "--memory-swap=512m",
+                "--cpus=1", "--ulimit", "nofile=64:64",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+                "--user", "65534:65534", "--workdir", "/workspace",
+                "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
+                "--env", "HOME=/tmp",
+                "--env", "PYTHONDONTWRITEBYTECODE=1",
+                "--env", "PYTHONUNBUFFERED=1",
+                image,
+            ]
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                bufsize=0,
+                close_fds=True,
+            )
+        except (OSError, ValueError) as exc:
+            return {
+                "status": "failed", "exit_code": None,
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "logs": "Could not start the isolated runner: " + exc.__class__.__name__,
+                "error_code": "docker_start_failed",
+            }
+
+        error_code = None
+        output_limit_hit = False
+        cancelled = False
+        timed_out = False
+        last_cancel_check = 0.0
+        try:
+            while True:
+                ready, _, _ = select.select([process.stdout], [], [], 0.5)
+                if ready:
+                    chunk = os.read(process.stdout.fileno(), 4096)
+                    if chunk:
+                        total_output += len(chunk)
+                        if len(logs) < MAX_STORED_LOG_CHARS:
+                            logs.extend(chunk[: MAX_STORED_LOG_CHARS - len(logs)])
+                        if total_output > MAX_CONTAINER_OUTPUT_BYTES:
+                            output_limit_hit = True
+                            error_code = "output_limit"
+                            _kill_container(container_name)
+                    elif process.poll() is not None:
+                        break
+
+                now = time.monotonic()
+                if now - started > timeout:
+                    timed_out = True
+                    error_code = "time_limit"
+                    _kill_container(container_name)
+                if now - last_heartbeat >= heartbeat_interval:
+                    if not build_jobs.heartbeat_job(job["id"], worker_id):
+                        cancelled = True
+                        error_code = "worker_lease_lost"
+                        _kill_container(container_name)
+                    last_heartbeat = now
+                if now - last_cancel_check >= 2.0:
+                    last_cancel_check = now
+                    try:
+                        if build_jobs.cancellation_requested(job["id"], worker_id):
+                            cancelled = True
+                            error_code = "cancelled"
+                            _kill_container(container_name)
+                    except Exception:
+                        # Losing database visibility must not leave unmonitored code running.
+                        cancelled = True
+                        error_code = "worker_database_unavailable"
+                        _kill_container(container_name)
+
+                if process.poll() is not None:
+                    # Drain every byte already buffered by Docker before leaving.
+                    while True:
+                        try:
+                            chunk = os.read(process.stdout.fileno(), 4096)
+                        except OSError:
+                            chunk = b""
+                        if not chunk:
+                            break
+                        total_output += len(chunk)
+                        if len(logs) < MAX_STORED_LOG_CHARS:
+                            logs.extend(chunk[: MAX_STORED_LOG_CHARS - len(logs)])
+                        if total_output > MAX_CONTAINER_OUTPUT_BYTES and not output_limit_hit:
+                            output_limit_hit = True
+                            error_code = "output_limit"
+                    break
+        finally:
+            if process.poll() is None:
+                _kill_container(container_name)
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            if process.stdout:
+                process.stdout.close()
+
+        exit_code = process.returncode
+        if cancelled:
+            status = "cancelled"
+        elif timed_out:
+            status = "timed_out"
+        elif output_limit_hit:
+            status = "failed"
+        elif exit_code == 0:
+            status = "succeeded"
+        else:
+            status = "failed"
+
+        if output_limit_hit:
+            logs.extend(b"\nOutput limit exceeded; container stopped.")
+        if timed_out:
+            logs.extend(b"\nTime limit exceeded; container stopped.")
+        if cancelled:
+            logs.extend(b"\nCancellation requested; container stopped.")
+
+        return {
+            "status": status,
+            "exit_code": exit_code,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "logs": bytes(logs).decode("utf-8", errors="replace")[-MAX_STORED_LOG_CHARS:],
+            "error_code": error_code,
+        }
+
+
+def run_worker(*, once: bool = False, poll_interval: float = 2.0) -> None:
+    database.validate_configuration()
+    if not database.is_postgres_configured():
+        raise RuntimeError("Set DATABASE_URL to PostgreSQL before starting a Build & Verify worker.")
+    # Fail before polling if the worker cannot reach the Docker daemon.
+    subprocess.run(
+        ["docker", "info"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        timeout=10,
+        check=True,
+    )
+    worker_id = f"{os.uname().nodename[:40]}-{uuid4().hex[:12]}"
+    print("UNFOLD Build & Verify worker started.", flush=True)
+    while True:
+        job = build_jobs.claim_next_job(worker_id)
+        if job is None:
+            if once:
+                return
+            time.sleep(max(0.5, min(float(poll_interval), 30.0)))
+            continue
+        result = run_isolated(job, worker_id)
+        saved = build_jobs.finish_job(
+            job["id"],
+            worker_id,
+            status=result["status"],
+            exit_code=result["exit_code"],
+            duration_ms=result["duration_ms"],
+            logs=result["logs"],
+            error_code=result["error_code"],
+        )
+        if not saved:
+            print("Build job could not be settled after execution.", flush=True)
+        if once:
+            return
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="UNFOLD isolated Build & Verify worker")
+    parser.add_argument("--once", action="store_true", help="Process at most one job, then exit.")
+    parser.add_argument("--poll-interval", type=float, default=2.0)
+    args = parser.parse_args()
+    run_worker(once=args.once, poll_interval=args.poll_interval)
+
+
+if __name__ == "__main__":
+    main()

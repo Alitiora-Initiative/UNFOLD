@@ -9,7 +9,7 @@ Use a Supabase project dedicated to UNFOLD. Do not reuse Space Ledger, Qawen, or
 In the Supabase dashboard:
 
 1. Open Authentication → Sign In / Providers.
-2. Enable Email. Keep email confirmations enabled for public registration.
+2. Enable Email. Separately confirm that email confirmation is required for public registration; enabling the Email provider alone does not prove the confirmation setting is enabled.
 3. Set the Site URL to the exact deployed UNFOLD origin.
 4. Add the deployed origin and the local development origin to the redirect URL allow-list.
 5. To enable Google, configure the Google OAuth client details in Authentication → Providers → Google, then save the callback URL shown by Supabase in Google Cloud Console.
@@ -27,7 +27,7 @@ Set these environment variables on the machine hosting FastAPI:
 
 Use the Supabase publishable key. Do not use a secret or service-role key in the browser, .env.example, the repository, or public configuration.
 
-The deployment host must also receive its Hugging Face HF_TOKEN separately if hosted inference is enabled. A GitHub Actions secret is not automatically available to a deployed application.
+The deployment host must also receive its Hugging Face HF_TOKEN separately if hosted inference is enabled. GitHub organization secrets are available to a workflow only when that repository is included in the secret's access policy; they are not automatically available to a deployed application.
 
 ## 3. Authentication flow
 
@@ -74,12 +74,24 @@ Do not expose local development mode to the public internet.
 
 The SQLite migration adds owner_id to existing application and code-project tables. Old records are preserved under owner local; they are not automatically transferred to the first signed-in account. Export and intentionally re-import or migrate any existing work to the correct account before enabling public multi-user access.
 
-Supabase is the identity provider in this architecture, not the database for generated content. No Supabase database project is provisioned or changed by the repository code.
+The dedicated UNFOLD Supabase project also has the application's PostgreSQL schema provisioned: core workspace/project/version/usage tables and the Build & Verify queue are present, and Row Level Security is enabled on each public table. Supabase Auth remains the identity provider. The application will use the Supabase PostgreSQL database for generated content only after a trusted server-side DATABASE_URL is configured on the API and worker hosts. SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are not database credentials and must never be used as DATABASE_URL.
 
-## 7. Pre-launch checklist
+## 7. GitHub Actions verification
+
+When the `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` organization secrets are available to this repository, CI makes a read-only request to `GET /auth/v1/settings`. It verifies that the Email provider is enabled, global signup is allowed, and email auto-confirm is off so new addresses require confirmation. The check does not create test users, send mail, validate redirect URLs, or prove SMTP deliverability. If the secrets are unavailable to Actions, the check reports SKIP rather than printing or exposing a key.
+
+The Hugging Face check remains explicitly opt-in because a live inference request may consume paid provider credits. The workflow can run it through the `[hf-smoke]` push marker or by manually dispatching the workflow and selecting the billable check.
+
+## 8. Email delivery and production readiness
+
+Email provider enablement is separate from email confirmation and from delivery infrastructure. For production, keep confirmation enabled and configure a custom SMTP provider in Supabase Auth. The built-in test email service is not a production mailing service. A real test registration, confirmation link, sign-in and password-reset delivery must be completed on the deployed UNFOLD domain before launch.
+
+## 9. Pre-launch checklist
 
 - [ ] Dedicated Supabase project created and chosen for UNFOLD.
-- [ ] Email authentication and email confirmation configured.
+- [ ] Email authentication provider enabled (reported by operator; verify with the read-only CI check).
+- [ ] Email confirmation is required for new accounts.
+- [ ] Custom SMTP configured and real confirmation/recovery email delivery tested.
 - [ ] Site URL and redirect allow-list configured.
 - [ ] Google provider configured (only if Google sign-in is desired).
 - [ ] SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and APP_ENV=production set on the deployment host.
