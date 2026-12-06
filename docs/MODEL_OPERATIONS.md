@@ -6,7 +6,7 @@ Default: Qwen/Qwen4-35B-A3B:featherless-ai
 Explicit alternative: Qwen/Qwen4-35B-A3B:primeintellect
 Endpoint: https://router.huggingface.co/v1/chat/completions
 
-Hugging Face listed Featherless AI and Prime Intellect as live providers during the 2026-12-06 audit. Availability and pricing change; re-check the model page when calls fail. HF_TOKEN needs Inference Providers permission. The CI smoke test sends one short real request per push to main and may incur provider charges.
+Hugging Face listed Featherless AI and Prime Intellect as live providers during the 2026-12-06 audit. Availability and pricing change; re-check the model page when calls fail. HF_TOKEN needs Inference Providers permission. The CI smoke test sends one short real request only when the push commit message includes [hf-smoke]; this opt-in request may incur provider charges.
 
 ## Local Unsloth GGUF
 
