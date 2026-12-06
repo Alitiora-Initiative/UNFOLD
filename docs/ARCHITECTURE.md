@@ -17,3 +17,12 @@ LLM_PROVIDER=hf_router uses HF_TOKEN and a hosted Qwen4 provider route. LLM_PROV
 The GGUF itself has no hosted Inference Provider. Hosted mode calls the base Qwen4 model; local mode downloads the Unsloth quant with llama.cpp.
 
 Future code execution must happen in an isolated worker, never in FastAPI: ephemeral containers, non-root user, no host Docker socket, no production secrets, strict resource limits, restricted network egress and timeouts.
+
+
+## Qwen4 deployment distinction
+
+Hosted mode calls the base model Qwen/Qwen4-35B-A3B through the Hugging Face Inference Providers router. The local model is the separate GGUF repository unsloth/Qwen4-35B-A3B-GGUF, served by llama.cpp on loopback port 8081. The UD-Q4_K_M quant is approximately 35.2 GB on disk and requires substantial memory. Active parameter count is not the same as total storage or memory.
+
+## Code Studio quality gate
+
+Generated source is never executed by FastAPI. A non-executing quality gate parses Python AST, JSON and TOML, requires README and test/verification files, and rejects obvious placeholders and empty files. Future build/preview workers must be disposable, non-root, isolated from host Docker sockets and production credentials, and constrained by CPU, memory, time and network egress.
