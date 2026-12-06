@@ -130,3 +130,14 @@ def test_production_cannot_disable_auth_with_auth_required_false(tmp_path, monke
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
     assert client.get("/api/apps").status_code == 503
+
+
+def test_production_rejects_http_supabase_jwks_endpoint(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPABASE_URL", "http://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    try:
+        auth.verify_access_token("not-a-real-token")
+        assert False, "production must reject HTTP Supabase URLs before JWT/JWKS retrieval"
+    except RuntimeError as exc:
+        assert "HTTPS" in str(exc)
