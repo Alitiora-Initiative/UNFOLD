@@ -72,8 +72,7 @@ app = FastAPI(
 # public HTTPS resource URL are configured. Missing settings disable it safely.
 _AGENT_MCP = agent_gateway.build_server()
 AGENT_MCP_SERVER = _AGENT_MCP[0] if _AGENT_MCP else None
-if _AGENT_MCP is not None:
-    app.mount("/mcp", _AGENT_MCP[1])
+AGENT_MCP_ASGI = _AGENT_MCP[1] if _AGENT_MCP else None
 @app.middleware("http")
 async def security_headers(request, call_next):
     response = await call_next(request)
@@ -725,3 +724,8 @@ def review_agent_proposal(
     if result is None:
         raise HTTPException(status_code=404, detail="Pending proposal not found.")
     return result
+
+
+# Mount last so existing FastAPI routes win, while MCP discovery remains at the public root.
+if AGENT_MCP_ASGI is not None:
+    app.mount("/", AGENT_MCP_ASGI)
