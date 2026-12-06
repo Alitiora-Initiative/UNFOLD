@@ -53,7 +53,7 @@ def _validate_intent(event_id: str, intent: dict[str, Any], index: int) -> dict[
         raise ValueError("Action intent extension ID is invalid.")
     if not isinstance(extension_version, str) or not 1 <= len(extension_version) <= 32:
         raise ValueError("Action intent extension version is invalid.")
-    if action_type not in ALLOWED_ACTIONS:
+    if not isinstance(action_type, str) or action_type not in ALLOWED_ACTIONS:
         raise ValueError("Action intent type is not approved.")
     if intent.get("status") != "pending_review":
         raise ValueError("New action intents must require owner review.")
@@ -157,7 +157,7 @@ def list_owner_intents(
     owner_id: str, *, status: str = "pending_review", limit: int = 50
 ) -> list[dict[str, Any]]:
     owner_id = _validate_owner(owner_id)
-    if status not in {
+    if not isinstance(status, str) or status not in {
         "pending_review", "approved", "rejected", "cancelled",
         "processing", "retry", "delivered", "dead_letter",
     }:
@@ -187,7 +187,7 @@ def review_intent(
     owner_id = _validate_owner(owner_id)
     if not isinstance(intent_id, str) or not 1 <= len(intent_id) <= 64:
         raise ValueError("Action intent ID is invalid.")
-    if decision not in {"approve", "reject", "cancel"}:
+    if not isinstance(decision, str) or decision not in {"approve", "reject", "cancel"}:
         raise ValueError("Decision must be approve, reject or cancel.")
     if not isinstance(note, str) or len(note) > MAX_REVIEW_NOTE_LENGTH:
         raise ValueError("Review note exceeds 500 characters.")
