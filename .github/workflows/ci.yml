@@ -144,6 +144,8 @@ jobs:
           components: rustfmt
       - name: Check Rust formatting
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
+      - name: Generate desktop app icon
+        run: python3 scripts/generate_desktop_icon.py
       - name: Compile Tauri desktop host
         run: |
           mkdir -p desktop/src-tauri/resources/unfold-server
