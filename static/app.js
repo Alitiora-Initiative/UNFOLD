@@ -436,6 +436,7 @@ function resetWorkspace() {
 
 $("materialize-form").addEventListener("submit", createWorkspace);
 $("project-form").addEventListener("submit", createCodeProject);
+$("code-refine-form").addEventListener("submit", refineCodeProject);
 $("mode-workspace").addEventListener("click", () => setMode("workspace"));
 $("mode-code").addEventListener("click", () => setMode("code"));
 $("saved-search").addEventListener("input", () => {
@@ -509,7 +510,8 @@ function renderCodeProject(record) {
   $("app-canvas").classList.add("hidden");
   $("code-result").classList.remove("hidden");
   $("code-title").textContent = record.name;
-  $("code-summary").textContent = record.summary + " · " + record.stack;
+  $("code-version-label").textContent = "v" + (record.version_number || 1);
+  $("code-summary").textContent = record.summary + " · " + record.stack + " · v" + (record.version_number || 1);
   $("breadcrumb-title").textContent = record.name;
   $("download-project").href = "/api/projects/" + encodeURIComponent(record.id) + "/download";
   const fileList = $("code-files");
@@ -527,6 +529,73 @@ function renderCodeProject(record) {
     fileList.append(button);
   });
   preview.textContent = files.length ? files[0].content : "No files were returned.";
+  $("code-refine-input").value = "";
+  loadCodeProjectVersions(record.id).catch((error) => toast(error.message));
+}
+
+async function loadCodeProjectVersions(projectId) {
+  const result = await api("/api/projects/" + encodeURIComponent(projectId) + "/versions");
+  const container = $("code-versions");
+  container.replaceChildren();
+  const items = result.items || [];
+  if (!items.length) {
+    container.append(make("p", "code-version-empty", "No saved versions yet."));
+    return;
+  }
+  items.forEach((version) => {
+    const row = make("div", "code-version-row");
+    const info = make("div", "code-version-info");
+    info.append(
+      make("strong", "", "Version " + version.version_number),
+      make("span", "", new Date(version.created_at).toLocaleString())
+    );
+    if (version.restored_from) {
+      info.append(make("small", "", "Restored from v" + version.restored_from));
+    }
+    const restore = make("button", "code-version-restore", version.version_number === state.currentProject?.version_number ? "Current" : "Restore");
+    restore.type = "button";
+    restore.disabled = version.version_number === state.currentProject?.version_number;
+    restore.addEventListener("click", () => restoreCodeProjectVersion(projectId, version.version_number));
+    row.append(info, restore);
+    container.append(row);
+  });
+}
+
+async function refineCodeProject(event) {
+  event.preventDefault();
+  if (!state.currentProject) return;
+  const prompt = $("code-refine-input").value.trim();
+  if (!prompt) return toast("Describe the change you want.");
+  const button = $("code-refine-button");
+  button.disabled = true;
+  button.textContent = "Refining…";
+  try {
+    const updated = await api("/api/projects/" + encodeURIComponent(state.currentProject.id) + "/refine", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt })
+    });
+    renderCodeProject(updated);
+    toast("Project refined and saved as version " + updated.version_number + ".");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Refine project →";
+  }
+}
+
+async function restoreCodeProjectVersion(projectId, versionNumber) {
+  try {
+    const restored = await api(
+      "/api/projects/" + encodeURIComponent(projectId) + "/restore/" + versionNumber,
+      { method: "POST" }
+    );
+    renderCodeProject(restored);
+    toast("Restored version " + versionNumber + " as new version " + restored.version_number + ".");
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 async function createCodeProject(event) {
