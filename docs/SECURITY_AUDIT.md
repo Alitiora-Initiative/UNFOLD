@@ -140,13 +140,18 @@ equivalent authenticated IPC can be called by other local processes; browser
 cross-origin protections alone are not a complete local-process boundary.
 
 Before a public installer:
-- Add a random per-install local API credential stored with OS-protected
-  permissions and injected through a non-URL, non-logged channel.
-- Require that credential for every state-changing and private-data API route.
-- Add Origin/Host validation and CSRF protections as defence in depth.
-- Keep the listener on loopback and reject non-loopback peer addresses.
-- Add tests proving an unrelated local process/browser origin cannot read,
-  mutate, export or delete the user's workspace.
+- [Implemented in Phase 6] Generate a fresh 256-bit launch-scoped local API
+  credential in the native host and pass it to the sidecar without putting it
+  in a URL or command-line argument.
+- [Implemented in Phase 6] Require the credential on desktop API requests,
+  validate the exact loopback Host and reject mismatched Origin values.
+- [Implemented in Phase 6] Keep the listener bound to 127.0.0.1; the desktop
+  host performs the readiness probe before exposing the UI.
+- [Implemented in Phase 6] Add tests for missing/wrong credentials, invalid
+  hosts, cross-origin requests and the pre-window readiness probe.
+- [Remaining] Store long-lived secrets in the OS credential manager, add
+  encrypted database storage, and test hostile local-process/browser scenarios
+  on Windows, macOS and Linux.
 - Ensure app-data directory ACLs/permissions and database encryption/backup
   policy are documented per operating system.
 - Add signed native binaries, installer verification and secure update
@@ -155,3 +160,19 @@ Before a public installer:
 The initial Rust host and PyInstaller sidecar have not yet passed a real
 cross-platform package build or clean-machine smoke test. No signed installer
 or secure auto-update channel is available at this phase.
+
+
+### Phase 6 implementation notes
+
+The native host generates a new random 256-bit token for each application
+launch. It passes the token to the local Python sidecar through its process
+environment and injects it into the first-party webview before application
+scripts execute. The UI sends it in the X-UNFOLD-Local-Token request header.
+The API validates the exact 127.0.0.1 host/port and, when present, the Origin.
+The token is not written to a URL or command-line argument.
+
+This is a meaningful local-process boundary, not a claim of complete protection
+against malware running as the same OS user or a compromised same-origin UI.
+The token exists in webview memory; a same-origin script compromise could use
+it. A hardened native IPC channel, CSP review, OS credential-store integration,
+encrypted local database and platform security tests remain required.
