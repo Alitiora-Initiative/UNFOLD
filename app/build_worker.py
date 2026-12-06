@@ -120,8 +120,7 @@ def run_isolated(
     process = None
     _remove_previous_attempt(container_name)
 
-    # nosec B108 - worker-local private temp directory is isolated and always cleaned.
-    with tempfile.TemporaryDirectory(prefix="unfold-build-source-", dir="/tmp") as temp:
+    with tempfile.TemporaryDirectory(prefix="unfold-build-source-") as temp:
         source_root = Path(temp).resolve()
         try:
             _stage_snapshot(job["source_json"], source_root)
@@ -136,7 +135,7 @@ def run_isolated(
                 "--cap-drop=ALL", "--security-opt=no-new-privileges",
                 "--pids-limit=64", "--memory=512m", "--memory-swap=512m",
                 "--cpus=1", "--ulimit", "nofile=64:64",
-                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",  # nosec B108 - intentional bounded container tmpfs
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
                 "--user", "65534:65534", "--workdir", "/workspace",
                 "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
                 "--env", "HOME=/tmp",
