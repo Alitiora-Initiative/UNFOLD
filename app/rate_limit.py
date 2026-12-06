@@ -7,7 +7,7 @@ from collections import defaultdict, deque
 from functools import lru_cache
 from hashlib import sha256
 from threading import RLock
-from time import monotonic, time
+from time import monotonic
 from uuid import uuid4
 import os
 
@@ -65,12 +65,13 @@ _LIMITS = {
 
 _REDIS_WINDOW_SCRIPT = r"""
 local key = KEYS[1]
-local now = tonumber(ARGV[1])
-local cutoff = tonumber(ARGV[2])
-local limit = tonumber(ARGV[3])
-local window_end = tonumber(ARGV[4])
-local member = ARGV[5]
-local ttl = tonumber(ARGV[6])
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+local window_ms = tonumber(ARGV[1])
+local cutoff = now - window_ms
+local limit = tonumber(ARGV[2])
+local member = ARGV[3]
+local ttl = tonumber(ARGV[4])
 
 redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
 local count = redis.call('ZCARD', key)
@@ -79,7 +80,7 @@ if count >= limit then
     local earliest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
     local retry = 1
     if earliest[2] then
-        retry = math.ceil((tonumber(earliest[2]) + (window_end - now) - now) / 1000)
+        retry = math.ceil((tonumber(earliest[2]) + window_ms - now) / 1000)
     end
     if retry < 1 then retry = 1 end
     return {0, retry}
@@ -108,22 +109,17 @@ def _redis_client(redis_url: str):
 
 def _check_redis(key: str, limit: int, window_seconds: int) -> tuple[bool, int]:
     redis_url = os.getenv("REDIS_URL", "").strip()
-    now_ms = int(time() * 1000)
-    window_ms = window_seconds * 1000
-    cutoff_ms = now_ms - window_ms
     # Do not expose user IDs or IP addresses in Redis key names.
     digest = sha256(key.encode("utf-8")).hexdigest()
     redis_key = "unfold:ratelimit:" + digest
-    member = str(now_ms) + ":" + uuid4().hex
+    member = uuid4().hex
     try:
         result = _redis_client(redis_url).eval(
             _REDIS_WINDOW_SCRIPT,
             1,
             redis_key,
-            now_ms,
-            cutoff_ms,
+            window_seconds * 1000,
             limit,
-            now_ms + window_ms,
             member,
             window_seconds + 5,
         )
