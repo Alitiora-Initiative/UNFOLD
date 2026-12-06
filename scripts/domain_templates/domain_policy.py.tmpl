@@ -1,0 +1,10 @@
+"""Owner and workspace authorization checks for every record operation."""
+from app.core.result import Result, failure, success
+from .domain_types import ActorContext
+def authorize_record(actor: ActorContext, owner_id: str, workspace_id: str) -> Result[bool]:
+    if not isinstance(actor, ActorContext) or not actor.owner_id or not actor.workspace_id:
+        return failure("UNAUTHENTICATED", "A verified actor context is required.")
+    if actor.is_admin: return success(True)
+    if actor.owner_id != owner_id or actor.workspace_id != workspace_id:
+        return failure("FORBIDDEN", "The actor does not own this workspace record.", severity="warning")
+    return success(True)

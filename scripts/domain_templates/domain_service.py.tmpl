@@ -1,0 +1,65 @@
+"""Validated domain use-cases; expected operational outcomes use Result values."""
+from __future__ import annotations
+import logging
+from dataclasses import replace
+from datetime import datetime, timezone
+from uuid import uuid4
+from pydantic import ValidationError
+from app.core.result import Failure, Result, failure
+from .domain_entity import DomainEntity
+from .domain_enums import DomainRecordStatus
+from .domain_schema import RecordCreate, RecordUpdate
+from .domain_types import ActorContext
+from .domain_policy import authorize_record
+from .domain_state_machine import transition
+from .domain_events import record_event
+_LOGGER = logging.getLogger("unfold.domain-service")
+class DomainService:
+    def __init__(self, repository, event_bus) -> None: self._repository = repository; self._events = event_bus
+    def _publish(self, action: str, entity: DomainEntity) -> None:
+        event = record_event(action, entity)
+        if isinstance(event, Failure): return
+        delivery = self._events.publish(event.value)
+        if isinstance(delivery, Failure): _LOGGER.warning("Domain event delivery was partial", extra={"unfold_fields": {"event": event.value.name, "correlation_id": event.value.correlation_id, "error_code": delivery.error.code}})
+    def create(self, payload: RecordCreate | dict, actor: ActorContext) -> Result[DomainEntity]:
+        try: validated = RecordCreate.model_validate(payload)
+        except (ValidationError, TypeError, ValueError): return failure("INVALID_INPUT", "Record creation data did not pass validation.")
+        if not isinstance(actor, ActorContext) or not actor.owner_id or not actor.workspace_id: return failure("UNAUTHENTICATED", "A verified actor context is required.")
+        now = datetime.now(timezone.utc).isoformat()
+        entity = DomainEntity(uuid4().hex, actor.owner_id, actor.workspace_id, validated.title, validated.payload, DomainRecordStatus.DRAFT, 1, now, now)
+        result = self._repository.create(entity)
+        if not isinstance(result, Failure): self._publish("created", result.value)
+        return result
+    def get(self, record_id: str, actor: ActorContext) -> Result[DomainEntity]:
+        if not isinstance(actor, ActorContext): return failure("UNAUTHENTICATED", "A verified actor context is required.")
+        result = self._repository.get(record_id, actor.owner_id, actor.workspace_id)
+        if isinstance(result, Failure): return result
+        policy = authorize_record(actor, result.value.owner_id, result.value.workspace_id)
+        return result if not isinstance(policy, Failure) else policy
+    def list(self, actor: ActorContext, *, limit: int = 25, cursor: str | None = None):
+        if not isinstance(actor, ActorContext): return failure("UNAUTHENTICATED", "A verified actor context is required.")
+        return self._repository.list(actor.owner_id, actor.workspace_id, limit=limit, cursor=cursor)
+    def update(self, record_id: str, payload: RecordUpdate | dict, actor: ActorContext) -> Result[DomainEntity]:
+        try: validated = RecordUpdate.model_validate(payload)
+        except (ValidationError, TypeError, ValueError): return failure("INVALID_INPUT", "Record update data did not pass validation.")
+        if validated.record_id != record_id: return failure("INVALID_INPUT", "Record ID does not match the update target.")
+        current = self.get(record_id, actor)
+        if isinstance(current, Failure): return current
+        if current.value.status == DomainRecordStatus.ARCHIVED: return failure("RECORD_ARCHIVED", "Archived records cannot be edited.")
+        updated = replace(current.value, title=validated.title or current.value.title, payload=validated.payload if validated.payload is not None else current.value.payload)
+        result = self._repository.update(updated, validated.expected_version)
+        if not isinstance(result, Failure): self._publish("updated", result.value)
+        return result
+    def archive(self, record_id: str, actor: ActorContext) -> Result[DomainEntity]:
+        current = self.get(record_id, actor)
+        if isinstance(current, Failure): return current
+        next_state = transition(current.value.status, DomainRecordStatus.ARCHIVED)
+        if isinstance(next_state, Failure): return next_state
+        result = self._repository.update(replace(current.value, status=next_state.value), current.value.version)
+        if not isinstance(result, Failure): self._publish("archived", result.value)
+        return result
+    def delete(self, record_id: str, actor: ActorContext) -> Result[bool]:
+        current = self.get(record_id, actor)
+        if isinstance(current, Failure): return current
+        return self._repository.soft_delete(record_id, actor.owner_id, actor.workspace_id)
+    def health_check(self) -> Result[bool]: return self._repository.ping()
