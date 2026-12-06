@@ -118,7 +118,7 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 
 ## M8 — Community extension ecosystem
 
-**Status: declarative extension catalogue and review/install workflow implemented; broad runtime integration pending**
+**Status: declarative extension catalogue, review/install workflow, deterministic mechanic evaluation and PostgreSQL event inbox/review outbox implemented; side-effect dispatcher and automatic lifecycle hooks pending**
 
 - Versioned command, formula, code-project template and system-mechanic packages.
 - Validated manifests, canonical SHA-256 package digests and immutable package identity per owner/slug/version.
