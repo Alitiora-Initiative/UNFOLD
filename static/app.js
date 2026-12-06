@@ -115,6 +115,9 @@ function renderBlock(block) {
 function renderWorkspace(record) {
   state.currentProject = null;
   renderSavedProjects();
+  $("workspace-version-label").textContent = "v" + (record.version_number || 1);
+  $("workspace-version-panel").classList.remove("hidden");
+  loadWorkspaceVersions(record.id).catch((error) => toast(error.message));
   $("code-result").classList.add("hidden");
   state.current = record;
   $("canvas-intro").classList.add("hidden");
@@ -441,6 +444,53 @@ async function createWorkspace(event) {
   }
 }
 
+async function loadWorkspaceVersions(appId) {
+  const result = await api("/api/apps/" + encodeURIComponent(appId) + "/versions");
+  if (state.current?.id !== appId) return;
+  const container = $("workspace-versions");
+  container.replaceChildren();
+  const items = result.items || [];
+  if (!items.length) {
+    container.append(make("p", "code-version-empty", "No saved versions yet."));
+    return;
+  }
+  items.forEach((version) => {
+    const row = make("div", "code-version-row");
+    const info = make("div", "code-version-info");
+    info.append(
+      make("strong", "", "Version " + version.version_number),
+      make("span", "", new Date(version.created_at).toLocaleString())
+    );
+    if (version.restored_from) {
+      info.append(make("small", "", "Restored from v" + version.restored_from));
+    }
+    const restore = make(
+      "button",
+      "code-version-restore",
+      version.version_number === state.current?.version_number ? "Current" : "Restore"
+    );
+    restore.type = "button";
+    restore.disabled = version.version_number === state.current?.version_number;
+    restore.addEventListener("click", () => restoreWorkspaceVersion(appId, version.version_number));
+    row.append(info, restore);
+    container.append(row);
+  });
+}
+
+async function restoreWorkspaceVersion(appId, versionNumber) {
+  try {
+    const restored = await api(
+      "/api/apps/" + encodeURIComponent(appId) + "/restore/" + versionNumber,
+      { method: "POST" }
+    );
+    await loadSaved();
+    renderWorkspace(restored);
+    toast("Restored workspace version " + versionNumber + " as new version " + restored.version_number + ".");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 async function refineWorkspace(event) {
   event.preventDefault();
   if (!state.current) return;
@@ -483,6 +533,7 @@ function exportWorkspace() {
 function resetWorkspace() {
   state.current = null;
   state.currentProject = null;
+  $("workspace-version-panel").classList.add("hidden");
   $("project-preview-frame").srcdoc = "";
   $("project-preview-panel").classList.add("hidden");
   $("code-result").classList.add("hidden");
@@ -651,6 +702,7 @@ function previewCodeProject() {
 }
 
 function renderCodeProject(record) {
+  $("workspace-version-panel").classList.add("hidden");
   $("project-preview-panel").classList.add("hidden");
   $("project-preview-frame").srcdoc = "";
   $("preview-project-button").disabled = !record.files?.some((file) => file.path === "index.html");
