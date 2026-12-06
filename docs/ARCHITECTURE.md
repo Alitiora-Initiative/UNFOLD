@@ -1,28 +1,48 @@
 # UNFOLD architecture
 
-- Browser: prompt/file input, workspace renderer, source preview and downloads.
-- FastAPI: validation, model orchestration, persistence and ZIP response.
-- Gateway: one explicit provider at a time — Hugging Face router or local llama.cpp.
-- Models: Qwen4 for materialization, code and vision; Qwen3 Embedding for search.
-- Initial storage: SQLite, one shared trusted instance.
+## Runtime layers
 
-Materialization validates prompt and source, checks signatures and size, sends source as untrusted reference data, validates JSON against AppDocument, and saves only after success.
+1. **Browser:** prompt/file input, allow-listed workspace renderer, saved-workspace navigation, refinement, project version history, source downloads and optional restricted HTML preview.
+2. **FastAPI:** validation, file extraction, model orchestration, owner-scoped persistence, request limits and ZIP downloads.
+3. **Identity:** optional local single-user mode; Supabase Auth in production. The backend verifies ES256/RS256 access tokens using the project's JWKS endpoint and uses the verified JWT subject as the owner key.
+4. **Model gateway:** explicit Hugging Face Inference Providers route or local llama.cpp server.
+5. **Models:** Qwen4 for materialization, code generation/refinement and image interpretation; Qwen3 Embedding for semantic search.
+6. **Persistence:** SQLite with owner_id on applications and code projects; project_versions stores immutable, owner-scoped source snapshots.
 
-Code Studio asks Qwen4 for source files, validates path/type/size/credential patterns, stores files and returns a ZIP. It never executes generated code inside FastAPI.
+## Materialization
 
-Semantic search caches embeddings by content hash and ranks by cosine similarity. If embeddings fail, keyword fallback is reported.
+Prompt and optional source are bounded. Image signatures are checked; text and PDF extraction occurs in memory. Source is untrusted reference data. The model returns AppDocument; Pydantic validates it before persistence. The browser renderer uses allow-listed components and DOM text APIs, not arbitrary model HTML.
 
-LLM_PROVIDER=hf_router uses HF_TOKEN and a hosted Qwen4 provider route. LLM_PROVIDER=llama_cpp uses QWEN4_BASE_URL, normally http://127.0.0.1:8081/v1. Switching requires explicit configuration and restart.
+## Code Studio
 
-The GGUF itself has no hosted Inference Provider. Hosted mode calls the base Qwen4 model; local mode downloads the Unsloth quant with llama.cpp.
+Generated files are bounded and checked for safe paths, blocked directories, secret-like values, duplicate paths and total source size. Non-executing quality checks parse Python AST, JSON and TOML; require README and test/verification files; and reject obvious placeholders and empty files.
 
-Future code execution must happen in an isolated worker, never in FastAPI: ephemeral containers, non-root user, no host Docker socket, no production secrets, strict resource limits, restricted network egress and timeouts.
+A project refinement asks the model for the complete revised source tree. A successful result passes the same validators and becomes the next immutable version. Restore copies a prior snapshot into a new version so intervening history is never overwritten. Every project/version query includes the authenticated owner key.
 
+## Browser preview boundary
 
-## Qwen4 deployment distinction
+Static projects containing index.html may be previewed in an iframe with sandbox=allow-scripts, no allow-same-origin, and a restrictive CSP. The policy blocks network connections, external script/style/image fetches, nested frames, objects and form submissions. Local CSS and classic JavaScript files are inlined into the preview document. Module-based projects and backend services are not supported by this preview.
 
-Hosted mode calls the base model Qwen/Qwen4-35B-A3B through the Hugging Face Inference Providers router. The local model is the separate GGUF repository unsloth/Qwen4-35B-A3B-GGUF, served by llama.cpp on loopback port 8081. The UD-Q4_K_M quant is approximately 35.2 GB on disk and requires substantial memory. Active parameter count is not the same as total storage or memory.
+This browser frame is not a hardened OS/container sandbox. It is a restricted visual preview, not a security boundary for running arbitrary untrusted applications. Build, dependency installation, server startup and runtime tests must happen in a disposable server-side worker, never in FastAPI.
 
-## Code Studio quality gate
+## Authentication and tenant ownership
 
-Generated source is never executed by FastAPI. A non-executing quality gate parses Python AST, JSON and TOML, requires README and test/verification files, and rejects obvious placeholders and empty files. Future build/preview workers must be disposable, non-root, isolated from host Docker sockets and production credentials, and constrained by CPU, memory, time and network egress.
+Supabase Auth is the production identity provider. The backend verifies access-token signature, issuer, authenticated audience, expiry and role, then reads the verified subject claim. user_metadata, emails and caller-supplied owner IDs are not authorization inputs. Existing SQLite rows migrate to owner local; no automatic reassignment occurs.
+
+Local development is single-user only. Production forces authentication and fails closed when Supabase settings are missing.
+
+## Model routes
+
+Hosted mode calls the base Qwen4 model through an explicitly selected Hugging Face provider route. The local Unsloth GGUF repository is a separate distribution served by llama.cpp on 127.0.0.1:8081. It is not itself a hosted Inference Providers endpoint. The UD-Q4_K_M quant is about 35.2 GB on disk and requires substantial memory.
+
+## Rate limiting
+
+The application includes a lock-protected, in-process sliding-window limiter keyed by action, authenticated owner and client IP. It protects model-cost endpoints before inference. This limit is per process and resets on process restart. Multi-worker/multi-instance deployment must replace or augment it with a shared Redis-backed store.
+
+## Integrity and failure rules
+
+- Missing or unavailable inference returns an error; no fake production workspace is saved.
+- Failed validation does not save a project version.
+- Keyword fallback is labelled when embeddings are unavailable.
+- Token presence does not mean hosted inference has been successfully probed.
+- Local readiness requires llama.cpp health and model-list checks.
