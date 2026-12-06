@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import jwt
 import pytest
+from jwt.exceptions import PyJWTError
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from fastapi.testclient import TestClient
@@ -183,7 +184,7 @@ def test_supabase_access_token_signature_and_claims_are_verified(monkeypatch):
 
     invalid_role = dict(claims, role="service_role")
     bad_role_token = jwt.encode(invalid_role, private_key, algorithm="RS256", headers={"kid": "test-key"})
-    with pytest.raises(jwt.PyJWTError):
+    with pytest.raises(PyJWTError):
         auth.verify_access_token(bad_role_token)
 
     expired = dict(claims, exp=int(time.time()) - 120)
