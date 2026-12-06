@@ -4,6 +4,17 @@
 
 UNFOLD is an open-source software materialization workspace. Give it an idea or upload text, Markdown, CSV, JSON, PDF, or an image. It can create an interactive structured workspace or a downloadable source project, then refine, version, restore, preview supported web projects, and export the result.
 
+## Standalone desktop application
+
+UNFOLD is being developed as installable Windows, macOS and Linux software.
+The native desktop host and local-engine packaging foundation are in
+[desktop/README.md](desktop/README.md) and
+[docs/DESKTOP_PRODUCT_ARCHITECTURE.md](docs/DESKTOP_PRODUCT_ARCHITECTURE.md).
+The first desktop foundation uses a Rust/Tauri host and a bundled local Python
+engine. Desktop installer artifacts are not yet a verified public release:
+code signing, macOS notarization, secure local IPC, clean-machine installation,
+upgrade/uninstall tests and signed auto-updates remain release gates.
+
 ## What works today
 
 - **Interactive workspace materialization:** prompt and supported file ingestion into an allow-listed AppDocument schema. No arbitrary model-generated HTML is rendered in the workspace renderer. Each workspace has immutable snapshots, version history, and restore-as-new-version.
