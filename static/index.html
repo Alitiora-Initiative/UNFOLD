@@ -79,7 +79,7 @@
           </div>
           <div class="app-canvas hidden" id="app-canvas"><div class="canvas-empty"><div class="empty-orb">✳</div><h3>Your next useful thing starts here</h3><p>Describe an idea or drop in a file to create your first workspace.</p></div></div>
           <section id="code-result" class="code-result hidden">
-            <div class="code-result-head"><div><div class="eyebrow"><span class="eyebrow-line"></span>GENERATED SOURCE PROJECT</div><h2 id="code-title"></h2><p id="code-summary"></p></div><a id="download-project" class="download-project" href="#">Download ZIP ↓</a></div>
+            <div class="code-result-head"><div><div class="eyebrow"><span class="eyebrow-line"></span>GENERATED SOURCE PROJECT</div><h2 id="code-title"></h2><p id="code-summary"></p></div><div class="code-header-actions"><button id="preview-project-button" class="preview-project-button" type="button">Preview sandbox ↗</button><a id="download-project" class="download-project" href="#">Download ZIP ↓</a></div></div>
             <div class="code-workspace"><div id="code-files" class="code-files" aria-label="Generated project files"></div><pre class="code-preview"><code id="code-preview">Select a file to inspect its generated source.</code></pre></div>
             <div class="code-tools">
               <form id="code-refine-form" class="code-refine-form">
@@ -92,7 +92,12 @@
                 <div id="code-versions" class="code-versions"><p class="code-version-empty">Project versions will appear here.</p></div>
               </div>
             </div>
-            <p class="code-safety-note">Source preview only · Generated code is not executed on the UNFOLD server. Static checks do not prove runtime correctness.</p>
+            <section id="project-preview-panel" class="project-preview-panel hidden" aria-label="Sandboxed project preview">
+              <div class="project-preview-toolbar"><strong>Browser sandbox preview</strong><button id="close-project-preview" type="button">Close preview</button></div>
+              <iframe id="project-preview-frame" title="Generated project sandbox preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+              <p class="project-preview-note">This runs only in a sandboxed browser frame with network access blocked by Content Security Policy. It is not an OS/container sandbox and does not replace isolated testing.</p>
+            </section>
+            <p class="code-safety-note">Generated source is not executed on the UNFOLD server. Static checks do not prove runtime correctness.</p>
           </section>
           <div class="canvas-footnote" id="canvas-footnote"><span class="footnote-icon">✳</span> UNFOLD creates structured interfaces. It does not execute model-generated code.</div>
         </section>
