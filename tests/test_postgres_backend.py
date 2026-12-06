@@ -3,7 +3,6 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from psycopg.errors import DuplicateObject
 
 from app import build_jobs, database, db_migrations, storage, usage
 from app.schema import AppBlock, AppDocument
@@ -22,11 +21,17 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     # Supabase roles are simulated in the isolated CI database so public grants
     # and the no-direct-client-access migration can be tested on PostgreSQL.
     with database.connect_postgres() as connection:
-        for statement in ("CREATE ROLE anon NOLOGIN", "CREATE ROLE authenticated NOLOGIN"):
-            try:
-                connection.execute(statement)
-            except DuplicateObject:
-                pass
+        existing_roles = {
+            row["rolname"]
+            for row in connection.execute(
+                "SELECT rolname FROM pg_roles WHERE rolname IN (?, ?)",
+                ("anon", "authenticated"),
+            ).fetchall()
+        }
+        for role in ("anon", "authenticated"):
+            if role not in existing_roles:
+                # The identifiers are fixed constants, never caller input.
+                connection.execute(f"CREATE ROLE {role} NOLOGIN")
     first_application = db_migrations.apply_migrations()
     assert all(version >= 1 for version in first_application)
     assert db_migrations.apply_migrations() == []
