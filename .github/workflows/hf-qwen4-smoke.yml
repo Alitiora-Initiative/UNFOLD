@@ -1,0 +1,30 @@
+name: HF Qwen4 provider smoke test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/hf-qwen4-smoke.yml"
+      - "scripts/verify_hf_qwen4.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qwen4-inference:
+    name: Verify real Qwen4 inference with repository secret
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Call Qwen4 through Hugging Face Inference Providers
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_QWEN4_MODEL: Qwen/Qwen4-35B-A3B:featherless-ai
+        run: python scripts/verify_hf_qwen4.py
