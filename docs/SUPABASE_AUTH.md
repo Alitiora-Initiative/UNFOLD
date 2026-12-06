@@ -89,3 +89,10 @@ Supabase is the identity provider in this architecture, not the database for gen
 - [ ] Existing local records reviewed before any intentional account migration.
 
 Authentication and owner-scoped SQLite access are implemented and covered by automated tests. A live Supabase sign-in cannot be verified until a dedicated project and its provider settings are configured.
+
+
+## Signing-key compatibility
+
+Supabase recommends asymmetric signing keys where possible. UNFOLD verifies ES256, RS256 and EdDSA tokens against the project's public JWKS. If a project still issues legacy HS256 access tokens, UNFOLD does not attempt to store or use the shared JWT secret. It calls the project's Auth user endpoint over HTTPS with the publishable apikey and the user's Bearer token; Supabase Auth validates the token and returns the authoritative user ID. Invalid tokens remain rejected. A temporary Auth verification outage returns HTTP 503 instead of clearing the user's session.
+
+This makes initial integration compatible with existing Supabase projects while allowing a later signing-key migration. Do not put the project's JWT signing secret or Supabase secret/service-role key in UNFOLD.
