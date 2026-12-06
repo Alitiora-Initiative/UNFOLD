@@ -69,3 +69,17 @@ PyInstaller specification. This is a desktop foundation, not a completed
 installer release. Native packaging, sidecar resource resolution, process
 shutdown, local data-path integration and clean-machine smoke tests remain
 acceptance gates. Green web/backend CI does not prove these desktop gates.
+
+
+## Phase 6 — local API trust boundary
+
+The desktop host generates a random 256-bit token per process launch and
+passes it to the sidecar without using command-line arguments or URLs. The
+webview receives it before first-party scripts run; browser API helpers attach
+it to requests. The local API requires this token and exact loopback Host
+validation, and rejects an Origin mismatch. The unauthenticated readiness
+route exposes only service readiness metadata.
+
+This does not yet encrypt the SQLite database or protect against a compromised
+same-origin script or malware running as the same OS user. Those remain
+explicit hardening requirements before public distribution.
