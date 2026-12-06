@@ -265,6 +265,30 @@ def store_code_project(document: CodeProjectDocument, owner_id: str = "local") -
     return _to_project_record(row)
 
 
+def list_code_projects(owner_id: str = "local") -> list[dict]:
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, name, summary, stack, created_at, version_number
+            FROM code_projects
+            WHERE owner_id = ?
+            ORDER BY created_at DESC
+            """,
+            (owner_id,),
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "name": row["name"],
+            "summary": row["summary"],
+            "stack": row["stack"],
+            "created_at": row["created_at"],
+            "version_number": row["version_number"],
+        }
+        for row in rows
+    ]
+
+
 def get_code_project(project_id: str, owner_id: str = "local") -> dict | None:
     with _connect() as connection:
         row = connection.execute(
