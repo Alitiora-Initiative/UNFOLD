@@ -25,4 +25,4 @@ Do not connect event sources directly to side effects until those controls exist
 
 ## API integration
 
-The evaluator is a service-layer building block. It is not exposed as a public endpoint and does not automatically run when a project is built. A later integration should call it only after a trusted application event has been committed, and should persist intents in the same transaction as the event/outbox record.
+The evaluator is a service-layer building block, not a public endpoint. `evaluate_and_persist(owner_id, event)` evaluates only the supplied owner's published mechanics and stores the validated event plus all generated intents in one PostgreSQL transaction. The caller must supply a trusted application event; the API does not automatically trigger it for every project mutation yet. Duplicate owner/event IDs are ignored.
