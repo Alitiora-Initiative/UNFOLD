@@ -242,3 +242,6 @@ textarea::placeholder { color: #656579; }
   .code-header-actions { width: 100%; }
   .project-preview-panel iframe { height: 420px; }
 }
+
+
+#code-project-list { margin-top: 2px; }
