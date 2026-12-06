@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, Literal, ValidationError
 
 from app import agent_gateway, agent_proposals, auth, build_jobs, capabilities, database, db_migrations, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
 from app.bootstrap.fault_traps import install_global_fault_handlers
@@ -666,10 +666,10 @@ def restore_code_project_version(
 
 
 
-class AgentProposalReviewRequest(__import__("pydantic").BaseModel):
-    model_config = {"extra": "forbid"}
-    decision: str
-    note: str = ""
+class AgentProposalReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["accept", "reject"]
+    note: str = Field(default="", max_length=500)
 
 
 @app.get("/api/agents/status")
