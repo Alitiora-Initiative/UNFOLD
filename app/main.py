@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import auth, embedding_engine, engine, llm_client, project_engine, storage
 from app.extract import MAX_UPLOAD_BYTES, extract_source
-from app.project_schema import CodeProjectRequest
+from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
 from app.schema import AppDocument, RefineRequest
 
 
@@ -215,3 +215,56 @@ def download_code_project(
     buffer.seek(0)
     safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", record["name"]).strip("-").lower() or "unfold-project"
     return StreamingResponse(buffer, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{safe_name}.zip"'})
+
+
+@app.post("/api/projects/{project_id}/refine")
+async def refine_code_project(
+    project_id: str,
+    request: CodeProjectRefineRequest,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    record = storage.get_code_project(project_id, owner_id=owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    current = CodeProjectDocument(
+        name=record["name"],
+        summary=record["summary"],
+        stack=record["stack"],
+        files=record["files"],
+    )
+    try:
+        document = await project_engine.refine_project(current, request.prompt)
+    except project_engine.ProjectGenerationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    updated = storage.update_code_project(project_id, document, owner_id=owner_id)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Code project no longer exists.")
+    return updated
+
+
+@app.get("/api/projects/{project_id}/versions")
+def list_code_project_versions(
+    project_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if storage.get_code_project(project_id, owner_id=owner_id) is None:
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    return {"items": storage.list_code_project_versions(project_id, owner_id=owner_id)}
+
+
+@app.post("/api/projects/{project_id}/restore/{version_number}")
+def restore_code_project_version(
+    project_id: str,
+    version_number: int,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    if version_number < 1:
+        raise HTTPException(status_code=422, detail="Version number must be positive.")
+    restored = storage.restore_code_project_version(
+        project_id,
+        version_number,
+        owner_id=owner_id,
+    )
+    if restored is None:
+        raise HTTPException(status_code=404, detail="Code project or version not found.")
+    return restored
