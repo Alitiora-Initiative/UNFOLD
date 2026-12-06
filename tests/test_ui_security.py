@@ -32,3 +32,16 @@ def test_code_studio_version_history_and_preview_are_present():
     assert "createSandboxPreview" in javascript
     assert "connect-src 'none'" in javascript
     assert "restoreCodeProjectVersion" in javascript
+
+
+def test_saved_code_projects_have_a_persistent_sidebar_and_reopen_flow():
+    client = TestClient(app)
+    html = client.get("/").text
+    javascript = client.get("/static/app.js").text
+
+    assert 'id="code-project-list"' in html
+    assert 'id="code-project-count"' in html
+    assert 'id="code-project-count"' in html
+    assert 'api("/api/projects")' in javascript
+    assert '"/api/projects/" + encodeURIComponent(id)' in javascript
+    assert "renderSavedProjects" in javascript
