@@ -176,7 +176,13 @@ def current_owner_id(authorization: str | None = Header(default=None)) -> str:
         )
     try:
         return verify_access_token(token.strip())
-    except (PyJWTError, RuntimeError, ValueError, TypeError) as exc:
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The authentication verification service is temporarily unavailable.",
+            headers={"Retry-After": "5"},
+        ) from exc
+    except (PyJWTError, ValueError, TypeError) as exc:
         raise HTTPException(
             status_code=401,
             detail="Your session is invalid or expired. Sign in again.",
