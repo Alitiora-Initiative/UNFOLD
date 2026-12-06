@@ -46,9 +46,15 @@
           <input class="auth-input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">
           <label class="field-label" for="auth-password">PASSWORD</label>
           <input class="auth-input" id="auth-password" type="password" autocomplete="current-password" minlength="8" placeholder="At least 8 characters">
-          <div class="auth-actions">
+          <div class="auth-actions" id="auth-login-controls">
             <button class="auth-primary" id="auth-signin" type="button">Sign in</button>
             <button class="auth-secondary" id="auth-signup" type="button">Create account</button>
+          </div>
+          <button class="auth-forgot" id="auth-forgot" type="button">Forgot password?</button>
+          <div class="auth-recovery hidden" id="auth-recovery">
+            <label class="field-label" for="auth-new-password">NEW PASSWORD</label>
+            <input class="auth-input" id="auth-new-password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters">
+            <button class="auth-primary" id="auth-update-password" type="button">Update password</button>
           </div>
           <p class="auth-note" id="auth-note" role="status" aria-live="polite">Authentication is loading.</p>
         </div>
