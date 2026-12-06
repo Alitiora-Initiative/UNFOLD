@@ -148,7 +148,7 @@ class Preflight:
             raise RuntimeError(
                 "Application migration ledger is incomplete. Apply checked-in migrations before starting the worker."
             )
-        self.passed("Schema and RLS", "All expected tables exist, RLS is enabled, and migrations 001/002 are recorded.")
+        self.passed("Schema and RLS", "All expected tables exist, RLS is enabled, and migrations 001 through 005 are recorded.")
 
     def check_worker(self) -> None:
         docker_bin = shutil.which("docker")
