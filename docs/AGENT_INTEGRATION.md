@@ -49,7 +49,7 @@ Mechanic drafts use the existing declarative extension validator and reviewer wo
 
 ## Agent client connection
 
-Use the MCP Streamable HTTP endpoint `https://YOUR-UNFOLD-HOST/mcp/` in an MCP client that supports remote Streamable HTTP servers. Authenticate using a short-lived Supabase access token through the client's supported bearer-token configuration or OAuth flow.
+Use the MCP Streamable HTTP endpoint `https://YOUR-UNFOLD-HOST/mcp/` in an MCP client that supports remote Streamable HTTP servers. Authenticate using a short-lived Supabase access token through the client's bearer-token configuration. Automatic OAuth discovery and sign-in interoperability with each client have not yet been verified.
 
 Never paste a Supabase refresh token, service-role key, GitHub personal access token, HF token or database URL into a model prompt. Do not connect agents you do not trust to a session that can read private project source. Use a dedicated UNFOLD account for agent experimentation.
 
