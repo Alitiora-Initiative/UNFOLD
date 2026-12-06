@@ -9,8 +9,8 @@ The first release is a real, bounded product rather than an unrestricted code ge
 - Generates a declarative app document, not executable JavaScript or HTML.
 - Renders only allow-listed components in the browser. Generated text is inserted with DOM text APIs, never through an HTML injection sink.
 - Uses Hugging Face Inference Providers through the server-side OpenAI-compatible chat endpoint.
-- Includes a local demo engine, so the app works before an inference token is configured.
-- Generates downloadable code projects using Qwen3-Coder-Next.
+- Fails closed when no model is available; it does not generate demo workspaces that look like real AI output.
+- Uses Qwen4 for materialization and Code Studio through a shared model gateway.
 - Turns uploaded images into visual source input using a vision-language model.
 - Searches saved creations semantically with Qwen3-Embedding, with keyword fallback.
 - Stores work in SQLite.
@@ -32,26 +32,26 @@ Requirements: Python 3.11 or newer.
 
 5. Open http://127.0.0.1:8000.
 
-Without HF_TOKEN, UNFOLD runs in Demo mode. The built-in engine creates a local starter workspace without making a network request.
+Without a configured model provider, generation returns HTTP 503 and no workspace is saved.
 
 ## Connect Hugging Face
 
 1. Create a Hugging Face access token at https://huggingface.co/settings/tokens.
 2. Enable Inference permissions for the token.
 3. Set HF_TOKEN in the server environment. Do not put it in browser JavaScript, commit it, or share it.
-4. Optionally set HF_MODEL. The default is deepseek-ai/DeepSeek-V4.1-Flash:cheapest.
+4. The default hosted model is Qwen/Qwen4-35B-A3B:featherless-ai. The exact Unsloth GGUF repository is a separate local llama.cpp option.
 5. Restart the server. The status in the app will change to Hugging Face mode.
 
 ### Model roles
 
 | Role | Default model | Purpose |
 |---|---|---|
-| Materializer | `deepseek-ai/DeepSeek-V4.1-Flash:cheapest` | Creates interactive workspace schemas |
-| Code Studio | `Qwen/Qwen3-Coder-Next:parasail` | Generates complete text-source projects |
-| Vision | `Qwen/Qwen3.5-9B:deepinfra` | Understands uploaded screenshots and images |
+| Materializer | `Qwen/Qwen4-35B-A3B:featherless-ai` | Creates interactive workspaces |
+| Code Studio | `Qwen/Qwen4-35B-A3B:featherless-ai` | Generates source projects |
+| Vision | `Qwen/Qwen4-35B-A3B:featherless-ai` | Understands supported image input |
 | Embeddings | `Qwen/Qwen3-Embedding-0.6B:deepinfra` | Semantic search over saved creations |
 
-Set model roles using `HF_MODEL`, `HF_CODE_MODEL`, `HF_VISION_MODEL`, and `HF_EMBEDDING_MODEL`. Provider availability can change. Generated project paths and source size are validated; code is zipped for download and never executed by UNFOLD.
+Set model roles using `HF_MODEL`, `HF_CODE_MODEL`, `HF_VISION_MODEL`, and `HF_EMBEDDING_MODEL`. Change `LLM_PROVIDER` explicitly to use the local llama.cpp server. Provider availability can change. Generated project paths and source size are validated; code is zipped for download and never executed by UNFOLD.
 
 UNFOLD sends requests to:
 
@@ -69,9 +69,10 @@ Hugging Face documentation:
 | Variable | Purpose | Default |
 |---|---|---|
 | HF_TOKEN | Server-side Hugging Face token | unset (Demo mode) |
-| HF_MODEL | Materializer model | deepseek-ai/DeepSeek-V4.1-Flash:cheapest |
-| HF_CODE_MODEL | Code Studio model | Qwen/Qwen3-Coder-Next:parasail |
-| HF_VISION_MODEL | Image understanding model | Qwen/Qwen3.5-9B:deepinfra |
+| LLM_PROVIDER | Primary provider | hf_router |
+| HF_MODEL | Materializer model | Qwen/Qwen4-35B-A3B:featherless-ai |
+| HF_CODE_MODEL | Code Studio model | Qwen/Qwen4-35B-A3B:featherless-ai |
+| HF_VISION_MODEL | Image understanding model | Qwen/Qwen4-35B-A3B:featherless-ai |
 | HF_EMBEDDING_MODEL | Semantic search model | Qwen/Qwen3-Embedding-0.6B:deepinfra |
 | DATABASE_PATH | SQLite database file | data/unfold.sqlite3 |
 | PORT | HTTP port in container hosting | 8000 |
@@ -110,7 +111,7 @@ GitHub Actions runs these checks on pushes and pull requests.
 
 ## Security and current scope
 
-- Hugging Face credentials stay on the server.
+- Hugging Face credentials stay on the server. A GitHub Actions secret is available to Actions only; deployed API hosts need their own server-side environment variable.
 - Model output is treated as untrusted data and validated against a strict schema.
 - UNFOLD does not execute generated code, shell commands, browser scripts, or arbitrary HTML.
 - Uploaded content is processed in memory and is not written to an uploads folder.
