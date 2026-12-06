@@ -1,4 +1,4 @@
-const state = { current: null, currentProject: null, apps: [], mode: "workspace", searchTimer: null, supabase: null, session: null, authRequired: false, authConfigured: false, authClientMissing: false, passwordRecovery: false };
+const state = { current: null, currentProject: null, apps: [], projects: [], mode: "workspace", searchTimer: null, supabase: null, session: null, authRequired: false, authConfigured: false, authClientMissing: false, passwordRecovery: false };
 const $ = (id) => document.getElementById(id);
 
 function make(tag, className, text) {
@@ -148,15 +148,48 @@ function renderSaved(items = state.apps) {
   });
 }
 
+function renderSavedProjects(items = state.projects) {
+  const list = $("code-project-list");
+  list.replaceChildren();
+  $("code-project-count").textContent = String(items.length);
+  if (!items.length) {
+    list.append(make("p", "empty-saved", "Generated projects will appear here."));
+    return;
+  }
+  items.forEach((project) => {
+    const selected = state.currentProject && state.currentProject.id === project.id;
+    const button = make("button", "saved-item" + (selected ? " selected" : ""));
+    button.type = "button";
+    const name = project.name + " · v" + (project.version_number || 1);
+    button.append(make("span", "saved-item-mark", "⌘"), make("span", "saved-item-name", name));
+    button.addEventListener("click", () => openCodeProject(project.id));
+    list.append(button);
+  });
+}
+
 async function loadSaved() {
-  const data = await api("/api/apps");
-  state.apps = data.items || [];
+  const [apps, projects] = await Promise.all([
+    api("/api/apps"),
+    api("/api/projects")
+  ]);
+  state.apps = apps.items || [];
+  state.projects = projects.items || [];
   renderSaved();
+  renderSavedProjects();
 }
 
 async function openWorkspace(id) {
   try {
     renderWorkspace(await api("/api/apps/" + encodeURIComponent(id)));
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function openCodeProject(id) {
+  try {
+    const record = await api("/api/projects/" + encodeURIComponent(id));
+    renderCodeProject(record);
   } catch (error) {
     toast(error.message);
   }
@@ -188,8 +221,10 @@ async function loadConfig() {
             loadSaved().catch((error) => toast(error.message));
           } else if (wasSignedIn) {
             state.apps = [];
+            state.projects = [];
             resetWorkspace();
             renderSaved();
+            renderSavedProjects();
           }
         });
       }
@@ -369,7 +404,9 @@ async function signOut() {
     state.session = null;
     state.passwordRecovery = false;
     state.apps = [];
+    state.projects = [];
     resetWorkspace();
+    renderSavedProjects();
     renderAuthGate();
     toast("Signed out.");
   } catch (error) {
@@ -666,6 +703,7 @@ async function refineCodeProject(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt })
     });
+    await loadSaved();
     renderCodeProject(updated);
     toast("Project refined and saved as version " + updated.version_number + ".");
   } catch (error) {
@@ -682,6 +720,7 @@ async function restoreCodeProjectVersion(projectId, versionNumber) {
       "/api/projects/" + encodeURIComponent(projectId) + "/restore/" + versionNumber,
       { method: "POST" }
     );
+    await loadSaved();
     renderCodeProject(restored);
     toast("Restored version " + versionNumber + " as new version " + restored.version_number + ".");
   } catch (error) {
@@ -703,6 +742,7 @@ async function createCodeProject(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt, stack })
     });
+    await loadSaved();
     renderCodeProject(record);
     toast("Code project generated. Review its files before using them.");
   } catch (error) {
@@ -715,12 +755,21 @@ async function createCodeProject(event) {
 
 async function searchSaved() {
   const query = $("saved-search").value.trim();
-  if (!query) return renderSaved();
+  if (!query) {
+    renderSaved();
+    renderSavedProjects();
+    return;
+  }
   try {
     const result = await api("/api/search?q=" + encodeURIComponent(query));
+    const lowered = query.toLowerCase();
     renderSaved(result.items || []);
+    renderSavedProjects(state.projects.filter((project) =>
+      [project.name, project.summary, project.stack]
+        .some((value) => String(value || "").toLowerCase().includes(lowered))
+    ));
     $("saved-search").title = result.mode === "semantic"
-      ? "Semantic search using " + (result.model || "Hugging Face embeddings")
+      ? "Semantic search for interactive workspaces; projects use keyword matching"
       : "Keyword search (Hugging Face embeddings unavailable)";
   } catch (error) {
     toast(error.message);
