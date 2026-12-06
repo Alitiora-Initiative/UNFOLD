@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import io
+import os
 import re
 import zipfile
 from contextlib import asynccontextmanager
@@ -14,6 +15,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from app import auth, build_jobs, capabilities, database, db_migrations, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
+from app.bootstrap.fault_traps import install_global_fault_handlers
+from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownStage
+from app.bootstrap.preflight import run_startup_preflight
+from app.core.result import Failure
+from app.observability.telemetry_logger import configure_logging, flush_handlers
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
 from app.extensions import ExtensionCommandRequest, ExtensionCreateRequest, ExtensionFormulaRequest, ExtensionReviewRequest
@@ -24,15 +30,31 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "static"
 
 @asynccontextmanager
-async def lifespan(_application):
-    auth.validate_configuration()
-    database.validate_configuration()
-    if database.is_postgres_configured():
-        db_migrations.apply_migrations()
+async def lifespan(application):
+    logger = configure_logging()
+    shutdown = GracefulShutdownManager()
+    shutdown.register("flush-telemetry", flush_handlers, stage=ShutdownStage.FLUSH_TELEMETRY)
+    shutdown.register("close-database-pool", database.close_postgres_pool,
+                      stage=ShutdownStage.CLOSE_CONNECTIONS)
+    application.state.shutdown_manager = shutdown
     try:
+        preflight = run_startup_preflight()
+        if isinstance(preflight, Failure):
+            raise RuntimeError(preflight.error.message)
+        auth.validate_configuration()
+        database.validate_configuration()
+        if os.getenv("APP_ENV", "development").strip().lower() in {"production", "prod"}:
+            installed = install_global_fault_handlers()
+            if isinstance(installed, Failure):
+                raise RuntimeError(installed.error.message)
+        if database.is_postgres_configured():
+            db_migrations.apply_migrations()
         yield
     finally:
-        database.close_postgres_pool()
+        shutdown_result = await shutdown.shutdown()
+        if isinstance(shutdown_result, Failure):
+            logger.error("Graceful shutdown completed with failures",
+                         extra={"unfold_fields": {"error_code": shutdown_result.error.code}})
 
 
 app = FastAPI(
@@ -41,8 +63,6 @@ app = FastAPI(
     version="0.7.0",
     lifespan=lifespan,
 )
-
-
 @app.middleware("http")
 async def security_headers(request, call_next):
     response = await call_next(request)
