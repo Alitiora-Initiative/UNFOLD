@@ -31,3 +31,15 @@ def test_public_capability_registry_does_not_disclose_private_image_names(monkey
     assert [item["id"] for item in public["runners"]] == ["default", "native", "dotnet"]
     assert "project.run_checks" in str(public)
     assert "internal-build-image" not in str(public)
+
+
+
+def test_project_stack_registry_marks_only_ready_profiles_as_build_ready():
+    public = capabilities.public_capabilities()
+    stacks = {item["value"]: item for item in public["project_stacks"]}
+    assert stacks["C (C17) native project"]["runner_profile"] == "native"
+    assert stacks["C++ (C++20) native project"]["build_ready"] is True
+    assert stacks["C# / .NET 10 console application"]["runner_profile"] == "dotnet"
+    assert stacks["Ubuntu / Linux Bash CLI tool"]["build_ready"] is True
+    assert stacks["React and Vite"]["build_ready"] is False
+    assert stacks["Python and FastAPI"]["build_ready"] is False

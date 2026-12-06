@@ -281,3 +281,7 @@ textarea::placeholder { color: #656579; }
 .build-logs { max-height: 240px; min-height: 52px; overflow: auto; margin: 0; padding: 12px 14px; color: #c7c5d7; white-space: pre-wrap; overflow-wrap: anywhere; font: 9px/1.65 "DM Mono", monospace; }
 .build-note { margin: 0; padding: 9px 14px; border-top: 1px solid var(--line); color: #7e7c91; font-size: 9px; line-height: 1.6; }
 @media (max-width: 790px) { .build-toolbar { align-items: flex-start; flex-direction: column; } .build-toolbar-actions { width: 100%; justify-content: space-between; } }
+
+.project-stack-support { margin: -3px 0 8px; color: var(--muted, #8f8ca4); font-size: 10px; line-height: 1.55; }
+.project-stack-support[data-support="ready"] { color: #a8d5c0; }
+.project-stack-support[data-support="limited"] { color: #e5c58b; }

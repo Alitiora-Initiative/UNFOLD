@@ -222,10 +222,47 @@ async function openCodeProject(id) {
   }
 }
 
+
+function updateProjectStackStatus() {
+  const select = $("project-stack");
+  const note = $("project-stack-support");
+  if (!select || !note) return;
+  const selected = select.options[select.selectedIndex];
+  if (!selected) return;
+  note.textContent = selected.dataset.description || "Build support information is not available.";
+  note.dataset.support = selected.dataset.buildReady === "true" ? "ready" : "limited";
+}
+
+function renderProjectStackOptions(stacks) {
+  const select = $("project-stack");
+  if (!select || !Array.isArray(stacks) || stacks.length === 0) return;
+  const previous = select.value;
+  select.replaceChildren();
+  stacks.forEach((stack) => {
+    const option = document.createElement("option");
+    option.value = stack.value;
+    option.textContent = stack.label;
+    option.dataset.runnerProfile = stack.runner_profile || "";
+    option.dataset.buildReady = String(Boolean(stack.build_ready));
+    option.dataset.description = stack.description || "";
+    select.append(option);
+  });
+  const keep = stacks.find((item) => item.value === previous);
+  const initial = keep || stacks.find((item) => item.build_ready) || stacks[0];
+  select.value = initial.value;
+  updateProjectStackStatus();
+}
+
 async function loadConfig() {
   try {
     const config = await api("/api/config");
     state.authRequired = Boolean(config.auth?.required);
+    try {
+      const capabilities = await api("/api/capabilities");
+      renderProjectStackOptions(capabilities.project_stacks || []);
+    } catch (_) {
+      // Keep the server-rendered fallback options when the capability endpoint is unavailable.
+    }
     state.authConfigured = Boolean(config.auth?.configured);
     if (state.authRequired && state.authConfigured) {
       if (!window.supabase || typeof window.supabase.createClient !== "function") {
@@ -631,6 +668,7 @@ $("auth-logout").addEventListener("click", signOut);
 $("auth-password").addEventListener("keydown", (event) => {
   if (event.key === "Enter") signInWithEmail();
 });
+$("project-stack")?.addEventListener("change", updateProjectStackStatus);
 loadConfig();
 
 

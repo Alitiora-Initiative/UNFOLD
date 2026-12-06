@@ -38,6 +38,66 @@ RUNNER_PROFILES = {
     },
 }
 
+PROJECT_STACKS = [
+    {
+        "value": "Vanilla HTML, CSS and JavaScript",
+        "label": "Web app — HTML, CSS and JavaScript",
+        "runner_profile": "default",
+        "build_ready": True,
+        "description": "Static browser projects, dependency-free JavaScript, HTML and CSS checks.",
+    },
+    {
+        "value": "Python CLI tool",
+        "label": "Python CLI tool",
+        "runner_profile": "default",
+        "build_ready": True,
+        "description": "Python syntax and standard-library unittest. External Python packages are currently disabled.",
+    },
+    {
+        "value": "C (C17) native project",
+        "label": "C — C17 (Ubuntu/GCC)",
+        "runner_profile": "native",
+        "build_ready": True,
+        "description": "Single-file C, or multi-file projects with CMake or Make. Compiles and runs inside the isolated Ubuntu container.",
+    },
+    {
+        "value": "C++ (C++20) native project",
+        "label": "C++ — C++20 (Ubuntu/G++)",
+        "runner_profile": "native",
+        "build_ready": True,
+        "description": "Single-file C++, or multi-file projects with CMake or Make. CTest and Make test targets are supported.",
+    },
+    {
+        "value": "C# / .NET 10 console application",
+        "label": "C# — .NET 10 console application",
+        "runner_profile": "dotnet",
+        "build_ready": True,
+        "description": "Package-free .NET 10 console projects. NuGet package downloads are currently disabled.",
+    },
+    {
+        "value": "Ubuntu / Linux Bash CLI tool",
+        "label": "Ubuntu — Linux Bash CLI tool",
+        "runner_profile": "default",
+        "build_ready": True,
+        "description": "Bash syntax checks and explicit tests under tests/*.sh run inside the disposable Linux container.",
+    },
+    {
+        "value": "React and Vite",
+        "label": "React + Vite (generation only)",
+        "runner_profile": "future-frontend",
+        "build_ready": False,
+        "description": "Code generation is available; dependency installation and React/Vite builds need a reviewed frontend runner.",
+    },
+    {
+        "value": "Python and FastAPI",
+        "label": "Python + FastAPI (generation only)",
+        "runner_profile": "future-python-packages",
+        "build_ready": False,
+        "description": "Code generation is available; installing FastAPI or other external project packages needs a reviewed dependency runner.",
+    },
+]
+
+
 COMMAND_OPERATIONS = {
     "project.run_checks": {
         "label": "Run isolated project checks",
@@ -87,6 +147,7 @@ def public_capabilities() -> dict:
             }
             for profile, settings in RUNNER_PROFILES.items()
         ],
+        "project_stacks": [dict(stack) for stack in PROJECT_STACKS],
         "commands": [{"id": key, **value} for key, value in COMMAND_OPERATIONS.items()],
         "extension_kinds": [
             {"id": key, "description": value}
