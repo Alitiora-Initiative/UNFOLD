@@ -173,3 +173,27 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 **Remaining:** terminal session queue/broker, Ubuntu runtime image, WebSocket gateway, PTY lifecycle, resource quotas, session audit, cancellation/expiry, browser terminal UI, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
 
 **Acceptance:** a user can open an Ubuntu shell, edit and test only their own workspace, preserve work as a new version, and close/expire the session without leaving a running container or leaking resources.
+
+
+## M12 — Standalone cross-platform desktop product
+
+**Status: desktop foundation scaffolded; native package verification pending**
+
+- Tauri 2/Rust native host source for Windows, macOS and Linux.
+- Packaged local FastAPI engine entrypoint and PyInstaller specification.
+- Loopback-only ephemeral API port, per-user SQLite data directory, readiness
+  gate and child-process shutdown handling.
+- Cross-platform desktop package workflow for Windows MSI/NSIS, macOS DMG and
+  Linux deb/AppImage artifacts.
+
+**Remaining release blockers:** verify PyInstaller collection on all target
+platforms; compile and bundle each native target; test resource lookup and
+local data path; add authenticated local IPC against other processes; run
+clean-machine install/upgrade/uninstall tests; sign Windows/macOS/Linux
+artifacts; notarize macOS; produce SBOM and checksums; implement signed,
+rollback-capable updates. No installer is considered released until these pass.
+
+**Acceptance:** a clean machine can install, launch, use the local workspace
+without a cloud account, preserve local data through an upgrade, uninstall
+without deleting user data unless explicitly requested, and verify signed
+release/update metadata.
