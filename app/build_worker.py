@@ -9,7 +9,8 @@ import json
 import os
 from pathlib import Path
 import select
-import subprocess
+import shutil
+import subprocess  # nosec B404 - worker invokes fixed Docker argv without a shell
 import tempfile
 import time
 from uuid import uuid4
@@ -23,10 +24,18 @@ MAX_CONTAINER_OUTPUT_BYTES = 256_000
 MAX_STORED_LOG_CHARS = 24_000
 
 
+def _docker_path() -> str | None:
+    """Resolve Docker once per invocation so PATH lookup cannot be spoofed downstream."""
+    return shutil.which("docker")
+
+
 def _kill_container(name: str) -> None:
+    docker_bin = _docker_path()
+    if not docker_bin:
+        return
     try:
         subprocess.run(
-            ["docker", "kill", name],
+            [docker_bin, "kill", name],  # nosec B603 - fixed argv, shell is never used
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=5,
@@ -61,8 +70,11 @@ def _stage_snapshot(source_json: str, destination: Path) -> None:
 def _remove_previous_attempt(container_name: str) -> None:
     """Remove a container left behind by a worker crash before retrying the job."""
     try:
+        docker_bin = _docker_path()
+        if not docker_bin:
+            return
         subprocess.run(
-            ["docker", "rm", "-f", container_name],
+            [docker_bin, "rm", "-f", container_name],  # nosec B603 - fixed argv, shell is never used
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=8,
@@ -82,6 +94,13 @@ def run_isolated(
     started = time.monotonic()
     job_suffix = "".join(ch for ch in str(job["id"]) if ch.isalnum())[:32]
     container_name = "unfold-build-" + job_suffix
+    docker_bin = _docker_path()
+    if not docker_bin:
+        return {
+            "status": "failed", "exit_code": None, "duration_ms": 0,
+            "logs": "Docker executable was not found on the worker PATH.",
+            "error_code": "docker_cli_missing",
+        }
     image = os.getenv("UNFOLD_BUILD_RUNNER_IMAGE", "unfold-build-runner:1").strip()
     if not image or any(ch.isspace() for ch in image):
         return {
@@ -101,6 +120,7 @@ def run_isolated(
     process = None
     _remove_previous_attempt(container_name)
 
+    # nosec B108 - worker-local private temp directory is isolated and always cleaned.
     with tempfile.TemporaryDirectory(prefix="unfold-build-source-", dir="/tmp") as temp:
         source_root = Path(temp).resolve()
         try:
@@ -111,12 +131,12 @@ def run_isolated(
             for staged_path in source_root.rglob("*"):
                 staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
             command = [
-                "docker", "run", "--rm", "--name", container_name,
+                docker_bin, "run", "--rm", "--name", container_name,
                 "--network=none", "--read-only",
                 "--cap-drop=ALL", "--security-opt=no-new-privileges",
                 "--pids-limit=64", "--memory=512m", "--memory-swap=512m",
                 "--cpus=1", "--ulimit", "nofile=64:64",
-                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",  # nosec B108 - intentional bounded container tmpfs
                 "--user", "65534:65534", "--workdir", "/workspace",
                 "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
                 "--env", "HOME=/tmp",
@@ -124,7 +144,7 @@ def run_isolated(
                 "--env", "PYTHONUNBUFFERED=1",
                 image,
             ]
-            process = subprocess.Popen(
+            process = subprocess.Popen(  # nosec B603 - fixed Docker argv, shell defaults to False
                 command,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -245,8 +265,11 @@ def run_worker(*, once: bool = False, poll_interval: float = 2.0) -> None:
     if not database.is_postgres_configured():
         raise RuntimeError("Set DATABASE_URL to PostgreSQL before starting a Build & Verify worker.")
     # Fail before polling if the worker cannot reach the Docker daemon.
-    subprocess.run(
-        ["docker", "info"],
+    docker_bin = _docker_path()
+    if not docker_bin:
+        raise RuntimeError("Docker executable was not found on the worker PATH.")
+    subprocess.run(  # nosec B603 - fixed Docker health-check argv, no shell
+        [docker_bin, "info"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         timeout=10,
