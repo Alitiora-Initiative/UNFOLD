@@ -6,7 +6,7 @@ UNFOLD is an open-source software materialization workspace. Give it an idea or 
 
 ## What works today
 
-- **Interactive workspace materialization:** prompt and supported file ingestion into an allow-listed AppDocument schema. No arbitrary model-generated HTML is rendered in the workspace renderer.
+- **Interactive workspace materialization:** prompt and supported file ingestion into an allow-listed AppDocument schema. No arbitrary model-generated HTML is rendered in the workspace renderer. Each workspace has immutable snapshots, version history, and restore-as-new-version.
 - **Code Studio:** creates bounded source projects with safe file paths, credential-pattern checks, static validation for Python, JSON and TOML, README and test/verification requirements.
 - **AI project refinement:** requests a complete revised project and saves it as a new version.
 - **Version history:** each saved project gets an immutable source snapshot; rollback creates a new version rather than deleting later history. Saved projects can be reopened, searched by metadata, downloaded, refined, and permanently deleted with their snapshots.
