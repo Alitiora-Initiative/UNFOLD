@@ -27,15 +27,7 @@ RUNNER_PROFILES = {
             "No network package installation or remote dependencies",
         ],
     },
-    "go": {
-        "image_env": "UNFOLD_BUILD_RUNNER_GO_IMAGE",
-        "default_image": "unfold-build-runner-go:1",
-        "label": "Go 1.27 CLI and library projects",
-        "limitations": [
-            "Go standard library only; external module downloads are disabled",
-            "A root go.mod file is required",
-        ],
-    },
+
     "dotnet": {
         "image_env": "UNFOLD_BUILD_RUNNER_DOTNET_IMAGE",
         "default_image": "unfold-build-runner-dotnet:1",
@@ -43,6 +35,15 @@ RUNNER_PROFILES = {
         "limitations": [
             "NuGet package downloads and unreviewed PackageReference entries are disabled",
             "The first profile targets package-free .NET console projects",
+        ],
+    },
+    "go": {
+        "image_env": "UNFOLD_BUILD_RUNNER_GO_IMAGE",
+        "default_image": "unfold-build-runner-go:1",
+        "label": "Go 1.27 CLI and library projects",
+        "limitations": [
+            "Go standard library only; external module downloads are disabled",
+            "A root go.mod file is required",
         ],
     },
 }
