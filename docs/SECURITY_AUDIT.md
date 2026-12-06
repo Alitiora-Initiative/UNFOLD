@@ -11,7 +11,7 @@ Audit date: 2026-12-06. This is a source, automated-test and configuration revie
 - Generated code is never executed by FastAPI.
 - Supported static web source projects may be previewed in a restricted iframe with no same-origin privilege and CSP blocking external requests. This is not an OS/container sandbox.
 - Supabase Auth JWT verification, required in production; verified JWT subject is owner_id. Supports asymmetric JWKS keys and legacy HS256 verification through the Supabase Auth /user endpoint.
-- Workspace, project, project-version, restore, download, delete and semantic-search queries are owner-scoped.
+- Workspace, workspace-version, project, project-version, restore, download, delete and semantic-search queries are owner-scoped.
 - Existing SQLite records migrate to owner local without automatic transfer to an account.
 - Email/password, Google OAuth and password reset UI use Supabase JS. Live integration is unverified until a dedicated project and provider credentials are configured.
 - Optional atomic Redis sliding-window limits protect materialize, code generation, refinement and search across workers when REDIS_URL is configured. Without Redis, a bounded process-local limiter is used. A configured Redis outage fails closed.
