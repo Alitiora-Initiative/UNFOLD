@@ -164,6 +164,7 @@ These in-memory limits protect a single API process from accidental runaway usag
 ## Checks
 
     python -m pip install -r requirements.txt
+    python -m pip install -r requirements-dev.txt
     python -m pytest -q
     python -m compileall -q app tests scripts
     node --check static/app.js
