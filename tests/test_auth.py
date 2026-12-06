@@ -1,4 +1,10 @@
 import sqlite3
+import time
+from types import SimpleNamespace
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from fastapi.testclient import TestClient
 
@@ -150,3 +156,37 @@ def test_sqlite_uses_wal_and_busy_timeout(tmp_path, monkeypatch):
         busy_timeout = connection.execute("PRAGMA busy_timeout").fetchone()[0]
     assert journal_mode.lower() == "wal"
     assert busy_timeout == 8000
+
+
+def test_supabase_access_token_signature_and_claims_are_verified(monkeypatch):
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_key = private_key.public_key()
+
+    class FakeJWKSClient:
+        def get_signing_key_from_jwt(self, _token):
+            return SimpleNamespace(key=public_key)
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+    monkeypatch.setattr(auth, "_jwks_client", lambda _url: FakeJWKSClient())
+
+    claims = {
+        "iss": "https://unfold-test.supabase.co/auth/v1",
+        "aud": "authenticated",
+        "sub": "owner-user-123",
+        "role": "authenticated",
+        "exp": int(time.time()) + 300,
+    }
+    token = jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": "test-key"})
+    assert auth.verify_access_token(token) == "owner-user-123"
+
+    invalid_role = dict(claims, role="service_role")
+    bad_role_token = jwt.encode(invalid_role, private_key, algorithm="RS256", headers={"kid": "test-key"})
+    with pytest.raises(jwt.PyJWTError):
+        auth.verify_access_token(bad_role_token)
+
+    expired = dict(claims, exp=int(time.time()) - 120)
+    expired_token = jwt.encode(expired, private_key, algorithm="RS256", headers={"kid": "test-key"})
+    with pytest.raises(jwt.PyJWTError):
+        auth.verify_access_token(expired_token)
