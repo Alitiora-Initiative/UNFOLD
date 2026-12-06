@@ -1,0 +1,17 @@
+"""Immutable persisted domain record; internal columns never leave repositories."""
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import Any, Mapping
+from .domain_enums import DomainRecordStatus
+@dataclass(frozen=True, slots=True)
+class DomainEntity:
+    id: str
+    owner_id: str
+    workspace_id: str
+    title: str
+    payload: Mapping[str, Any]
+    status: DomainRecordStatus
+    version: int
+    created_at: str
+    updated_at: str
+    deleted_at: str | None = None
