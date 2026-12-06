@@ -1,0 +1,101 @@
+# UNFOLD
+
+**Turn source material into small, useful software.**
+
+UNFOLD is an open-source materialization workspace. Give it an idea or upload a text, Markdown, CSV, JSON, or PDF file. It turns that input into a small interactive application made from a strict, safe component format. You can refine the result with another instruction, save it, reopen it, and export its JSON.
+
+The first release is a real, bounded product rather than an unrestricted code generator:
+
+- Generates a declarative app document, not executable JavaScript or HTML.
+- Renders only allow-listed components in the browser. Generated text is inserted with DOM text APIs, never through an HTML injection sink.
+- Uses Hugging Face Inference Providers through the server-side OpenAI-compatible chat endpoint.
+- Includes a local demo engine, so the app works before an inference token is configured.
+- Stores work in SQLite.
+- Includes API tests and a GitHub Actions CI workflow.
+
+## Run locally
+
+Requirements: Python 3.11 or newer.
+
+1. Create and activate a virtual environment.
+2. Install dependencies:
+
+       python -m pip install -r requirements.txt
+
+3. Copy .env.example to .env and optionally add a Hugging Face token.
+4. Start the server:
+
+       uvicorn app.main:app --reload
+
+5. Open http://127.0.0.1:8000.
+
+Without HF_TOKEN, UNFOLD runs in Demo mode. The built-in engine creates a local starter workspace without making a network request.
+
+## Connect Hugging Face
+
+1. Create a Hugging Face access token at https://huggingface.co/settings/tokens.
+2. Enable Inference permissions for the token.
+3. Set HF_TOKEN in the server environment. Do not put it in browser JavaScript, commit it, or share it.
+4. Optionally set HF_MODEL. The default is deepseek-ai/DeepSeek-V4.1-Flash:cheapest.
+5. Restart the server. The status in the app will change to Hugging Face mode.
+
+UNFOLD sends requests to:
+
+    https://router.huggingface.co/v1/chat/completions
+
+The model is prompted to return a JSON app document. The backend validates that document with Pydantic before it is stored or rendered. The :cheapest suffix asks Hugging Face to select a cost-efficient provider for the chosen model. Provider availability, usage limits, and prices can change. Inference may incur charges; check the model and provider details on Hugging Face before use.
+
+Hugging Face documentation:
+- https://huggingface.co/docs/inference-providers/en/index
+- https://huggingface.co/docs/inference-providers/routing
+- https://huggingface.co/inference/models
+
+## Configure
+
+| Variable | Purpose | Default |
+|---|---|---|
+| HF_TOKEN | Server-side Hugging Face token | unset (Demo mode) |
+| HF_MODEL | Inference Providers model ID | deepseek-ai/DeepSeek-V4.1-Flash:cheapest |
+| DATABASE_PATH | SQLite database file | data/unfold.sqlite3 |
+| PORT | HTTP port in container hosting | 8000 |
+
+## Supported inputs
+
+- Prompt only: describe the tool you want to materialize.
+- TXT and Markdown: turn notes or instructions into a small application.
+- CSV: generate a table-based workspace from uploaded data.
+- JSON: generate a workspace from structured data.
+- PDF: extract text and use it as source material.
+
+Uploads are limited to 5 MB. PDF extraction is text-based; scanned PDFs need OCR and are not silently treated as readable text.
+
+## API
+
+- GET /api/health — process health.
+- GET /api/config — safe runtime configuration (never returns the token).
+- GET /api/apps — list saved applications.
+- POST /api/materialize — multipart form with prompt and optional file.
+- GET /api/apps/{id} — retrieve a saved application.
+- POST /api/apps/{id}/refine — refine a saved application with a prompt.
+- DELETE /api/apps/{id} — delete an application.
+
+## Run checks
+
+    python -m pip install -r requirements.txt
+    python -m pytest -q
+    python -m compileall -q app tests
+
+GitHub Actions runs these checks on pushes and pull requests.
+
+## Security and current scope
+
+- Hugging Face credentials stay on the server.
+- Model output is treated as untrusted data and validated against a strict schema.
+- UNFOLD does not execute generated code, shell commands, browser scripts, or arbitrary HTML.
+- Uploaded content is processed in memory and is not written to an uploads folder.
+- The first release is a single shared workspace backed by SQLite. It is suitable for local evaluation and controlled deployment, not yet a multi-tenant public SaaS. Add authentication, per-user access controls, quotas, and managed database storage before opening it to untrusted public users.
+- Do not upload confidential or sensitive files to an external inference provider unless you have reviewed that provider's data policies.
+
+## License
+
+See LICENSE.
