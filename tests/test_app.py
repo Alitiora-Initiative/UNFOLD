@@ -12,6 +12,10 @@ from app.schema import AppBlock, AppDocument
 def make_client(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "test.sqlite3")
     monkeypatch.setenv("LLM_PROVIDER", "hf_router")
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
     monkeypatch.delenv("HF_TOKEN", raising=False)
     return TestClient(app)
 
@@ -30,7 +34,7 @@ def sample_document(title="Verified test workspace"):
 
 def test_health_config_and_no_secret_leak(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
-    assert client.get("/api/health").json()["version"] == "0.3.0"
+    assert client.get("/api/health").json()["version"] == "0.4.0"
     config = client.get("/api/config").json()
     assert config["provider"] == "hf_router"
     assert config["configured"] is False
