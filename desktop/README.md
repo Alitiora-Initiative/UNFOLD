@@ -47,3 +47,19 @@ process and terminates it on application exit. Remote MCP is not required.
 The first desktop build does not yet provide a PTY terminal, sandboxed arbitrary
 project execution, auto-updates, code signing or notarization. These are
 separate release gates, not assumed capabilities.
+
+
+## Phase 6 local API security
+
+The native host now creates a cryptographically random 256-bit credential for
+each launch. It passes the value to the local engine through the child-process
+environment and injects it into the webview as a non-writable property. The
+first-party API clients send it using X-UNFOLD-Local-Token. Desktop API
+requests are rejected unless the credential, exact loopback Host and optional
+Origin checks pass. Only the read-only /api/ready probe is exempt so the native
+host can wait for startup.
+
+This credential is ephemeral and is not an OS keychain replacement. It is
+visible to first-party scripts in the webview and therefore does not protect
+against a same-origin script compromise. Persistent credential storage,
+database encryption and native IPC hardening remain future release gates.
