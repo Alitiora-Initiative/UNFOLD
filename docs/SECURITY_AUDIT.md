@@ -50,3 +50,8 @@ Audit date: 2026-12-06. This is a source, automated-test and configuration revie
 ## Public release gate
 
 Do not open the service to untrusted public traffic until live authentication is configured and tested; managed tenant-safe persistence and backups are ready; shared rate limits and cost controls exist; and build/test execution is isolated in disposable workers.
+
+
+## JWT signing compatibility refinement
+
+The verifier supports EdDSA, ES256 and RS256 public JWKS keys. For legacy HS256 tokens it delegates verification to the Supabase Auth /user endpoint over HTTPS with the publishable apikey and supplied Bearer token. No project JWT signing secret is stored. Authentication backend outages return 503 and do not masquerade as an invalid user session.
