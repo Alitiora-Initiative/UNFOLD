@@ -38,7 +38,7 @@ class ProjectFile(BaseModel):
             "\\" in value
             or value.startswith("/")
             or "\x00" in value
-            or re.match(r"^[A-Za-z]:", value)
+            or any(re.match(r"^[A-Za-z]:", part) for part in value.split("/"))
             or any(ord(char) < 32 for char in value)
         ):
             raise ValueError("File paths must be relative, safe POSIX paths.")
