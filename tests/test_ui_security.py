@@ -45,3 +45,15 @@ def test_saved_code_projects_have_a_persistent_sidebar_and_reopen_flow():
     assert 'api("/api/projects")' in javascript
     assert '"/api/projects/" + encodeURIComponent(id)' in javascript
     assert "renderSavedProjects" in javascript
+
+
+def test_saved_project_list_and_delete_controls_exist():
+    client = TestClient(app)
+    html = client.get("/").text
+    javascript = client.get("/static/app.js").text
+    assert 'id="code-project-list"' in html
+    assert 'id="delete-project-button"' in html
+    assert 'id="preview-project-button"' in html
+    assert "openCodeProject" in javascript
+    assert "loadSaved" in javascript
+    assert 'method: "DELETE"' in javascript
