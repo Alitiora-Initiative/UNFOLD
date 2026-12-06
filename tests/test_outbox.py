@@ -22,6 +22,18 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture
 def owner_id(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", POSTGRES_URL)
+    # Match the disposable Supabase-role setup used by the PostgreSQL integration suite.
+    with database.connect_postgres() as connection:
+        existing_roles = {
+            row["rolname"]
+            for row in connection.execute(
+                "SELECT rolname FROM pg_roles WHERE rolname IN (?, ?)",
+                ("anon", "authenticated"),
+            ).fetchall()
+        }
+        for role in ("anon", "authenticated"):
+            if role not in existing_roles:
+                connection.execute(f"CREATE ROLE {role} NOLOGIN")
     db_migrations.apply_migrations()
     return "outbox-test-" + uuid4().hex
 
