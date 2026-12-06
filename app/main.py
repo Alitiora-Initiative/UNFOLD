@@ -4,12 +4,13 @@ import io
 import re
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import embedding_engine, engine, llm_client, project_engine, storage
+from app import auth, embedding_engine, engine, llm_client, project_engine, storage
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectRequest
 from app.schema import AppDocument, RefineRequest
@@ -18,7 +19,7 @@ from app.schema import AppDocument, RefineRequest
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "static"
 
-app = FastAPI(title="UNFOLD", description="Turn source material into small, useful software.", version="0.3.0")
+app = FastAPI(title="UNFOLD", description="Turn source material into small, useful software.", version="0.4.0")
 
 
 @app.middleware("http")
@@ -28,11 +29,18 @@ async def security_headers(request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    supabase_url, _publishable_key = auth.supabase_settings()
+    supabase_origin = ""
+    if supabase_url:
+        parsed = urlsplit(supabase_url)
+        if parsed.scheme in {"https", "http"} and parsed.netloc:
+            supabase_origin = f"{parsed.scheme}://{parsed.netloc}"
+    connect_sources = "'self'" + (f" {supabase_origin}" if supabase_origin else "")
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self'; "
+        "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; "
         "style-src 'self' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
-        "img-src 'self' data: blob:; connect-src 'self'; "
+        "img-src 'self' data: blob:; connect-src " + connect_sources + "; "
         "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     )
     return response
@@ -48,12 +56,14 @@ def home() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "service": "unfold", "version": "0.3.0"}
+    return {"status": "ok", "service": "unfold", "version": "0.4.0"}
 
 
 @app.get("/api/config")
 def config() -> dict:
-    return engine.runtime_config()
+    result = engine.runtime_config()
+    result["auth"] = auth.public_auth_config()
+    return result
 
 
 @app.get("/api/models/health")
@@ -62,8 +72,8 @@ async def models_health() -> dict:
 
 
 @app.get("/api/apps")
-def list_apps() -> dict:
-    return {"items": storage.list_apps()}
+def list_apps(owner_id: str = Depends(auth.current_owner_id)) -> dict:
+    return {"items": storage.list_apps(owner_id)}
 
 
 def _image_mime(suffix: str, content: bytes) -> str | None:
@@ -83,7 +93,11 @@ def _image_mime(suffix: str, content: bytes) -> str | None:
 
 
 @app.post("/api/materialize")
-async def materialize(prompt: str = Form(default=""), file: UploadFile | None = File(default=None)) -> dict:
+async def materialize(
+    prompt: str = Form(default=""),
+    file: UploadFile | None = File(default=None),
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
     prompt = prompt.strip()
     if len(prompt) > 2400:
         raise HTTPException(status_code=422, detail="Prompt is longer than 2,400 characters.")
@@ -126,20 +140,24 @@ async def materialize(prompt: str = Form(default=""), file: UploadFile | None = 
         )
     except engine.MaterializationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    return storage.store_app(document)
+    return storage.store_app(document, owner_id=owner_id)
 
 
 @app.get("/api/apps/{app_id}")
-def get_app(app_id: str) -> dict:
-    record = storage.get_app(app_id)
+def get_app(app_id: str, owner_id: str = Depends(auth.current_owner_id)) -> dict:
+    record = storage.get_app(app_id, owner_id=owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Workspace not found.")
     return record
 
 
 @app.post("/api/apps/{app_id}/refine")
-async def refine_app(app_id: str, request: RefineRequest) -> dict:
-    record = storage.get_app(app_id)
+async def refine_app(
+    app_id: str,
+    request: RefineRequest,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    record = storage.get_app(app_id, owner_id=owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Workspace not found.")
     try:
@@ -149,36 +167,45 @@ async def refine_app(app_id: str, request: RefineRequest) -> dict:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Saved workspace could not be validated.") from exc
-    result = storage.update_app(app_id, updated)
+    result = storage.update_app(app_id, updated, owner_id=owner_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Workspace no longer exists.")
     return result
 
 
 @app.delete("/api/apps/{app_id}")
-def delete_app(app_id: str) -> dict:
-    if not storage.delete_app(app_id):
+def delete_app(app_id: str, owner_id: str = Depends(auth.current_owner_id)) -> dict:
+    if not storage.delete_app(app_id, owner_id=owner_id):
         raise HTTPException(status_code=404, detail="Workspace not found.")
     return {"deleted": True, "id": app_id}
 
 
 @app.get("/api/search")
-async def search_saved_apps(q: str = Query(min_length=1, max_length=200)) -> dict:
-    return await embedding_engine.search_apps(q.strip())
+async def search_saved_apps(
+    q: str = Query(min_length=1, max_length=200),
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    return await embedding_engine.search_apps(q.strip(), owner_id=owner_id)
 
 
 @app.post("/api/projects/generate")
-async def generate_code_project(request: CodeProjectRequest) -> dict:
+async def generate_code_project(
+    request: CodeProjectRequest,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
     try:
         document = await project_engine.generate_project(request.prompt, request.stack)
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    return storage.store_code_project(document)
+    return storage.store_code_project(document, owner_id=owner_id)
 
 
 @app.get("/api/projects/{project_id}/download")
-def download_code_project(project_id: str) -> StreamingResponse:
-    record = storage.get_code_project(project_id)
+def download_code_project(
+    project_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> StreamingResponse:
+    record = storage.get_code_project(project_id, owner_id=owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Code project not found.")
     buffer = io.BytesIO()
