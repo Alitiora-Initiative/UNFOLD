@@ -12,7 +12,6 @@ function showToast(message) {
 }
 async function api(path, options={}) {
   const headers=new Headers(options.headers || {});
-  if(typeof window.__UNFOLD_LOCAL_TOKEN==="string" && window.__UNFOLD_LOCAL_TOKEN) headers.set("X-UNFOLD-Local-Token",window.__UNFOLD_LOCAL_TOKEN);
   if(extState.authRequired && extState.session?.access_token) headers.set("Authorization","Bearer "+extState.session.access_token);
   const response=await fetch(path,{...options,headers});
   const payload=await response.json().catch(()=>({}));
