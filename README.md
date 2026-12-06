@@ -121,3 +121,20 @@ GitHub Actions runs these checks on pushes and pull requests.
 ## License
 
 See LICENSE.
+
+
+## Qwen4 model operations
+
+Hosted default: Qwen/Qwen4-35B-A3B:featherless-ai. Hugging Face listed Featherless AI and Prime Intellect as live providers for the base model at the 2026-12-06 audit; availability and pricing can change. Provider changes are explicit, not automatic.
+
+The local option is unsloth/Qwen4-35B-A3B-GGUF served by llama.cpp. It is not a hosted Inference Providers endpoint. UD-Q4_K_M is about 35.2 GB to download and needs roughly 24 GB memory according to Unsloth guidance. It will not fit comfortably on many ordinary laptops.
+
+Windows launcher: powershell -ExecutionPolicy Bypass -File scripts/start-qwen4.ps1
+
+Linux/macOS launcher: chmod +x scripts/start-qwen4.sh && ./scripts/start-qwen4.sh
+
+Both launchers bind to 127.0.0.1:8081. Do not expose the unauthenticated local model server publicly.
+
+Add HF_TOKEN under repository Settings → Secrets and variables → Actions → Repository secrets. On pushes to main, CI sends one short real completion request. It never prints the token. Provider inference may incur charges. The Actions secret is not a deployment secret; set HF_TOKEN separately on the deployed FastAPI host.
+
+Code Studio now applies non-executing static checks for Python, JSON and TOML syntax, requires a root README and test/verification artifact, and rejects obvious placeholder markers and empty files. These checks do not replace isolated runtime testing.
