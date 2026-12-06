@@ -52,6 +52,7 @@ def _connect() -> sqlite3.Connection:
         """
     )
     _ensure_column(connection, "applications", "owner_id", "TEXT NOT NULL DEFAULT 'local'")
+    _ensure_column(connection, "applications", "version_number", "INTEGER NOT NULL DEFAULT 1")
     _ensure_column(connection, "code_projects", "owner_id", "TEXT NOT NULL DEFAULT 'local'")
     _ensure_column(connection, "code_projects", "version_number", "INTEGER NOT NULL DEFAULT 1")
     connection.execute(
@@ -59,6 +60,39 @@ def _connect() -> sqlite3.Connection:
     )
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_code_projects_owner_created ON code_projects(owner_id, created_at DESC)"
+    )
+    application_versions_existed = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'application_versions'"
+    ).fetchone() is not None
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS application_versions (
+            app_id TEXT NOT NULL,
+            owner_id TEXT NOT NULL,
+            version_number INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            document_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            restored_from INTEGER,
+            PRIMARY KEY (app_id, owner_id, version_number)
+        )
+        """
+    )
+    if not application_versions_existed:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO application_versions
+            (app_id, owner_id, version_number, title, summary, document_json, created_at)
+            SELECT id, owner_id, version_number, title, summary, document_json, created_at
+            FROM applications
+            """
+        )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_application_versions_owner
+        ON application_versions(owner_id, app_id, version_number DESC)
+        """
     )
     project_versions_existed = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_versions'"
@@ -116,7 +150,32 @@ def _to_record(row: sqlite3.Row) -> dict:
         "document": json.loads(row["document_json"]),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        "version_number": row["version_number"],
     }
+
+
+def _insert_app_version(
+    connection: sqlite3.Connection,
+    *,
+    app_id: str,
+    owner_id: str,
+    version_number: int,
+    document: AppDocument,
+    created_at: str,
+    restored_from: int | None = None,
+) -> None:
+    payload = document.model_dump(mode="json")
+    connection.execute(
+        """
+        INSERT INTO application_versions
+        (app_id, owner_id, version_number, title, summary, document_json, created_at, restored_from)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            app_id, owner_id, version_number, document.title, document.summary,
+            json.dumps(payload, ensure_ascii=False), created_at, restored_from,
+        ),
+    )
 
 
 def store_app(document: AppDocument, owner_id: str = "local") -> dict:
@@ -127,11 +186,19 @@ def store_app(document: AppDocument, owner_id: str = "local") -> dict:
         connection.execute(
             """
             INSERT INTO applications
-            (id, title, summary, document_json, created_at, updated_at, owner_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            (id, title, summary, document_json, created_at, updated_at, owner_id, version_number)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
             """,
             (app_id, document.title, document.summary,
              json.dumps(payload, ensure_ascii=False), now, now, owner_id),
+        )
+        _insert_app_version(
+            connection,
+            app_id=app_id,
+            owner_id=owner_id,
+            version_number=1,
+            document=document,
+            created_at=now,
         )
         row = connection.execute(
             "SELECT * FROM applications WHERE id = ? AND owner_id = ?",
@@ -162,17 +229,108 @@ def update_app(app_id: str, document: AppDocument, owner_id: str = "local") -> d
     now = datetime.now(timezone.utc).isoformat()
     payload = document.model_dump(mode="json")
     with _connect() as connection:
-        cursor = connection.execute(
+        connection.execute("BEGIN IMMEDIATE")
+        current = connection.execute(
+            "SELECT version_number FROM applications WHERE id = ? AND owner_id = ?",
+            (app_id, owner_id),
+        ).fetchone()
+        if current is None:
+            return None
+        next_version = int(current["version_number"]) + 1
+        connection.execute(
             """
             UPDATE applications
-            SET title = ?, summary = ?, document_json = ?, updated_at = ?
+            SET title = ?, summary = ?, document_json = ?, updated_at = ?, version_number = ?
             WHERE id = ? AND owner_id = ?
             """,
-            (document.title, document.summary,
-             json.dumps(payload, ensure_ascii=False), now, app_id, owner_id),
+            (
+                document.title, document.summary, json.dumps(payload, ensure_ascii=False),
+                now, next_version, app_id, owner_id,
+            ),
         )
-        if cursor.rowcount == 0:
+        _insert_app_version(
+            connection,
+            app_id=app_id,
+            owner_id=owner_id,
+            version_number=next_version,
+            document=document,
+            created_at=now,
+        )
+        row = connection.execute(
+            "SELECT * FROM applications WHERE id = ? AND owner_id = ?",
+            (app_id, owner_id),
+        ).fetchone()
+    return _to_record(row)
+
+
+def list_app_versions(app_id: str, owner_id: str = "local") -> list[dict]:
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT version_number, title, summary, created_at, restored_from,
+                   length(document_json) AS document_bytes
+            FROM application_versions
+            WHERE app_id = ? AND owner_id = ?
+            ORDER BY version_number DESC
+            """,
+            (app_id, owner_id),
+        ).fetchall()
+    return [
+        {
+            "version_number": row["version_number"],
+            "title": row["title"],
+            "summary": row["summary"],
+            "created_at": row["created_at"],
+            "restored_from": row["restored_from"],
+            "document_bytes": row["document_bytes"],
+        }
+        for row in rows
+    ]
+
+
+def restore_app_version(
+    app_id: str,
+    version_number: int,
+    owner_id: str = "local",
+) -> dict | None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = connection.execute(
+            "SELECT version_number FROM applications WHERE id = ? AND owner_id = ?",
+            (app_id, owner_id),
+        ).fetchone()
+        target = connection.execute(
+            """
+            SELECT * FROM application_versions
+            WHERE app_id = ? AND owner_id = ? AND version_number = ?
+            """,
+            (app_id, owner_id, version_number),
+        ).fetchone()
+        if current is None or target is None:
             return None
+        next_version = int(current["version_number"]) + 1
+        document = AppDocument.model_validate(json.loads(target["document_json"]))
+        connection.execute(
+            """
+            UPDATE applications
+            SET title = ?, summary = ?, document_json = ?, updated_at = ?, version_number = ?
+            WHERE id = ? AND owner_id = ?
+            """,
+            (
+                document.title, document.summary, target["document_json"],
+                now, next_version, app_id, owner_id,
+            ),
+        )
+        _insert_app_version(
+            connection,
+            app_id=app_id,
+            owner_id=owner_id,
+            version_number=next_version,
+            document=document,
+            created_at=now,
+            restored_from=version_number,
+        )
         row = connection.execute(
             "SELECT * FROM applications WHERE id = ? AND owner_id = ?",
             (app_id, owner_id),
@@ -182,11 +340,18 @@ def update_app(app_id: str, document: AppDocument, owner_id: str = "local") -> d
 
 def delete_app(app_id: str, owner_id: str = "local") -> bool:
     with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute(
             "DELETE FROM applications WHERE id = ? AND owner_id = ?",
             (app_id, owner_id),
         )
-    return cursor.rowcount > 0
+        if cursor.rowcount == 0:
+            return False
+        connection.execute(
+            "DELETE FROM application_versions WHERE app_id = ? AND owner_id = ?",
+            (app_id, owner_id),
+        )
+    return True
 
 
 def _project_files_json(document: CodeProjectDocument) -> str:
