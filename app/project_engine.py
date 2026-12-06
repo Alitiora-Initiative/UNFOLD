@@ -1,36 +1,35 @@
-"""Code-project generation with Qwen3-Coder-Next on Hugging Face."""
+"""Code Studio powered by the same configured Qwen4 model gateway."""
 import json
-import os
 
-import httpx
-
+from app import llm_client
 from app.project_schema import CodeProjectDocument
 
 
-DEFAULT_CODE_MODEL = "Qwen/Qwen3-Coder-Next:parasail"
-HF_CHAT_ENDPOINT = "https://router.huggingface.co/v1/chat/completions"
-
-
 class ProjectGenerationError(RuntimeError):
-    """Raised when the coding model cannot produce a validated project."""
+    def __init__(self, message: str, status_code: int = 502):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _system_prompt() -> str:
     schema = json.dumps(CodeProjectDocument.model_json_schema(), ensure_ascii=False)
     return (
-        "You are UNFOLD Code Studio, a senior software engineer. Build a small but "
-        "complete, runnable project from the user's specification. Return ONLY JSON "
-        "matching this schema: " + schema + ". No markdown fences. Files must be "
-        "complete, internally consistent, and useful; include a README and a minimal "
-        "test or verification file when appropriate. Prefer a simple stack and avoid "
-        "unnecessary dependencies. Never include credentials, API keys, personal data, "
-        "private keys, or secret values; use environment variable placeholders and an "
-        ".env.example only. Do not generate malware, credential theft, covert access, "
-        "destructive payloads, or code intended to compromise systems. Do not ask the "
-        "server to run shell commands. The output is downloadable source code only and "
-        "will not be executed by UNFOLD. Keep the source under 220 KB total and at "
-        "most 24 files. Do not invent external API credentials or claim integrations "
-        "work without configuration."
+        "You are UNFOLD Code Studio, a senior software engineer and test-focused "
+        "builder. Produce a complete and internally consistent project from the user's "
+        "requirements. Return only JSON matching this schema: " + schema + ". "
+        "Do not return markdown fences. Implement every visible control and advertised "
+        "feature. Do not produce pseudo-code, fake production records, mock API "
+        "responses presented as live data, dead buttons, TODO-only files, empty "
+        "placeholder pages, or pretend integrations. Where a real credential, account, "
+        "or external service is required, implement the real integration and document "
+        "the exact environment configuration; never invent credentials or claim it "
+        "has been connected. Include a concise README and meaningful tests or a "
+        "repeatable verification script. Test fixtures must be labelled and isolated "
+        "from production. Do not include secrets, private keys, or personal data. "
+        "Do not generate malware, credential theft, covert access, destructive "
+        "payloads, or code intended to compromise systems. Do not request that the "
+        "UNFOLD backend execute generated code. Files are downloadable source only. "
+        "Keep the project at most 24 files and 220 KB. Record incomplete items honestly."
     )
 
 
@@ -43,49 +42,44 @@ def _parse_json(content: str) -> dict:
             cleaned = cleaned.rstrip()[:-3]
     start, end = cleaned.find("{"), cleaned.rfind("}")
     if start < 0 or end <= start:
-        raise ProjectGenerationError("The coding model did not return a JSON project.")
+        raise ProjectGenerationError("The model did not return a code project.")
     try:
-        value = json.loads(cleaned[start:end + 1])
+        parsed = json.loads(cleaned[start:end + 1])
     except json.JSONDecodeError as exc:
-        raise ProjectGenerationError("The coding model returned invalid JSON.") from exc
-    if not isinstance(value, dict):
-        raise ProjectGenerationError("The coding model response must be a JSON object.")
-    return value
+        raise ProjectGenerationError("The model returned invalid project JSON.") from exc
+    if not isinstance(parsed, dict):
+        raise ProjectGenerationError("The model response must be a JSON object.")
+    return parsed
 
 
 async def generate_project(prompt: str, stack: str) -> CodeProjectDocument:
-    token = os.getenv("HF_TOKEN", "").strip()
-    if not token:
-        raise ProjectGenerationError("Code Studio needs HF_TOKEN with Hugging Face Inference permissions.")
-    model = os.getenv("HF_CODE_MODEL", DEFAULT_CODE_MODEL).strip() or DEFAULT_CODE_MODEL
-    messages = [
-        {"role": "system", "content": _system_prompt()},
-        {"role": "user", "content": "Preferred technology stack: " + stack.strip()
-         + "\n\nBuild specification:\n" + prompt.strip()},
-    ]
+    if not llm_client.is_configured():
+        raise ProjectGenerationError(
+            "Code Studio has no model configured. Connect Hugging Face or start local Qwen4.",
+            status_code=503,
+        )
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as client:
-            response = await client.post(
-                HF_CHAT_ENDPOINT,
-                headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-                json={"model": model, "messages": messages, "temperature": 0.15, "max_tokens": 9000},
-            )
-        if response.status_code >= 400:
-            detail = "Hugging Face coding inference returned HTTP " + str(response.status_code)
-            try:
-                error = response.json().get("error")
-                if error:
-                    detail += ": " + str(error)[:300]
-            except (ValueError, AttributeError):
-                pass
-            raise ProjectGenerationError(detail)
-        content = response.json()["choices"][0]["message"]["content"]
-        if not isinstance(content, str):
-            raise ProjectGenerationError("The coding model returned no text.")
+        content = await llm_client.chat_completion(
+            role="code",
+            messages=[
+                {"role": "system", "content": _system_prompt()},
+                {
+                    "role": "user",
+                    "content": (
+                        "Preferred stack: " + stack.strip()
+                        + "\n\nBuild specification:\n" + prompt.strip()
+                    ),
+                },
+            ],
+            temperature=0.15,
+            max_tokens=10000,
+            response_schema=CodeProjectDocument.model_json_schema(),
+            timeout_seconds=300.0,
+        )
         return CodeProjectDocument.model_validate(_parse_json(content))
-    except httpx.TimeoutException as exc:
-        raise ProjectGenerationError("Code generation timed out. Try a smaller project brief.") from exc
-    except httpx.RequestError as exc:
-        raise ProjectGenerationError("Could not reach the Hugging Face coding provider.") from exc
-    except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise ProjectGenerationError("The coding model response could not be validated.") from exc
+    except llm_client.ModelGatewayError as exc:
+        raise ProjectGenerationError(str(exc), status_code=exc.status_code) from exc
+    except ValueError as exc:
+        raise ProjectGenerationError(
+            "The generated source files did not pass validation."
+        ) from exc

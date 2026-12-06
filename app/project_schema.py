@@ -1,5 +1,7 @@
-"""Validated code-project output. Generated files are downloadable, never executed."""
+"""Validated source project output. Paths and contents are checked before ZIP export."""
+import re
 from pathlib import PurePosixPath
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -8,7 +10,19 @@ ALLOWED_SUFFIXES = {
     ".md", ".toml", ".yaml", ".yml", ".sql", ".txt", ".sh",
     ".gitignore", ".example",
 }
-BLOCKED_PARTS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
+BLOCKED_PARTS = {
+    ".git", "node_modules", "__pycache__", ".venv", "venv",
+    ".idea", ".vscode", ".ssh", ".aws",
+}
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(1, 10)
+}
+SECRET_PATTERNS = (
+    re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+)
 
 
 class ProjectFile(BaseModel):
@@ -20,19 +34,35 @@ class ProjectFile(BaseModel):
     @field_validator("path")
     @classmethod
     def validate_path(cls, value: str) -> str:
-        if "\\" in value or value.startswith("/") or "\x00" in value:
-            raise ValueError("File paths must be relative POSIX paths.")
-        path = PurePosixPath(value)
-        if any(part in {"", ".", ".."} for part in path.parts):
+        if (
+            "\\" in value
+            or value.startswith("/")
+            or "\x00" in value
+            or re.match(r"^[A-Za-z]:", value)
+            or any(ord(char) < 32 for char in value)
+        ):
+            raise ValueError("File paths must be relative, safe POSIX paths.")
+        raw_parts = value.split("/")
+        if any(part in {"", ".", ".."} for part in raw_parts):
             raise ValueError("File path contains an unsafe segment.")
-        if any(part in BLOCKED_PARTS for part in path.parts):
-            raise ValueError("Generated project cannot include dependency or environment folders.")
-        if any(part.startswith(".env") and part != ".env.example" for part in path.parts):
+        path = PurePosixPath(value)
+        if path.is_absolute() or any(part in BLOCKED_PARTS for part in path.parts):
+            raise ValueError("Generated project cannot include system or dependency folders.")
+        if any(part.lower().startswith(".env") and part.lower() != ".env.example" for part in path.parts):
             raise ValueError("Generated project cannot contain environment secret files.")
+        if any(part.split(".")[0].upper() in WINDOWS_RESERVED for part in path.parts):
+            raise ValueError("Generated project contains a reserved file name.")
         if path.suffix.lower() not in ALLOWED_SUFFIXES and path.name not in {"Dockerfile", ".gitignore"}:
             raise ValueError("Unsupported generated file type.")
-        if path.suffix.lower() in {".pem", ".key", ".p12"}:
+        if path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}:
             raise ValueError("Generated project cannot contain private-key files.")
+        return value
+
+    @field_validator("content")
+    @classmethod
+    def reject_obvious_credentials(cls, value: str) -> str:
+        if any(pattern.search(value) for pattern in SECRET_PATTERNS):
+            raise ValueError("Generated source appears to contain a credential. Use environment variables instead.")
         return value
 
 
@@ -49,7 +79,8 @@ class CodeProjectDocument(BaseModel):
         paths = [file.path for file in self.files]
         if len(paths) != len(set(paths)):
             raise ValueError("Generated file paths must be unique.")
-        if sum(len(file.content.encode("utf-8")) for file in self.files) > 220000:
+        total_bytes = sum(len(file.content.encode("utf-8")) for file in self.files)
+        if total_bytes > 220000:
             raise ValueError("Generated project exceeds the 220 KB source limit.")
         return self
 
