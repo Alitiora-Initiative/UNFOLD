@@ -20,7 +20,7 @@ class ProcessWatchdog:
         restarts = 0
         try:
             while not self._stop.is_set():
-                try: child = subprocess.Popen(argv, cwd=cwd, shell=False, stdin=subprocess.DEVNULL)
+                try: child = subprocess.Popen(argv, cwd=cwd, shell=False, stdin=subprocess.DEVNULL)  # nosec B603 - argv only, shell disabled
                 except OSError as exc:
                     log_event(_LOGGER, logging.ERROR, "Child process could not be started", exception_type=type(exc).__name__); return 127
                 while child.poll() is None and not self._stop.wait(0.25): time.sleep(0.05)

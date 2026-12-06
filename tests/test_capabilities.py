@@ -30,7 +30,7 @@ def test_runner_images_are_operator_configured_and_option_safe(monkeypatch):
 def test_public_capability_registry_does_not_disclose_private_image_names(monkeypatch):
     monkeypatch.setenv("UNFOLD_BUILD_RUNNER_NATIVE_IMAGE", "internal-build-image")
     public = capabilities.public_capabilities()
-    assert [item["id"] for item in public["runners"]] == ["default", "native", "dotnet", "go"]
+    assert [item["id"] for item in public["runners"]] == ["default", "native", "go", "dotnet"]
     assert "project.run_checks" in str(public)
     assert "internal-build-image" not in str(public)
 

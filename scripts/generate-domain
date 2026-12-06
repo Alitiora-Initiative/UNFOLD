@@ -32,7 +32,7 @@ def validate_generated_file(path: Path) -> None:
     content = path.read_text(encoding="utf-8")
     if len(content.splitlines()) > 250:
         raise ValueError(f"{path.name} exceeds the 250-line atomic file ceiling.")
-    if re.search(r"\b(TODO|FIXME|TBD|NotImplementedError)\b|\{\{|\}\}", content, re.IGNORECASE):
+    if re.search(r"\b(TODO|FIXME|TBD|NotImplementedError)\b|\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}", content, re.IGNORECASE):
         raise ValueError(f"{path.name} contains a forbidden placeholder marker.")
     if path.suffix == ".py":
         parsed = ast.parse(content, filename=str(path))

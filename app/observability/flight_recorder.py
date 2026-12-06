@@ -30,7 +30,7 @@ class FlightRecorder:
             if len(data) > 4 * 1024 * 1024: return failure("CRASH_REPORT_TOO_LARGE", "The bounded crash report exceeded its size ceiling.")
             fd, temporary = tempfile.mkstemp(prefix=".unfold-crash-", suffix=".tmp", dir=target)
             destination = target / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12] + ".json")
-            os.fchmod(fd, 0o600)
+            if hasattr(os, "fchmod"):\n                os.fchmod(fd, 0o600)
             with os.fdopen(fd, "wb") as stream: stream.write(data); stream.flush(); os.fsync(stream.fileno())
             os.replace(temporary, destination); temporary = None
             if hasattr(os, "O_DIRECTORY"):
