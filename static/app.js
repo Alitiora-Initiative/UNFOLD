@@ -1,4 +1,4 @@
-const state = { current: null, currentProject: null, apps: [], mode: "workspace", searchTimer: null };
+const state = { current: null, currentProject: null, apps: [], mode: "workspace", searchTimer: null, supabase: null, session: null, authRequired: false, authConfigured: false, authClientMissing: false };
 const $ = (id) => document.getElementById(id);
 
 function make(tag, className, text) {
@@ -8,10 +8,17 @@ function make(tag, className, text) {
   return node;
 }
 
-async function api(path, options) {
-  const response = await fetch(path, options);
+async function api(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (state.authRequired && state.session?.access_token) {
+    headers.set("Authorization", "Bearer " + state.session.access_token);
+  }
+  const response = await fetch(path, { ...options, headers });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.detail || "Something went wrong. Please try again.");
+  if (!response.ok) {
+    if (response.status === 401 && state.authRequired) renderAuthGate();
+    throw new Error(payload.detail || "Something went wrong. Please try again.");
+  }
   return payload;
 }
 
@@ -139,10 +146,38 @@ async function openWorkspace(id) {
 
 async function loadConfig() {
   try {
-    const [config, health] = await Promise.all([
-      api("/api/config"),
-      api("/api/models/health")
-    ]);
+    const config = await api("/api/config");
+    state.authRequired = Boolean(config.auth?.required);
+    state.authConfigured = Boolean(config.auth?.configured);
+    if (state.authRequired && state.authConfigured) {
+      if (!window.supabase || typeof window.supabase.createClient !== "function") {
+        state.authClientMissing = true;
+      } else {
+        state.supabase = window.supabase.createClient(
+          config.auth.supabase_url,
+          config.auth.publishable_key,
+          { auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true } }
+        );
+        const sessionResult = await state.supabase.auth.getSession();
+        if (sessionResult.error) throw sessionResult.error;
+        state.session = sessionResult.data.session || null;
+        state.supabase.auth.onAuthStateChange((_event, session) => {
+          const wasSignedIn = Boolean(state.session);
+          state.session = session || null;
+          renderAuthGate();
+          if (state.session) {
+            loadSaved().catch((error) => toast(error.message));
+          } else if (wasSignedIn) {
+            state.apps = [];
+            resetWorkspace();
+            renderSaved();
+          }
+        });
+      }
+    }
+    renderAuthGate();
+
+    const health = await api("/api/models/health");
     const pill = $("mode-pill");
     const labels = {
       ready: "LOCAL QWEN4 · READY",
@@ -157,8 +192,119 @@ async function loadConfig() {
       labels[health.status] || "MODEL STATUS UNKNOWN"
     ));
     pill.title = [config.provider_label || config.provider, config.model || "No model configured", health.detail || ""].filter(Boolean).join(" · ");
-  } catch (_) {
+
+    if (!state.authRequired || state.session) await loadSaved();
+  } catch (error) {
     $("mode-pill").textContent = "ENGINE STATUS UNAVAILABLE";
+    toast(error.message);
+  }
+}
+
+function renderAuthGate() {
+  const gate = $("auth-gate");
+  const logout = $("auth-logout");
+  const chip = $("auth-chip");
+  const note = $("auth-note");
+  const signIn = $("auth-signin");
+  const signUp = $("auth-signup");
+  const google = $("auth-google");
+  const signedIn = Boolean(state.session);
+  gate.classList.toggle("hidden", !state.authRequired || signedIn);
+  logout.classList.toggle("hidden", !state.authRequired || !signedIn);
+  chip.textContent = !state.authRequired
+    ? "LOCAL · SINGLE USER"
+    : signedIn
+      ? "SIGNED IN · " + (state.session.user?.email || "ACCOUNT")
+      : "SIGN IN REQUIRED";
+  const ready = state.authConfigured && !state.authClientMissing;
+  signIn.disabled = !ready;
+  signUp.disabled = !ready;
+  google.disabled = !ready;
+  if (!state.authConfigured) {
+    note.textContent = "The server requires authentication, but SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are not configured.";
+  } else if (state.authClientMissing) {
+    note.textContent = "The Supabase browser library did not load. Check the network or CDN access and reload.";
+  } else {
+    note.textContent = "Email sign-up may require email confirmation. Google sign-in requires Google to be enabled in Supabase Auth.";
+  }
+}
+
+async function signInWithEmail() {
+  if (!state.supabase) return;
+  const email = $("auth-email").value.trim();
+  const password = $("auth-password").value;
+  if (!email || !password) return toast("Enter your email and password.");
+  const button = $("auth-signin");
+  button.disabled = true;
+  try {
+    const { data, error } = await state.supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    state.session = data.session;
+    renderAuthGate();
+    await loadSaved();
+    toast("Signed in.");
+  } catch (error) {
+    toast(error.message || "Sign-in failed.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function signUpWithEmail() {
+  if (!state.supabase) return;
+  const email = $("auth-email").value.trim();
+  const password = $("auth-password").value;
+  if (!email || !password) return toast("Enter your email and password.");
+  if (password.length < 8) return toast("Use a password with at least 8 characters.");
+  const button = $("auth-signup");
+  button.disabled = true;
+  try {
+    const { data, error } = await state.supabase.auth.signUp({
+      email,
+      password,
+      options: { emailRedirectTo: window.location.origin }
+    });
+    if (error) throw error;
+    if (data.session) {
+      state.session = data.session;
+      renderAuthGate();
+      await loadSaved();
+      toast("Account created and signed in.");
+    } else {
+      toast("Check your email to confirm the new account, then sign in.");
+    }
+  } catch (error) {
+    toast(error.message || "Account creation failed.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function signInWithGoogle() {
+  if (!state.supabase) return;
+  try {
+    const { error } = await state.supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin }
+    });
+    if (error) throw error;
+  } catch (error) {
+    toast(error.message || "Google sign-in failed.");
+  }
+}
+
+async function signOut() {
+  if (!state.supabase) return;
+  try {
+    const { error } = await state.supabase.auth.signOut();
+    if (error) throw error;
+    state.session = null;
+    state.apps = [];
+    resetWorkspace();
+    renderAuthGate();
+    toast("Signed out.");
+  } catch (error) {
+    toast(error.message || "Sign-out failed.");
   }
 }
 
@@ -283,7 +429,14 @@ document.querySelectorAll(".example-chip").forEach((button) => {
 });
 
 setMode("workspace");
-Promise.all([loadConfig(), loadSaved()]).catch((error) => toast(error.message));
+$("auth-signin").addEventListener("click", signInWithEmail);
+$("auth-signup").addEventListener("click", signUpWithEmail);
+$("auth-google").addEventListener("click", signInWithGoogle);
+$("auth-logout").addEventListener("click", signOut);
+$("auth-password").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") signInWithEmail();
+});
+loadConfig();
 
 
 function setMode(mode) {
