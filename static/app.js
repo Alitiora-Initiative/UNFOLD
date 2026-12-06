@@ -227,6 +227,8 @@ function renderAuthGate() {
   const signIn = $("auth-signin");
   const signUp = $("auth-signup");
   const google = $("auth-google");
+  const oauthControls = $("auth-oauth-controls");
+  const credentials = $("auth-credentials");
   const forgot = $("auth-forgot");
   const loginControls = $("auth-login-controls");
   const recovery = $("auth-recovery");
@@ -234,6 +236,8 @@ function renderAuthGate() {
   const recoveryMode = state.passwordRecovery && signedIn;
   gate.classList.toggle("hidden", !state.authRequired || (signedIn && !recoveryMode));
   loginControls.classList.toggle("hidden", recoveryMode);
+  credentials.classList.toggle("hidden", recoveryMode);
+  oauthControls.classList.toggle("hidden", recoveryMode);
   forgot.classList.toggle("hidden", recoveryMode);
   recovery.classList.toggle("hidden", !recoveryMode);
   google.classList.toggle("hidden", recoveryMode);
