@@ -29,3 +29,14 @@ jobs:
         run: python -m compileall -q app tests scripts
       - name: Check browser JavaScript syntax
         run: node --check static/app.js
+      - name: Smoke-test Hugging Face inference on pushes
+        if: github.event_name == 'push'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SMOKE_MODEL: Qwen/Qwen4-35B-A3B:featherless-ai
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::notice::HF_TOKEN is not configured; live inference smoke test skipped."
+          else
+            python scripts/hf_smoke_test.py
+          fi
