@@ -112,7 +112,7 @@ The default process-local limits are:
 | Code refinement | 10 | UNFOLD_CODE_REFINE_RPM |
 | Search | 60 | UNFOLD_SEARCH_RPM |
 
-These in-memory limits protect a single API process from accidental runaway usage. They are not a distributed abuse-control system; multi-worker or multi-instance production needs a shared Redis-backed limiter and cost monitoring.
+With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window shared across API workers and instances. Without REDIS_URL, it uses a bounded in-memory limiter for local/single-process deployments. If configured Redis is unavailable, costly requests fail closed with HTTP 503. Redis limits are still only one layer: production also needs monthly per-user budgets, provider-cost monitoring and abuse detection.
 
 ## Configure
 
@@ -133,6 +133,7 @@ These in-memory limits protect a single API process from accidental runaway usag
 | UNFOLD_CODE_GENERATE_RPM | code generation limit per minute | 3 |
 | UNFOLD_CODE_REFINE_RPM | code refinement limit per minute | 10 |
 | UNFOLD_SEARCH_RPM | search limit per minute | 60 |
+| REDIS_URL | optional shared rate-limit Redis connection | unset (local limiter) |
 
 ## Supported inputs
 
