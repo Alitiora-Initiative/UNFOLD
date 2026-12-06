@@ -76,8 +76,8 @@ def _keyword_results(query: str, records: list[dict]) -> list[dict]:
     ]
 
 
-async def search_apps(query: str) -> dict:
-    records = storage.list_apps()[:40]
+async def search_apps(query: str, owner_id: str = 'local') -> dict:
+    records = storage.list_apps(owner_id)[:40]
     if not records:
         return {"mode": "keyword", "items": []}
     if not os.getenv("HF_TOKEN", "").strip():
