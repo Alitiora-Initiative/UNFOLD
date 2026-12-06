@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import jwt
 import pytest
-from jwt.exceptions import PyJWTError
+from jwt.exceptions import PyJWTError, PyJWKClientError
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from fastapi.testclient import TestClient
@@ -256,7 +256,7 @@ def test_empty_jwks_uses_supabase_server_verification(monkeypatch):
 
     class EmptyJWKS:
         def get_signing_key_from_jwt(self, _token):
-            raise jwt.PyJWKClientError("No keys in JWKS")
+            raise PyJWKClientError("No keys in JWKS")
 
     class FakeResponse:
         status_code = 200
@@ -269,10 +269,32 @@ def test_empty_jwks_uses_supabase_server_verification(monkeypatch):
 
     monkeypatch.setattr(auth, "_jwks_client", lambda _url: EmptyJWKS())
     monkeypatch.setattr(auth.httpx, "get", lambda *_args, **_kwargs: FakeResponse())
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     token = jwt.encode(
-        {"sub": "ignored-client-claim", "role": "authenticated"},
-        "test-secret",
-        algorithm="HS256",
+        {
+            "iss": "https://unfold-test.supabase.co/auth/v1",
+            "aud": "authenticated",
+            "sub": "ignored-client-claim",
+            "role": "authenticated",
+            "exp": int(time.time()) + 300,
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": "unknown-key"},
     )
-    # The fallback is triggered for HS256 before querying JWKS.
     assert auth.verify_access_token(token) == "user-from-supabase"
+
+
+def test_supabase_auth_outage_returns_503_not_invalid_session(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+    monkeypatch.setattr(
+        auth,
+        "verify_access_token",
+        lambda _token: (_ for _ in ()).throw(RuntimeError("provider unreachable")),
+    )
+    response = client.get("/api/apps", headers={"Authorization": "Bearer valid-shape"})
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "5"
