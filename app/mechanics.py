@@ -131,7 +131,16 @@ def evaluate_installed_mechanics(owner_id: str, event: dict[str, Any]) -> list[d
     for package in extensions.list_installed(owner_id):
         if package.get("kind") != "mechanic" or package.get("status") != "published":
             continue
-        intents.extend(evaluate_mechanic(package, safe_event))
+        stored_manifest = package.get("manifest")
+        if not isinstance(stored_manifest, dict):
+            continue
+        manifest = {
+            **stored_manifest,
+            "id": package.get("id"),
+            "version": package.get("version"),
+            "kind": package.get("kind"),
+        }
+        intents.extend(evaluate_mechanic(manifest, safe_event))
         if len(intents) >= MAX_INTENTS_PER_EVENT:
             break
     return intents[:MAX_INTENTS_PER_EVENT]
