@@ -191,3 +191,88 @@ def test_supabase_access_token_signature_and_claims_are_verified(monkeypatch):
     expired_token = jwt.encode(expired, private_key, algorithm="RS256", headers={"kid": "test-key"})
     with pytest.raises(jwt.PyJWTError):
         auth.verify_access_token(expired_token)
+
+
+def test_legacy_hs256_tokens_are_verified_by_supabase_auth_endpoint(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+    calls = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "id": "owner-from-auth-server",
+                "aud": "authenticated",
+                "role": "authenticated",
+            }
+
+    def fake_get(url, headers, timeout):
+        calls["url"] = url
+        calls["headers"] = headers
+        calls["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(auth.httpx, "get", fake_get)
+    token = jwt.encode(
+        {"sub": "untrusted-local-sub", "role": "authenticated"},
+        "test-shared-secret",
+        algorithm="HS256",
+    )
+
+    assert auth.verify_access_token(token) == "owner-from-auth-server"
+    assert calls["url"] == "https://unfold-test.supabase.co/auth/v1/user"
+    assert calls["headers"]["apikey"] == "sb_publishable_test_key"
+    assert calls["headers"]["Authorization"] == "Bearer " + token
+
+
+def test_legacy_hs256_server_rejection_is_not_accepted(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+
+    class FakeResponse:
+        status_code = 401
+
+    monkeypatch.setattr(auth.httpx, "get", lambda *_args, **_kwargs: FakeResponse())
+    token = jwt.encode(
+        {"sub": "attacker", "role": "authenticated"},
+        "not-the-project-secret",
+        algorithm="HS256",
+    )
+    with pytest.raises(PyJWTError):
+        auth.verify_access_token(token)
+
+
+def test_empty_jwks_uses_supabase_server_verification(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+
+    class EmptyJWKS:
+        def get_signing_key_from_jwt(self, _token):
+            raise jwt.PyJWKClientError("No keys in JWKS")
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"id": "user-from-supabase", "aud": "authenticated", "role": "authenticated"}
+
+    monkeypatch.setattr(auth, "_jwks_client", lambda _url: EmptyJWKS())
+    monkeypatch.setattr(auth.httpx, "get", lambda *_args, **_kwargs: FakeResponse())
+    token = jwt.encode(
+        {"sub": "ignored-client-claim", "role": "authenticated"},
+        "test-secret",
+        algorithm="HS256",
+    )
+    # The fallback is triggered for HS256 before querying JWKS.
+    assert auth.verify_access_token(token) == "user-from-supabase"
