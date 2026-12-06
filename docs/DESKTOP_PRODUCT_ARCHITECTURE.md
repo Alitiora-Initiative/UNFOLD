@@ -80,6 +80,7 @@ it to requests. The local API requires this token and exact loopback Host
 validation, and rejects an Origin mismatch. The unauthenticated readiness
 route exposes only service readiness metadata.
 
-This does not yet encrypt the SQLite database or protect against a compromised
-same-origin script or malware running as the same OS user. Those remain
+The credential is not exposed as a window property, but a compromised same-origin
+script can still issue authenticated requests through the bridge. This does not
+yet encrypt the SQLite database or protect against malware running as the same OS user. Those remain
 explicit hardening requirements before public distribution.
