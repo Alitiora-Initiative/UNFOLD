@@ -108,3 +108,21 @@ def test_outbox_rejects_unapproved_actions_and_invalid_owner(owner_id):
         persist_event_and_intents("", event, [])
     with pytest.raises(ValueError, match="Decision"):
         review_intent(owner_id, uuid4().hex, "execute")
+
+
+def test_evaluate_and_persist_uses_owner_mechanics_and_event_idempotency(owner_id, monkeypatch):
+    from app import mechanics
+    from app.core.outbox import evaluate_and_persist
+
+    event = make_event()
+
+    def fake_evaluator(owner, envelope):
+        assert owner == owner_id
+        assert envelope["event_id"] == event.event_id
+        assert envelope["trigger"] == event.name
+        return make_intents(event)
+
+    monkeypatch.setattr(mechanics, "evaluate_installed_mechanics", fake_evaluator)
+    result = evaluate_and_persist(owner_id, event)
+    assert result["persisted_intents"] == 2
+    assert len(list_owner_intents(owner_id)) == 2
