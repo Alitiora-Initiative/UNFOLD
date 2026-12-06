@@ -1,0 +1,24 @@
+# Build the existing FastAPI application as a local desktop sidecar.
+from PyInstaller.utils.hooks import collect_submodules
+
+project_root = "../.."
+hidden = collect_submodules("app") + collect_submodules("mcp")
+hidden += collect_submodules("uvicorn") + collect_submodules("jwt")
+analysis = Analysis(
+    [project_root + "/scripts/desktop_server.py"],
+    pathex=[project_root],
+    binaries=[],
+    datas=[(project_root + "/static", "static")],
+    hiddenimports=hidden,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest", "tests"],
+    noarchive=False,
+)
+pyz = PYZ(analysis.pure)
+exe = EXE(
+    pyz, analysis.scripts, analysis.binaries, analysis.datas, [],
+    name="unfold-server", debug=False, bootloader_ignore_signals=False,
+    strip=False, upx=False, console=False,
+)
