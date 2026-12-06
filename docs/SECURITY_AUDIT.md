@@ -55,3 +55,20 @@ Do not open the service to untrusted public traffic until live authentication is
 ## JWT signing compatibility refinement
 
 The verifier supports EdDSA, ES256 and RS256 public JWKS keys. For legacy HS256 tokens it delegates verification to the Supabase Auth /user endpoint over HTTPS with the publishable apikey and supplied Bearer token. No project JWT signing secret is stored. Authentication backend outages return 503 and do not masquerade as an invalid user session.
+
+
+## Monthly usage ledger review
+
+The application now reserves per-owner monthly token capacity before each model call, records provider token usage and latency when available, and exposes only the authenticated owner's aggregate and recent safe metadata at /api/usage/me. Prompt bodies, generated code, uploaded files, bearer tokens and raw provider responses are not stored in this ledger. Failed requests release the reserved output-token ceiling, while the request attempt remains counted.
+
+The default ledger shares the application's SQLite database path. This is deliberately marked single-instance only. A SQLite file on ephemeral storage is not durable, and local SQLite cannot provide correct shared budgets across independently scaled hosts. Before horizontal scale, move application data and usage events to the same managed transactional database, preserve unique request IDs, and test reservation locking under concurrency and failover.
+
+Token totals are not dollar totals. Provider pricing, discounts, free tiers, regional routing and billable hidden/reasoning tokens can change. Do not display an invented monetary amount. Cost reports should be computed only from verified provider invoices or versioned provider/model pricing records and reconciled with actual invoices.
+
+## Additional review points
+
+- A provider response without a usage object falls back to a conservative text/output estimate. The UI must not describe that estimate as exact.
+- An image data URI is excluded from plain-text preflight estimation. The provider's returned token usage is the preferred source for multimodal usage. If usage is omitted, image cost is not reliably measured by this estimator.
+- A pending reservation is retained if settling the ledger fails after a provider success. That intentionally errs toward reserving capacity rather than silently recording an unmetered successful call.
+- Monthly UTC boundaries are explicit. Product copy and support materials should state the UTC reset rule.
+- The usage endpoint is protected by the same account identity dependency as workspace and project APIs. Do not add an unauthenticated all-account usage listing.

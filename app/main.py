@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request,
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import auth, embedding_engine, engine, llm_client, project_engine, rate_limit, storage
+from app import auth, embedding_engine, engine, llm_client, project_engine, rate_limit, storage, usage
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
 from app.schema import AppDocument, RefineRequest
@@ -20,7 +20,7 @@ from app.schema import AppDocument, RefineRequest
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "static"
 
-app = FastAPI(title="UNFOLD", description="Turn source material into small, useful software.", version="0.4.0")
+app = FastAPI(title="UNFOLD", description="Turn source material into small, useful software.", version="0.5.0")
 
 
 @app.middleware("http")
@@ -57,7 +57,7 @@ def home() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "service": "unfold", "version": "0.4.0"}
+    return {"status": "ok", "service": "unfold", "version": "0.5.0"}
 
 
 @app.get("/api/config")
@@ -93,6 +93,11 @@ async def enforce_request_limit(owner_id: str, action: str, request: Request) ->
             detail="Rate limit reached. Please wait before trying again.",
             headers={"Retry-After": str(retry_after)},
         )
+
+
+@app.get("/api/usage/me")
+def get_my_usage(owner_id: str = Depends(auth.current_owner_id)) -> dict:
+    return usage.summary(owner_id)
 
 
 @app.get("/api/apps")
@@ -157,13 +162,14 @@ async def materialize(
         raise HTTPException(status_code=422, detail="Describe what you want to create or upload a supported source file.")
 
     try:
-        document = await engine.materialize(
-            prompt=prompt,
-            source_text=source_text,
-            source_type=source_type,
-            source_name=source_name,
-            image_data_uri=image_data_uri,
-        )
+        with usage.owner_context(owner_id):
+            document = await engine.materialize(
+                prompt=prompt,
+                source_text=source_text,
+                source_type=source_type,
+                source_name=source_name,
+                image_data_uri=image_data_uri,
+            )
     except engine.MaterializationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return storage.store_app(document, owner_id=owner_id)
@@ -188,7 +194,8 @@ async def refine_app(
         raise HTTPException(status_code=404, detail="Workspace not found.")
     try:
         document = AppDocument.model_validate(record["document"])
-        updated = await engine.refine(document, request.prompt)
+        with usage.owner_context(owner_id):
+            updated = await engine.refine(document, request.prompt)
     except engine.MaterializationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except ValueError as exc:
@@ -264,7 +271,8 @@ async def generate_code_project(
 ) -> dict:
     await enforce_request_limit(owner_id, "code_generate", request)
     try:
-        document = await project_engine.generate_project(body.prompt, body.stack)
+        with usage.owner_context(owner_id):
+            document = await project_engine.generate_project(body.prompt, body.stack)
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return storage.store_code_project(document, owner_id=owner_id)
@@ -315,7 +323,8 @@ async def refine_code_project(
         files=record["files"],
     )
     try:
-        document = await project_engine.refine_project(current, body.prompt)
+        with usage.owner_context(owner_id):
+            document = await project_engine.refine_project(current, body.prompt)
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     updated = storage.update_code_project(project_id, document, owner_id=owner_id)

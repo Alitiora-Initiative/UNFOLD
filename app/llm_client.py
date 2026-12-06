@@ -1,6 +1,9 @@
 """Explicit model routing for hosted Qwen4 and local Unsloth GGUF via llama.cpp."""
 import os
+import time
 from typing import Any
+
+from app import usage
 
 import httpx
 
@@ -178,14 +181,24 @@ async def chat_completion(
             status_code=503,
         )
 
+    model = model_for_role(role)
+    owner_id = usage.current_owner_id()
+    usage_request_id = None
+    started = time.perf_counter()
+    if owner_id:
+        try:
+            usage_request_id, _estimated_prompt_tokens = usage.reserve_usage(
+                owner_id=owner_id, action=role, provider=provider, model=model,
+                messages=messages, max_tokens=max_tokens,
+            )
+        except usage.UsageLimitExceeded as exc:
+            raise ModelGatewayError(str(exc), status_code=429) from exc
+
     payload: dict[str, Any] = {
-        "model": model_for_role(role),
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
+        "model": model, "messages": messages,
+        "temperature": temperature, "max_tokens": max_tokens,
     }
     headers = {"Content-Type": "application/json"}
-
     if provider == "hf_router":
         endpoint = HF_CHAT_ENDPOINT
         headers["Authorization"] = "Bearer " + os.getenv("HF_TOKEN", "").strip()
@@ -202,50 +215,85 @@ async def chat_completion(
             payload["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {
-                    "name": "unfold_output",
-                    "strict": True,
-                    "schema": response_schema,
+                    "name": "unfold_output", "strict": True, "schema": response_schema,
                 },
             }
 
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout_seconds, connect=10.0)
-        ) as client:
-            response = await client.post(endpoint, headers=headers, json=payload)
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout_seconds, connect=10.0)
+            ) as client:
+                response = await client.post(endpoint, headers=headers, json=payload)
+            if response.status_code >= 400:
+                detail = f"Model provider returned HTTP {response.status_code}."
+                try:
+                    provider_body = response.json()
+                    error = provider_body.get("error") if isinstance(provider_body, dict) else None
+                    if isinstance(error, dict):
+                        error = error.get("message")
+                    if isinstance(error, str) and error.strip():
+                        detail += " " + error[:240]
+                except ValueError:
+                    pass
+                raise ModelGatewayError(detail, status_code=502)
 
-        if response.status_code >= 400:
-            detail = f"Model provider returned HTTP {response.status_code}."
+            body = response.json()
+            choices = body.get("choices") if isinstance(body, dict) else None
+            message = choices[0].get("message") if choices else None
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, str) or not content.strip():
+                raise ModelGatewayError("The model returned no assistant content.")
+
+            provider_usage = body.get("usage") if isinstance(body, dict) else None
+            if not isinstance(provider_usage, dict):
+                provider_usage = {}
+            prompt_tokens = provider_usage.get("prompt_tokens")
+            completion_tokens = provider_usage.get("completion_tokens")
             try:
-                body = response.json()
-                error = body.get("error") if isinstance(body, dict) else None
-                if isinstance(error, dict):
-                    error = error.get("message")
-                if isinstance(error, str) and error.strip():
-                    detail += " " + error[:240]
-            except ValueError:
-                pass
-            raise ModelGatewayError(detail, status_code=502)
+                prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else None
+                completion_tokens = int(completion_tokens) if completion_tokens is not None else None
+            except (TypeError, ValueError):
+                prompt_tokens = completion_tokens = None
+            if completion_tokens is None:
+                completion_tokens = max(1, (len(content) + 2) // 3)
+        except ModelGatewayError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise ModelGatewayError(
+                "The model request timed out. Try a smaller source file or project specification."
+            ) from exc
+        except httpx.RequestError as exc:
+            detail = (
+                "Could not reach the local Qwen4 server."
+                if provider == "llama_cpp"
+                else "Could not reach Hugging Face Inference Providers."
+            )
+            raise ModelGatewayError(detail) from exc
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ModelGatewayError("The model provider returned an invalid response.") from exc
 
-        body = response.json()
-        choices = body.get("choices") if isinstance(body, dict) else None
-        message = choices[0].get("message") if choices else None
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str) or not content.strip():
-            raise ModelGatewayError("The model returned no assistant content.")
+        if usage_request_id:
+            try:
+                usage.finish_usage(
+                    usage_request_id, status="succeeded",
+                    completion_tokens=completion_tokens or 0,
+                    provider_prompt_tokens=prompt_tokens,
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                )
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("Could not settle a successful usage reservation.")
         return content
-    except ModelGatewayError:
+    except Exception as exc:
+        if usage_request_id:
+            try:
+                usage.finish_usage(
+                    usage_request_id, status="failed",
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    error_code=type(exc).__name__,
+                )
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("Could not settle a failed usage reservation.")
         raise
-    except httpx.TimeoutException as exc:
-        raise ModelGatewayError(
-            "The model request timed out. Try a smaller source file or project specification."
-        ) from exc
-    except httpx.RequestError as exc:
-        detail = (
-            "Could not reach the local Qwen4 server."
-            if provider == "llama_cpp"
-            else "Could not reach Hugging Face Inference Providers."
-        )
-        raise ModelGatewayError(detail) from exc
-    except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise ModelGatewayError("The model provider returned an invalid response.") from exc

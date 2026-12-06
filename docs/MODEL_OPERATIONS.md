@@ -36,3 +36,14 @@ The smoke test never prints the token or raw response. HTTP 401/403 usually indi
 - Local readiness requires llama.cpp health and model-list checks.
 - Never log HF_TOKEN or authorization headers.
 - Do not silently switch providers.
+
+
+## Usage accounting and request budgets
+
+Every authenticated model operation runs inside an owner context. The gateway reserves the owner's predicted prompt size plus the operation's output-token ceiling before it sends the provider request. A concurrent request sees that reservation, so multiple simultaneous clicks cannot all pass using the same remaining token balance. At completion, provider usage.prompt_tokens and usage.completion_tokens replace estimates when present. If they are absent, fallback estimates are labelled as such in the ledger and must not be used to calculate an invoice.
+
+Configure UNFOLD_MONTHLY_MAX_REQUESTS and UNFOLD_MONTHLY_MAX_TOKENS. A value of 0 disables that one limit. Defaults are 120 calls and 300,000 tokens per authenticated owner per UTC month. The application responds with HTTP 429 when an account has reached either ceiling. Failed calls are counted as requests; the reserved output ceiling is released, while estimated or provider-reported input usage remains as a conservative record.
+
+Inspect the signed-in account's allowance through GET /api/usage/me. This endpoint returns account-specific counts and recent request metadata, not prompt text or model content. The first ledger implementation is SQLite-backed and single-instance only. It must be moved together with application persistence to managed Postgres before horizontal scaling. Do not assume Redis minute-level limits provide monthly token accounting.
+
+No dollar-cost field is presented unless provider/model pricing has been verified for the actual route and reconciled against invoices. A token count is an operational measure, not an invoice.

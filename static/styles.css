@@ -256,3 +256,13 @@ textarea::placeholder { color: #656579; }
 .workspace-version-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; color: #dcd7ef; font: 9px "DM Mono", monospace; letter-spacing: .08em; }
 .workspace-version-toolbar span { color: #c8bafa; }
 .workspace-versions { display: flex; flex-direction: column; gap: 7px; max-height: 190px; overflow: auto; }
+
+
+/* Account-level inference budget: plain, compact and readable in the sidebar. */
+.usage-panel { margin: 16px 0 4px; padding: 11px 10px; border: 1px solid var(--line); border-radius: 9px; background: #11111b; }
+.usage-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #88869e; font: 9px "DM Mono", monospace; letter-spacing: .08em; }
+.usage-heading span { color: #68677d; white-space: nowrap; }
+.usage-summary { margin-top: 9px; color: #d7d3e8; font: 10px "DM Mono", monospace; }
+.usage-track { height: 4px; margin-top: 9px; overflow: hidden; border-radius: 8px; background: #252435; }
+.usage-track span { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #a88df3, #79d6df); transition: width .25s ease; }
+.usage-detail { margin-top: 7px; color: #77768b; font-size: 9px; line-height: 1.5; }

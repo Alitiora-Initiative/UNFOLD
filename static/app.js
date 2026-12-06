@@ -171,6 +171,28 @@ function renderSavedProjects(items = state.projects) {
   });
 }
 
+
+async function refreshUsage() {
+  const panel = $("usage-panel");
+  if (!panel) return;
+  const result = await api("/api/usage/me");
+  panel.classList.remove("hidden");
+  const requests = result.requests_limit
+    ? result.requests_used.toLocaleString() + " / " + result.requests_limit.toLocaleString() + " requests"
+    : result.requests_used.toLocaleString() + " requests";
+  const tokens = result.tokens_limit
+    ? result.tokens_used.toLocaleString() + " / " + result.tokens_limit.toLocaleString() + " tokens"
+    : result.tokens_used.toLocaleString() + " tokens";
+  $("usage-period").textContent = result.period + " UTC";
+  $("usage-summary").textContent = requests;
+  $("usage-detail").textContent = tokens + " · " + result.failed_requests + " failed";
+  const percent = result.tokens_limit
+    ? Math.min(100, Math.max(0, (result.tokens_used / result.tokens_limit) * 100))
+    : 0;
+  $("usage-progress").style.width = percent + "%";
+  $("usage-progress").setAttribute("aria-valuenow", String(Math.round(percent)));
+}
+
 async function loadSaved() {
   const [apps, projects] = await Promise.all([
     api("/api/apps"),
@@ -180,6 +202,7 @@ async function loadSaved() {
   state.projects = projects.items || [];
   renderSaved();
   renderSavedProjects();
+  refreshUsage().catch(() => {});
 }
 
 async function openWorkspace(id) {
@@ -226,6 +249,7 @@ async function loadConfig() {
           } else if (wasSignedIn) {
             state.apps = [];
             state.projects = [];
+            $("usage-panel").classList.add("hidden");
             resetWorkspace();
             renderSaved();
             renderSavedProjects();

@@ -96,3 +96,8 @@ Text, Markdown, CSV, JSON, selectable-text PDFs and image source are supported.
 - Privacy, retention and service terms reviewed.
 
 Do not market the service as production-ready until the blocking acceptance criteria have passed.
+
+
+## Further product and engineering design
+
+See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future product and technical plan, and [OPERATIONS.md](OPERATIONS.md) for the deployment and operations runbook.

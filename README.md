@@ -147,6 +147,7 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 ## API
 
 - GET /api/health — process health.
+- GET /api/usage/me — authenticated account's monthly AI request/token allowance and safe usage summary.
 - GET /api/config — safe runtime model and auth configuration.
 - GET /api/models/health — model status.
 - GET /api/apps — list the signed-in owner's workspaces.
