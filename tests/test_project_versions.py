@@ -1,0 +1,144 @@
+from fastapi.testclient import TestClient
+
+from app import project_engine, storage
+from app.main import app
+from app.project_schema import CodeProjectDocument, ProjectFile
+
+
+def make_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "project-versions.sqlite3")
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    return TestClient(app)
+
+
+def project(name="Project v1", content="def answer():\n    return 1\n"):
+    return CodeProjectDocument(
+        name=name,
+        summary=f"Versioned fixture: {name}",
+        stack="Python",
+        files=[
+            ProjectFile(path="README.md", content="# Project\n\nRun the verification script.\n"),
+            ProjectFile(path="tests/test_app.py", content="def test_answer():\n    assert 1 + 1 == 2\n"),
+            ProjectFile(path="app.py", content=content),
+        ],
+    )
+
+
+def test_project_versions_increment_and_restore_as_new_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "version-history.sqlite3")
+    first = storage.store_code_project(project(), owner_id="alice")
+    assert first["version_number"] == 1
+
+    second = storage.update_code_project(
+        first["id"],
+        project("Project v2", "def answer():\n    return 2\n"),
+        owner_id="alice",
+    )
+    assert second["version_number"] == 2
+    assert second["name"] == "Project v2"
+
+    history = storage.list_code_project_versions(first["id"], owner_id="alice")
+    assert [item["version_number"] for item in history] == [2, 1]
+
+    restored = storage.restore_code_project_version(first["id"], 1, owner_id="alice")
+    assert restored is not None
+    assert restored["version_number"] == 3
+    assert restored["name"] == "Project v1"
+    assert "return 1" in next(item["content"] for item in restored["files"] if item["path"] == "app.py")
+
+    history = storage.list_code_project_versions(first["id"], owner_id="alice")
+    assert [item["version_number"] for item in history] == [3, 2, 1]
+    assert history[0]["restored_from"] == 1
+
+
+def test_project_history_is_owner_scoped(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "owner-history.sqlite3")
+    alice = storage.store_code_project(project("Alice project"), owner_id="alice")
+    storage.store_code_project(project("Bob project"), owner_id="bob")
+
+    assert [v["version_number"] for v in storage.list_code_project_versions(alice["id"], "alice")] == [1]
+    assert storage.list_code_project_versions(alice["id"], "bob") == []
+    assert storage.get_code_project(alice["id"], "bob") is None
+    assert storage.restore_code_project_version(alice["id"], 1, "bob") is None
+
+
+def test_legacy_projects_receive_initial_version_snapshot(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from datetime import datetime, timezone
+
+    db = tmp_path / "legacy-projects.sqlite3"
+    created = datetime.now(timezone.utc).isoformat()
+    file_data = [
+        {"path": "README.md", "content": "# Legacy\n"},
+        {"path": "tests/test_app.py", "content": "def test_it():\n    assert True\n"},
+    ]
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            """
+            CREATE TABLE code_projects (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                stack TEXT NOT NULL,
+                files_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO code_projects VALUES (?, ?, ?, ?, ?, ?)",
+            ("legacy-id", "Legacy project", "Pre-history project", "Python",
+             json.dumps(file_data), created),
+        )
+    monkeypatch.setattr(storage, "DB_PATH", db)
+
+    loaded = storage.get_code_project("legacy-id", "local")
+    assert loaded is not None
+    assert loaded["version_number"] == 1
+    history = storage.list_code_project_versions("legacy-id", "local")
+    assert len(history) == 1
+    assert history[0]["version_number"] == 1
+
+
+def test_project_refinement_api_saves_new_version_and_keeps_download(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    initial = storage.store_code_project(project(), owner_id="local")
+
+    async def fake_refine(current, prompt):
+        assert prompt == "Change the return value to two"
+        return project("Project v2", "def answer():\n    return 2\n")
+
+    monkeypatch.setattr(project_engine, "refine_project", fake_refine)
+    response = client.post(
+        f"/api/projects/{initial['id']}/refine",
+        json={"prompt": "Change the return value to two"},
+    )
+    assert response.status_code == 200
+    assert response.json()["version_number"] == 2
+
+    versions = client.get(f"/api/projects/{initial['id']}/versions")
+    assert versions.status_code == 200
+    assert [item["version_number"] for item in versions.json()["items"]] == [2, 1]
+
+    restored = client.post(f"/api/projects/{initial['id']}/restore/1")
+    assert restored.status_code == 200
+    assert restored.json()["version_number"] == 3
+
+    download = client.get(f"/api/projects/{initial['id']}/download")
+    assert download.status_code == 200
+    assert download.headers["content-type"] == "application/zip"
+
+
+def test_refine_api_does_not_expose_another_owners_project(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    alice = storage.store_code_project(project("Alice project"), owner_id="alice")
+    monkeypatch.setattr(project_engine, "refine_project", lambda *_: None)
+
+    # In local mode, the API's owner is the explicit local account, not Alice.
+    response = client.post(
+        f"/api/projects/{alice['id']}/refine",
+        json={"prompt": "Change one feature"},
+    )
+    assert response.status_code == 404
