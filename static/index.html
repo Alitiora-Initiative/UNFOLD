@@ -40,12 +40,16 @@
           <div class="eyebrow"><span class="eyebrow-line"></span>PRIVATE WORKSPACE</div>
           <h1 id="auth-title">Your work, kept yours.</h1>
           <p class="auth-copy">Sign in to create and access workspaces saved to your own account.</p>
-          <button class="auth-google" id="auth-google" type="button">Continue with Google</button>
-          <div class="auth-divider"><span>or use email</span></div>
-          <label class="field-label" for="auth-email">EMAIL ADDRESS</label>
-          <input class="auth-input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">
-          <label class="field-label" for="auth-password">PASSWORD</label>
-          <input class="auth-input" id="auth-password" type="password" autocomplete="current-password" minlength="8" placeholder="At least 8 characters">
+          <div id="auth-oauth-controls">
+            <button class="auth-google" id="auth-google" type="button">Continue with Google</button>
+            <div class="auth-divider"><span>or use email</span></div>
+          </div>
+          <div id="auth-credentials">
+            <label class="field-label" for="auth-email">EMAIL ADDRESS</label>
+            <input class="auth-input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">
+            <label class="field-label" for="auth-password">PASSWORD</label>
+            <input class="auth-input" id="auth-password" type="password" autocomplete="current-password" minlength="8" placeholder="At least 8 characters">
+          </div>
           <div class="auth-actions" id="auth-login-controls">
             <button class="auth-primary" id="auth-signin" type="button">Sign in</button>
             <button class="auth-secondary" id="auth-signup" type="button">Create account</button>
