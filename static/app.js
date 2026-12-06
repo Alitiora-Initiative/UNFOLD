@@ -9,14 +9,32 @@ function make(tag, className, text) {
 }
 
 async function api(path, options = {}) {
-  const headers = new Headers(options.headers || {});
+  const { __authRetry = false, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
   if (state.authRequired && state.session?.access_token) {
     headers.set("Authorization", "Bearer " + state.session.access_token);
   }
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(path, { ...fetchOptions, headers });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 401 && state.authRequired) renderAuthGate();
+    if (response.status === 401 && state.authRequired) {
+      // Try one explicit refresh before asking the user to sign in again.
+      if (!__authRetry && state.supabase) {
+        try {
+          const { data, error } = await state.supabase.auth.refreshSession();
+          if (!error && data.session) {
+            state.session = data.session;
+            return api(path, { ...fetchOptions, __authRetry: true });
+          }
+        } catch (_) {
+          // The refresh token may also be expired or revoked.
+        }
+      }
+      state.session = null;
+      state.apps = [];
+      renderAuthGate();
+      renderSaved();
+    }
     throw new Error(payload.detail || "Something went wrong. Please try again.");
   }
   return payload;
@@ -423,6 +441,8 @@ function exportWorkspace() {
 function resetWorkspace() {
   state.current = null;
   state.currentProject = null;
+  $("project-preview-frame").srcdoc = "";
+  $("project-preview-panel").classList.add("hidden");
   $("code-result").classList.add("hidden");
   $("canvas-intro").classList.remove("hidden");
   $("result-header").classList.add("hidden");
