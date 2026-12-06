@@ -203,6 +203,22 @@ async def search_saved_apps(
     return await embedding_engine.search_apps(q.strip(), owner_id=owner_id)
 
 
+@app.get("/api/projects")
+def list_code_projects(owner_id: str = Depends(auth.current_owner_id)) -> dict:
+    return {"items": storage.list_code_projects(owner_id)}
+
+
+@app.get("/api/projects/{project_id}")
+def get_code_project(
+    project_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    record = storage.get_code_project(project_id, owner_id=owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    return record
+
+
 @app.post("/api/projects/generate")
 async def generate_code_project(
     request: Request,
