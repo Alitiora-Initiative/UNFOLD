@@ -59,7 +59,5 @@ requests are rejected unless the credential, exact loopback Host and optional
 Origin checks pass. Only the read-only /api/ready probe is exempt so the native
 host can wait for startup.
 
-This credential is ephemeral and is not an OS keychain replacement. It is
-visible to first-party scripts in the webview and therefore does not protect
-against a same-origin script compromise. Persistent credential storage,
+This credential is ephemeral and is not an OS keychain replacement. It is kept inside a native fetch-wrapper closure and is not exposed as a window property. A compromised same-origin script could still invoke authenticated requests through that wrapper. Persistent credential storage,
 database encryption and native IPC hardening remain future release gates.
