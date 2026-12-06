@@ -128,3 +128,30 @@ The browser uses Supabase Auth only. It does not query UNFOLD application tables
 - No GitHub App is installed; MCP agents cannot edit the UNFOLD core repository.
 - No interactive terminal exists yet. Build & Verify remains a bounded offline runner.
 - MCP, Supabase and external agent-client interoperability must be tested against the deployed hostname before enabling public connections.
+
+
+## Desktop-specific security review — Phase 5
+
+The first native host starts the existing API as a local process on 127.0.0.1
+and disables account authentication for the single-user desktop profile. This
+is acceptable only as an early developer foundation, not as a public release
+security posture. A local HTTP listener without a per-install secret or
+equivalent authenticated IPC can be called by other local processes; browser
+cross-origin protections alone are not a complete local-process boundary.
+
+Before a public installer:
+- Add a random per-install local API credential stored with OS-protected
+  permissions and injected through a non-URL, non-logged channel.
+- Require that credential for every state-changing and private-data API route.
+- Add Origin/Host validation and CSRF protections as defence in depth.
+- Keep the listener on loopback and reject non-loopback peer addresses.
+- Add tests proving an unrelated local process/browser origin cannot read,
+  mutate, export or delete the user's workspace.
+- Ensure app-data directory ACLs/permissions and database encryption/backup
+  policy are documented per operating system.
+- Add signed native binaries, installer verification and secure update
+  metadata before automatic updates are enabled.
+
+The initial Rust host and PyInstaller sidecar have not yet passed a real
+cross-platform package build or clean-machine smoke test. No signed installer
+or secure auto-update channel is available at this phase.
