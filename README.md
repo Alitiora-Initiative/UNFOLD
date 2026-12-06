@@ -138,3 +138,23 @@ Both launchers bind to 127.0.0.1:8081. Do not expose the unauthenticated local m
 Add HF_TOKEN under repository Settings → Secrets and variables → Actions → Repository secrets. On pushes to main, CI sends one short real completion request. It never prints the token. Provider inference may incur charges. The Actions secret is not a deployment secret; set HF_TOKEN separately on the deployed FastAPI host.
 
 Code Studio now applies non-executing static checks for Python, JSON and TOML syntax, requires a root README and test/verification artifact, and rejects obvious placeholder markers and empty files. These checks do not replace isolated runtime testing.
+
+
+## Supabase Auth and user-owned workspaces
+
+UNFOLD supports Supabase Auth as its identity provider. Authentication is optional in local development, but it is mandatory whenever APP_ENV=production. The API verifies Supabase access tokens against the project's published JWKS and uses the verified token subject as the SQLite owner key. Every workspace, code-project, download and semantic-search query is scoped to that owner.
+
+1. Create or select a dedicated Supabase project for UNFOLD. Do not use a project that belongs to another application.
+2. Enable Email authentication in Supabase Auth. Keep email confirmation enabled for public sign-ups.
+3. Add the website's exact origin to Supabase Auth's Site URL and Redirect URLs.
+4. For Google sign-in, enable Google in Auth → Providers and configure the Google OAuth client/redirect URI shown by Supabase.
+5. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY on the UNFOLD server. Use the sb_publishable_ key; never use a service-role/secret key in the browser.
+6. Set APP_ENV=production and restart the service. The UI displays sign-in/sign-up and Google OAuth. Password reset uses Supabase's email recovery flow.
+
+The browser SDK is pinned to @supabase/supabase-js 2.120.0. The backend verifies ES256/RS256 JWT signatures using the project's published JWKS endpoint at /auth/v1/.well-known/jwks.json, checks issuer, audience, expiry and authenticated role, and derives ownership only from the verified sub claim. User-editable metadata is never used for authorization.
+
+Local development remains single-user only with APP_ENV=development and AUTH_REQUIRED=false. Do not expose this mode to the public internet. Production forces authentication even if AUTH_REQUIRED is accidentally set to false.
+
+Existing records created before authentication are retained under the local owner. They are not automatically assigned to the first account. Export or explicitly migrate those records to the intended account before turning on public multi-user access. SQLite remains the workspace store; Supabase Auth is the identity provider, not an unreviewed substitute database.
+
+See docs/SUPABASE_AUTH.md for the configuration checklist.
