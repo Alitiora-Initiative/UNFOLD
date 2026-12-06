@@ -59,8 +59,21 @@ def verify_access_token(token: str) -> str:
         raise RuntimeError("Supabase Auth is required but not configured.")
 
     parsed = urlsplit(supabase_url)
-    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
-        raise RuntimeError("SUPABASE_URL must be an absolute HTTP(S) URL.")
+    if (
+        parsed.scheme not in {"https", "http"}
+        or not parsed.netloc
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in {"", "/"}
+    ):
+        raise RuntimeError("SUPABASE_URL must be a clean absolute HTTP(S) project URL.")
+    if (
+        os.getenv("APP_ENV", "development").strip().lower() in {"production", "prod"}
+        and parsed.scheme != "https"
+    ):
+        raise RuntimeError("Production Supabase authentication requires HTTPS.")
 
     issuer = supabase_url + "/auth/v1"
     jwks_url = issuer + "/.well-known/jwks.json"
