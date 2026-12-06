@@ -263,7 +263,7 @@ Code Studio and the isolated worker now include three separate runner profiles:
 
 | Profile | Toolchain | Current boundary |
 |---|---|---|
-| Default | Python 3.11, Node.js and HTML/CSS checks | Python syntax/tests, JSON/TOML, dependency-free JavaScript, HTML/CSS and Bash syntax |
+| Default | Python 3.11, Node.js and HTML/CSS checks | Python unittest, dependency-free Node `node --test`, explicit Bash tests under `tests/`, JSON/TOML, HTML/CSS and Bash syntax |
 | Native | Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file programs, or multi-file C/C++ using CMake/Make; configured CTest or Make test targets |
 | .NET | Microsoft .NET 10 LTS SDK image | Package-free .NET console projects restored from the local SDK; NuGet package downloads are disabled |
 

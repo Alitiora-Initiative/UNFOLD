@@ -14,7 +14,9 @@ The runner is intentionally offline and does not install dependencies. It curren
 - JSON and TOML validity
 - JavaScript syntax with Node
 - Basic HTML parsing and CSS brace balance
-- Standard-library Python `unittest` tests, when a `tests/` directory exists
+- Standard-library Python `unittest` tests in `tests/`
+- Dependency-free Node.js `node --test` suites in `tests/*.test.js` or `tests/*.spec.js`
+- Explicit Bash test scripts under `tests/**/*.sh`, run in the disposable Linux container with a bounded timeout
 
 A non-empty Python requirements file, Python package dependencies in pyproject.toml, external dependencies in package.json, TypeScript and JSX files are rejected by the default profile. Native C/C++ and .NET are handled by separate prebuilt offline profiles, described below. This is an explicit limitation, not a passing build with skipped package installation.
 
@@ -150,3 +152,6 @@ docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1
 ```
 
 Set all three image variables in the worker's private environment file. The default example file lists the exact names. Run `python -m scripts.production_preflight --role worker` after the API has applied database migrations; this checks Docker and the configured runner images. Preflight does not run an actual customer build.
+
+
+Runnable shell and JavaScript tests must live under the project `tests/` directory. The default profile runs up to eight dependency-free Node test files (`*.test.js`, `*.spec.js`) and up to eight Bash scripts under `tests/`; it does not run arbitrary root-level shell scripts. These commands execute inside the disposable no-network container, not on the worker host.
