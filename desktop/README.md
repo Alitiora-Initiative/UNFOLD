@@ -30,7 +30,8 @@ desktop/src-tauri/resources/unfold-server/ (use unfold-server.exe on Windows),
 then run:
 
     cargo install tauri-cli --version "^2"
-    cargo tauri build --manifest-path desktop/src-tauri/Cargo.toml
+    cd desktop/src-tauri
+    cargo tauri build
 
 The desktop release workflow automates platform-specific sidecar builds,
 native packaging and artifact collection. Installers are not declared
