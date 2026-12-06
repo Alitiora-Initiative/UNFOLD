@@ -1,0 +1,32 @@
+"""Idempotent, reversible per-domain table migration."""
+from __future__ import annotations
+from dataclasses import dataclass
+from app.core.result import Result, failure, success
+from .domain_constants import TABLE_NAME
+
+@dataclass(frozen=True, slots=True)
+class DomainMigration:
+    version: int
+    name: str
+
+    def up(self, connection) -> Result[bool]:
+        statements = (
+            f"CREATE TABLE IF NOT EXISTS {TABLE_NAME} (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, workspace_id TEXT NOT NULL, title TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft','active','archived')), version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
+            f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_owner_workspace ON {TABLE_NAME}(owner_id, workspace_id, updated_at DESC)",
+        )
+        try:
+            for statement in statements: connection.execute(statement)
+            return success(True)
+        except Exception as exc:
+            return failure("DOMAIN_MIGRATION_FAILED", "Domain migration could not be applied.",
+                           details={"exception_type": type(exc).__name__, "migration": self.name})
+
+    def down(self, connection) -> Result[bool]:
+        try:
+            connection.execute(f"DROP TABLE IF EXISTS {TABLE_NAME}")
+            return success(True)
+        except Exception as exc:
+            return failure("DOMAIN_ROLLBACK_FAILED", "Domain migration could not be rolled back.",
+                           details={"exception_type": type(exc).__name__, "migration": self.name})
+
+MIGRATION = DomainMigration(1, TABLE_NAME + "_v1")

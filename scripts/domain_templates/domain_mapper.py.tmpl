@@ -1,0 +1,36 @@
+"""Pure row/entity mapping with corruption detection and bounded cursors."""
+from __future__ import annotations
+import base64, json
+from typing import Any, Mapping
+from app.core.result import Result, failure, success
+from .domain_entity import DomainEntity
+from .domain_enums import DomainRecordStatus
+
+def map_row(row: Mapping[str, Any]) -> Result[DomainEntity]:
+    try:
+        payload = json.loads(row["payload_json"])
+        if not isinstance(payload, dict):
+            return failure("CORRUPT_RECORD", "Stored domain payload is not a JSON object.")
+        return success(DomainEntity(
+            id=str(row["id"]), owner_id=str(row["owner_id"]), workspace_id=str(row["workspace_id"]),
+            title=str(row["title"]), payload=payload, status=DomainRecordStatus(str(row["status"])),
+            version=int(row["version"]), created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]), deleted_at=row["deleted_at"]))
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return failure("CORRUPT_RECORD", "Stored domain record failed integrity mapping.")
+
+def encode_cursor(updated_at: str, record_id: str) -> str:
+    raw = (updated_at + "|" + record_id).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+def decode_cursor(cursor: str) -> Result[tuple[str, str]]:
+    try:
+        if not cursor or len(cursor) > 512:
+            raise ValueError("invalid cursor length")
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("utf-8")
+        updated_at, record_id = raw.split("|", 1)
+        if not updated_at or not record_id or len(record_id) > 128:
+            raise ValueError("invalid cursor fields")
+        return success((updated_at, record_id))
+    except (ValueError, UnicodeError):
+        return failure("INVALID_CURSOR", "The pagination cursor is invalid.")
