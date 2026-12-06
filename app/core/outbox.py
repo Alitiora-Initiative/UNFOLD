@@ -137,6 +137,22 @@ def persist_event_and_intents(
     }
 
 
+
+def evaluate_and_persist(owner_id: str, event: DomainEvent) -> dict[str, Any]:
+    """Evaluate this owner's published mechanics and atomically persist the event/intents."""
+    if not isinstance(event, DomainEvent):
+        raise ValueError("A validated DomainEvent is required.")
+    from app.mechanics import evaluate_installed_mechanics
+
+    envelope = {
+        "event_id": event.event_id,
+        "trigger": event.name,
+        "payload": _plain_json(event.payload),
+    }
+    intents = evaluate_installed_mechanics(_validate_owner(owner_id), envelope)
+    return persist_event_and_intents(owner_id, event, intents)
+
+
 def list_owner_intents(
     owner_id: str, *, status: str = "pending_review", limit: int = 50
 ) -> list[dict[str, Any]]:
