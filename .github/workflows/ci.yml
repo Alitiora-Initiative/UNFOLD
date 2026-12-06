@@ -27,3 +27,5 @@ jobs:
         run: python -m pytest -q
       - name: Compile application
         run: python -m compileall -q app tests
+      - name: Check browser JavaScript syntax
+        run: node --check static/app.js

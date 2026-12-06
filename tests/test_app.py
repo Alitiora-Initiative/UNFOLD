@@ -105,3 +105,27 @@ def test_document_rejects_arbitrary_html_field():
         assert False, "unknown field should be rejected"
     except ValueError:
         pass
+
+
+def test_home_page_and_static_assets_are_served(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    home = client.get("/")
+    script = client.get("/static/app.js")
+    styles = client.get("/static/styles.css")
+    assert home.status_code == 200
+    assert "UNFOLD" in home.text
+    assert script.status_code == 200
+    assert "textContent" in script.text
+    assert "innerHTML" not in script.text
+    assert styles.status_code == 200
+
+
+def test_huggingface_configuration_never_returns_the_token(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("HF_TOKEN", "hf_test_secret_do_not_expose")
+    monkeypatch.setenv("HF_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash:cheapest")
+    config = client.get("/api/config").json()
+    assert config["mode"] == "huggingface"
+    assert config["huggingface_configured"] is True
+    assert config["model"] == "deepseek-ai/DeepSeek-V4.1-Flash:cheapest"
+    assert "hf_test_secret_do_not_expose" not in str(config)
