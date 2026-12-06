@@ -130,8 +130,20 @@ class Preflight:
         unprotected = sorted(name for name, enabled in actual.items() if not enabled)
         if unprotected:
             raise RuntimeError("Row Level Security is not enabled on: " + ", ".join(unprotected))
+        with database.connect_postgres() as connection:
+            table_grants = connection.execute(
+                "SELECT grantee, table_name, privilege_type "
+                "FROM information_schema.role_table_grants "
+                "WHERE table_schema = 'public' "
+                "AND grantee IN ('anon', 'authenticated', 'PUBLIC')"
+            ).fetchall()
+        if table_grants:
+            raise RuntimeError(
+                "Untrusted public roles still have table privileges in public schema; "
+                "apply the public-access revocation migration."
+            )
         applied_versions = {int(row["version"]) for row in versions}
-        missing_versions = sorted({1, 2, 3, 4} - applied_versions)
+        missing_versions = sorted({1, 2, 3, 4, 5} - applied_versions)
         if missing_versions:
             raise RuntimeError(
                 "Application migration ledger is incomplete. Apply checked-in migrations before starting the worker."

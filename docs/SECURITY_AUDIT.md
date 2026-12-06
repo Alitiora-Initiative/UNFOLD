@@ -102,3 +102,10 @@ Community extensions are stored as validated declarative manifests. No contribut
 ## Capability evolution safeguards
 
 The system has a documented improvement workflow but does not autonomously edit or deploy its production code. It requires source provenance, proposal, dedicated branch, tests/scans, human review and staged rollback. No billable model inference was run during this implementation. New compilers, dependency sources or runtime profiles must be version-pinned and tested before rollout.
+
+
+## Public Data API privilege hardening
+
+Migration 005 revokes table, sequence and function privileges from `anon`, `authenticated` and `PUBLIC`, removes public-schema privileges for those roles, and revokes default table/sequence/function grants for future objects created by the application database role. This is intentionally stricter than RLS alone because table-level operations such as TRUNCATE are not row-filtered by RLS.
+
+The browser uses Supabase Auth only. It does not query UNFOLD application tables through PostgREST. The trusted FastAPI/worker connection uses its private server-side PostgreSQL role and owner-scoped application queries. CI tests the revocations and a newly created table's default privileges; the production preflight rejects any remaining direct public table grants.

@@ -3,6 +3,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from psycopg.errors import DuplicateObject
 
 from app import build_jobs, database, db_migrations, storage, usage
 from app.schema import AppBlock, AppDocument
@@ -18,6 +19,14 @@ pytestmark = pytest.mark.skipif(
 
 def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", POSTGRES_URL)
+    # Supabase roles are simulated in the isolated CI database so public grants
+    # and the no-direct-client-access migration can be tested on PostgreSQL.
+    with database.connect_postgres() as connection:
+        for statement in ("CREATE ROLE anon NOLOGIN", "CREATE ROLE authenticated NOLOGIN"):
+            try:
+                connection.execute(statement)
+            except DuplicateObject:
+                pass
     first_application = db_migrations.apply_migrations()
     assert all(version >= 1 for version in first_application)
     assert db_migrations.apply_migrations() == []
@@ -31,6 +40,25 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs"}
     assert all(row["relrowsecurity"] for row in rls_rows)
     with database.connect_postgres() as connection:
+        public_table_grants = connection.execute(
+            "SELECT grantee, table_name, privilege_type "
+            "FROM information_schema.role_table_grants "
+            "WHERE table_schema = 'public' "
+            "AND grantee IN ('anon', 'authenticated', 'PUBLIC')"
+        ).fetchall()
+        assert public_table_grants == []
+        assert connection.execute(
+            "SELECT has_schema_privilege('anon', 'public', 'CREATE') AS can_create"
+        ).fetchone()["can_create"] is False
+        assert connection.execute(
+            "SELECT has_schema_privilege('authenticated', 'public', 'USAGE') AS can_use"
+        ).fetchone()["can_use"] is False
+        connection.execute("CREATE TABLE public.unfold_privilege_probe (id INTEGER)")
+        assert connection.execute(
+            "SELECT has_table_privilege('anon', 'public.unfold_privilege_probe', 'TRUNCATE') AS can_truncate"
+        ).fetchone()["can_truncate"] is False
+        connection.execute("DROP TABLE public.unfold_privilege_probe")
+    with database.connect_postgres() as connection:
         index_exists = connection.execute(
             "SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_build_jobs_project_id'"
         ).fetchone()
@@ -43,7 +71,7 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "TRUNCATE extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2, 3, 4]
+    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5]
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",

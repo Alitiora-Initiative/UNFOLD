@@ -108,3 +108,12 @@ Authentication and owner-scoped SQLite access are implemented and covered by aut
 Supabase recommends asymmetric signing keys where possible. UNFOLD verifies ES256, RS256 and EdDSA tokens against the project's public JWKS. If a project still issues legacy HS256 access tokens, UNFOLD does not attempt to store or use the shared JWT secret. It calls the project's Auth user endpoint over HTTPS with the publishable apikey and the user's Bearer token; Supabase Auth validates the token and returns the authoritative user ID. Invalid tokens remain rejected. A temporary Auth verification outage returns HTTP 503 instead of clearing the user's session.
 
 This makes initial integration compatible with existing Supabase projects while allowing a later signing-key migration. Do not put the project's JWT signing secret or Supabase secret/service-role key in UNFOLD.
+
+
+## 10. Database API exposure
+
+UNFOLD uses Supabase Auth for identity only. The browser does not read or write application tables through the Supabase Data API; every workspace, code project, extension, build job and usage request goes through the authenticated FastAPI service.
+
+The checked-in PostgreSQL security migration enables RLS and revokes direct table, sequence, function and public-schema access from `anon`, `authenticated` and `PUBLIC`. It also removes those grants from future application objects created by the API's database role. This is intentionally stricter than relying on RLS alone. A Supabase project with an "RLS enabled, no policy" notice is expected for these private tables; untrusted client roles have no direct table privileges at all.
+
+Do not add client-side `.from("applications")`, `.from("code_projects")`, or similar queries. Use the authenticated UNFOLD API routes instead. Keep the server-side database URL private.

@@ -94,3 +94,8 @@ The Capability Improvement Engine is documented in [SYSTEM_ORCHESTRATION.md](SYS
 ## Build queue foreign-key index
 
 Migration 004 adds a direct index on `build_jobs(project_id)` to support project deletion/cascade lookups and avoid an unindexed foreign-key scan. The worker queue's owner/status/queued/heartbeat indexes remain separate because they support different query shapes.
+
+
+## Public database access boundary
+
+The application schema is private to the trusted FastAPI/worker database connection. Migration 005 revokes table, sequence, function and schema privileges from `anon`, `authenticated` and `PUBLIC`, and revokes default object grants for future migrations under the application database role. RLS is enabled as defence in depth. The browser uses Supabase Auth only and does not query application tables through PostgREST. Preflight and PostgreSQL CI verify that untrusted roles have no table grants.
