@@ -74,7 +74,7 @@
             <label class="field-label upload-label" for="file-input">OR ADD SOURCE MATERIAL <span>OPTIONAL</span></label>
             <label class="dropzone" for="file-input" id="dropzone"><span class="upload-symbol">↥</span><span class="dropzone-main" id="file-name">Drop a file or browse</span><span class="dropzone-sub">TXT · MD · CSV · JSON · PDF · PNG · JPG · WEBP · 5 MB max</span><input id="file-input" type="file" accept=".txt,.md,.csv,.json,.pdf,.png,.jpg,.jpeg,.webp"></label>
             <button class="primary-button" id="create-button" type="submit"><span>✳</span> Create workspace <span class="button-arrow">→</span></button>
-            <p class="panel-disclaimer">Your source is used to create this workspace. Files are processed in memory.</p>
+            <p class="panel-disclaimer">Requires a configured Qwen4 engine. Failed model requests are not saved as generated workspaces.</p>
           </form>
           <form id="project-form" class="hidden">
             <label class="field-label" for="project-stack">PROJECT TYPE</label>
@@ -87,14 +87,14 @@
             <label class="field-label" for="project-prompt">WHAT SHOULD THE SOFTWARE DO?</label>
             <textarea id="project-prompt" maxlength="5000" rows="7" placeholder="Describe the app, its screens, behaviour, data and important edge cases..."></textarea>
             <button class="primary-button" id="generate-code-button" type="submit"><span>⌘</span> Generate code project <span class="button-arrow">→</span></button>
-            <p class="panel-disclaimer">Uses Qwen3-Coder-Next. Generated source is validated and downloaded as ZIP; UNFOLD does not execute it.</p>
+            <p class="panel-disclaimer">Uses the configured Qwen4 model. Generated source is validated and downloaded as ZIP; UNFOLD does not execute it.</p>
           </form>
           <div class="panel-divider" id="panel-divider"></div>
           <div class="refine-area" id="refine-area">
             <div class="refine-heading"><span class="refine-icon">↗</span><div><h3>Keep shaping it</h3><p>Refine the open workspace with another instruction.</p></div></div>
             <form id="refine-form"><textarea id="refine-input" rows="3" maxlength="1200" placeholder="Add a section for risks, simplify the layout, or change the checklist..."></textarea><button class="secondary-button" id="refine-button" type="submit" disabled>Apply refinement <span>→</span></button></form>
           </div>
-          <div class="panel-footer"><span class="secure-icon">◇</span> Safe-by-design · Model output is schema-checked</div>
+          <div class="panel-footer"><span class="secure-icon">◇</span> No demo records · Model output is validated before storage</div>
         </aside>
       </section>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>

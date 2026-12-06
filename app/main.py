@@ -1,29 +1,43 @@
 """FastAPI application and HTTP API for UNFOLD."""
-from pathlib import Path
 import base64
 import io
 import re
 import zipfile
+from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from fastapi import Query
 from fastapi.staticfiles import StaticFiles
 
-from app import embedding_engine, engine, project_engine, storage
+from app import embedding_engine, engine, llm_client, project_engine, storage
 from app.extract import MAX_UPLOAD_BYTES, extract_source
-from app.schema import AppDocument, RefineRequest
 from app.project_schema import CodeProjectRequest
+from app.schema import AppDocument, RefineRequest
 
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "static"
 
-app = FastAPI(
-    title="UNFOLD",
-    description="Turn source material into small, useful software.",
-    version="0.1.0",
-)
+app = FastAPI(title="UNFOLD", description="Turn source material into small, useful software.", version="0.3.0")
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; "
+        "style-src 'self' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data: blob:; connect-src 'self'; "
+        "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    )
+    return response
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -34,7 +48,7 @@ def home() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "service": "unfold"}
+    return {"status": "ok", "service": "unfold", "version": "0.3.0"}
 
 
 @app.get("/api/config")
@@ -42,16 +56,34 @@ def config() -> dict:
     return engine.runtime_config()
 
 
+@app.get("/api/models/health")
+async def models_health() -> dict:
+    return await llm_client.check_health()
+
+
 @app.get("/api/apps")
 def list_apps() -> dict:
     return {"items": storage.list_apps()}
 
 
+def _image_mime(suffix: str, content: bytes) -> str | None:
+    signatures = {
+        ".png": (b"\x89PNG\r\n\x1a\n", "image/png"),
+        ".jpg": (b"\xff\xd8\xff", "image/jpeg"),
+        ".jpeg": (b"\xff\xd8\xff", "image/jpeg"),
+    }
+    if suffix == ".webp":
+        if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+            return "image/webp"
+        return None
+    signature = signatures.get(suffix)
+    if signature and content.startswith(signature[0]):
+        return signature[1]
+    return None
+
+
 @app.post("/api/materialize")
-async def materialize(
-    prompt: str = Form(default=""),
-    file: UploadFile | None = File(default=None),
-) -> dict:
+async def materialize(prompt: str = Form(default=""), file: UploadFile | None = File(default=None)) -> dict:
     prompt = prompt.strip()
     if len(prompt) > 2400:
         raise HTTPException(status_code=422, detail="Prompt is longer than 2,400 characters.")
@@ -60,29 +92,29 @@ async def materialize(
     source_type = ""
     source_name = ""
     image_data_uri = None
+
     if file is not None and file.filename:
-        source_name = Path(file.filename).name[:180]
+        source_name = Path(file.filename.replace("\\", "/")).name[:180]
         content = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=400, detail="File is larger than the 5 MB upload limit.")
         try:
             suffix = Path(source_name).suffix.lower()
-            image_types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
-            if len(content) > MAX_UPLOAD_BYTES:
-                raise ValueError("File is larger than the 5 MB upload limit.")
-            if suffix in image_types:
-                if not content:
-                    raise ValueError("The uploaded image is empty.")
-                image_data_uri = "data:" + image_types[suffix] + ";base64," + base64.b64encode(content).decode("ascii")
+            if suffix in {".png", ".jpg", ".jpeg", ".webp"}:
+                mime_type = _image_mime(suffix, content)
+                if not mime_type:
+                    raise ValueError("The file extension and image content do not match.")
+                image_data_uri = "data:" + mime_type + ";base64," + base64.b64encode(content).decode("ascii")
                 source_type = "image"
             else:
                 source_text, source_type = extract_source(source_name, content)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            await file.close()
 
     if not prompt and not source_text and not image_data_uri:
-        raise HTTPException(
-            status_code=422,
-            detail="Describe what you want to create or upload a supported source file.",
-        )
+        raise HTTPException(status_code=422, detail="Describe what you want to create or upload a supported source file.")
 
     try:
         document = await engine.materialize(
@@ -93,8 +125,7 @@ async def materialize(
             image_data_uri=image_data_uri,
         )
     except engine.MaterializationError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return storage.store_app(document)
 
 
@@ -115,7 +146,7 @@ async def refine_app(app_id: str, request: RefineRequest) -> dict:
         document = AppDocument.model_validate(record["document"])
         updated = await engine.refine(document, request.prompt)
     except engine.MaterializationError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Saved workspace could not be validated.") from exc
     result = storage.update_app(app_id, updated)
@@ -141,8 +172,7 @@ async def generate_code_project(request: CodeProjectRequest) -> dict:
     try:
         document = await project_engine.generate_project(request.prompt, request.stack)
     except project_engine.ProjectGenerationError as exc:
-        status = 503 if "HF_TOKEN" in str(exc) else 502
-        raise HTTPException(status_code=status, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return storage.store_code_project(document)
 
 
@@ -157,8 +187,4 @@ def download_code_project(project_id: str) -> StreamingResponse:
             archive.writestr(file["path"], file["content"])
     buffer.seek(0)
     safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", record["name"]).strip("-").lower() or "unfold-project"
-    return StreamingResponse(
-        buffer,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}.zip"'},
-    )
+    return StreamingResponse(buffer, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{safe_name}.zip"'})

@@ -139,14 +139,26 @@ async function openWorkspace(id) {
 
 async function loadConfig() {
   try {
-    const config = await api("/api/config");
+    const [config, health] = await Promise.all([
+      api("/api/config"),
+      api("/api/models/health")
+    ]);
     const pill = $("mode-pill");
-    pill.classList.toggle("live", config.mode === "huggingface");
+    const labels = {
+      ready: "LOCAL QWEN4 · READY",
+      configured_not_probed: "QWEN4 · HF TOKEN SET",
+      loading_or_offline: "LOCAL QWEN4 · LOADING",
+      offline: "LOCAL QWEN4 · OFFLINE",
+      not_configured: "MODEL NOT CONFIGURED",
+      invalid_provider: "MODEL PROVIDER INVALID"
+    };
+    pill.classList.toggle("live", health.status === "ready" || health.status === "configured_not_probed");
     pill.replaceChildren(make("span", "status-dot"), document.createTextNode(
-      config.mode === "huggingface" ? "HUGGING FACE · " + config.model : "LOCAL DEMO ENGINE"
+      labels[health.status] || "MODEL STATUS UNKNOWN"
     ));
+    pill.title = [config.provider_label || config.provider, config.model || "No model configured", health.detail || ""].filter(Boolean).join(" · ");
   } catch (_) {
-    $("mode-pill").textContent = "ENGINE STATUS UNKNOWN";
+    $("mode-pill").textContent = "ENGINE STATUS UNAVAILABLE";
   }
 }
 
