@@ -38,6 +38,9 @@ class SlidingWindowLimiter:
                          if not entries or entries[-1] <= cutoff]
                 for bucket in stale[: max(1, len(self._events) - self._max_keys)]:
                     self._events.pop(bucket, None)
+                while len(self._events) > self._max_keys:
+                    oldest = next(iter(self._events))
+                    self._events.pop(oldest, None)
             return True, 0
 
 
