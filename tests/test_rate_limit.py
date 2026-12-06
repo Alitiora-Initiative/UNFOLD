@@ -8,6 +8,7 @@ from app.schema import AppBlock, AppDocument
 
 def make_client(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "rate-test.sqlite3")
+    rate_limit.limiter.reset()
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("AUTH_REQUIRED", "false")
     return TestClient(app)
