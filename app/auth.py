@@ -17,10 +17,12 @@ def _enabled(value: str | None) -> bool:
 
 
 def auth_required() -> bool:
+    # A production deploy must never be switched into shared/local mode by an
+    # accidental AUTH_REQUIRED=false environment setting.
+    if os.getenv("APP_ENV", "development").strip().lower() in {"production", "prod"}:
+        return True
     configured = os.getenv("AUTH_REQUIRED")
-    if configured is not None:
-        return _enabled(configured)
-    return os.getenv("APP_ENV", "development").strip().lower() in {"production", "prod"}
+    return _enabled(configured) if configured is not None else False
 
 
 def supabase_settings() -> tuple[str, str]:
