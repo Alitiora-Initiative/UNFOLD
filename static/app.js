@@ -114,6 +114,7 @@ function renderBlock(block) {
 
 function renderWorkspace(record) {
   state.currentProject = null;
+  renderSavedProjects();
   $("code-result").classList.add("hidden");
   state.current = record;
   $("canvas-intro").classList.add("hidden");
@@ -655,6 +656,7 @@ function renderCodeProject(record) {
   $("preview-project-button").disabled = !record.files?.some((file) => file.path === "index.html");
   state.current = null;
   state.currentProject = record;
+  renderSavedProjects();
   $("canvas-intro").classList.add("hidden");
   $("result-header").classList.add("hidden");
   $("app-canvas").classList.add("hidden");
