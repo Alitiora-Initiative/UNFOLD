@@ -25,6 +25,10 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Run tests
         run: python -m pytest -q
+      - name: Audit Python dependencies
+        run: pip-audit -r requirements-dev.txt
+      - name: Run Python security lint
+        run: bandit -q -r app
       - name: Compile application
         run: python -m compileall -q app tests scripts
       - name: Check browser JavaScript syntax
