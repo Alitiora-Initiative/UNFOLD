@@ -1,4 +1,4 @@
-const state = { current: null, currentProject: null, apps: [], mode: "workspace", searchTimer: null, supabase: null, session: null, authRequired: false, authConfigured: false, authClientMissing: false };
+const state = { current: null, currentProject: null, apps: [], mode: "workspace", searchTimer: null, supabase: null, session: null, authRequired: false, authConfigured: false, authClientMissing: false, passwordRecovery: false };
 const $ = (id) => document.getElementById(id);
 
 function make(tag, className, text) {
@@ -161,9 +161,10 @@ async function loadConfig() {
         const sessionResult = await state.supabase.auth.getSession();
         if (sessionResult.error) throw sessionResult.error;
         state.session = sessionResult.data.session || null;
-        state.supabase.auth.onAuthStateChange((_event, session) => {
+        state.supabase.auth.onAuthStateChange((event, session) => {
           const wasSignedIn = Boolean(state.session);
           state.session = session || null;
+          if (event === "PASSWORD_RECOVERY") state.passwordRecovery = true;
           renderAuthGate();
           if (state.session) {
             loadSaved().catch((error) => toast(error.message));
@@ -208,8 +209,16 @@ function renderAuthGate() {
   const signIn = $("auth-signin");
   const signUp = $("auth-signup");
   const google = $("auth-google");
+  const forgot = $("auth-forgot");
+  const loginControls = $("auth-login-controls");
+  const recovery = $("auth-recovery");
   const signedIn = Boolean(state.session);
-  gate.classList.toggle("hidden", !state.authRequired || signedIn);
+  const recoveryMode = state.passwordRecovery && signedIn;
+  gate.classList.toggle("hidden", !state.authRequired || (signedIn && !recoveryMode));
+  loginControls.classList.toggle("hidden", recoveryMode);
+  forgot.classList.toggle("hidden", recoveryMode);
+  recovery.classList.toggle("hidden", !recoveryMode);
+  google.classList.toggle("hidden", recoveryMode);
   logout.classList.toggle("hidden", !state.authRequired || !signedIn);
   chip.textContent = !state.authRequired
     ? "LOCAL · SINGLE USER"
@@ -220,7 +229,11 @@ function renderAuthGate() {
   signIn.disabled = !ready;
   signUp.disabled = !ready;
   google.disabled = !ready;
-  if (!state.authConfigured) {
+  forgot.disabled = !ready;
+  $("auth-update-password").disabled = !ready;
+  if (recoveryMode) {
+    note.textContent = "Choose a new password for your UNFOLD account.";
+  } else if (!state.authConfigured) {
     note.textContent = "The server requires authentication, but SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are not configured.";
   } else if (state.authClientMissing) {
     note.textContent = "The Supabase browser library did not load. Check the network or CDN access and reload.";
@@ -293,12 +306,46 @@ async function signInWithGoogle() {
   }
 }
 
+async function requestPasswordReset() {
+  if (!state.supabase) return;
+  const email = $("auth-email").value.trim();
+  if (!email) return toast("Enter your email address first.");
+  try {
+    const { error } = await state.supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: window.location.origin
+    });
+    if (error) throw error;
+    toast("Password reset email requested. Check your inbox.");
+    $("auth-note").textContent = "Use the reset link in your email to choose a new password.";
+  } catch (error) {
+    toast(error.message || "Password reset request failed.");
+  }
+}
+
+async function updateRecoveredPassword() {
+  if (!state.supabase || !state.passwordRecovery) return;
+  const password = $("auth-new-password").value;
+  if (password.length < 8) return toast("Use a password with at least 8 characters.");
+  try {
+    const { error } = await state.supabase.auth.updateUser({ password });
+    if (error) throw error;
+    state.passwordRecovery = false;
+    $("auth-new-password").value = "";
+    renderAuthGate();
+    toast("Password updated. You are signed in.");
+    await loadSaved();
+  } catch (error) {
+    toast(error.message || "Password update failed.");
+  }
+}
+
 async function signOut() {
   if (!state.supabase) return;
   try {
     const { error } = await state.supabase.auth.signOut();
     if (error) throw error;
     state.session = null;
+    state.passwordRecovery = false;
     state.apps = [];
     resetWorkspace();
     renderAuthGate();
@@ -432,6 +479,8 @@ setMode("workspace");
 $("auth-signin").addEventListener("click", signInWithEmail);
 $("auth-signup").addEventListener("click", signUpWithEmail);
 $("auth-google").addEventListener("click", signInWithGoogle);
+$("auth-forgot").addEventListener("click", requestPasswordReset);
+$("auth-update-password").addEventListener("click", updateRecoveredPassword);
 $("auth-logout").addEventListener("click", signOut);
 $("auth-password").addEventListener("keydown", (event) => {
   if (event.key === "Enter") signInWithEmail();
