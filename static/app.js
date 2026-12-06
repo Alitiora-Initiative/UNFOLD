@@ -437,6 +437,11 @@ function resetWorkspace() {
 $("materialize-form").addEventListener("submit", createWorkspace);
 $("project-form").addEventListener("submit", createCodeProject);
 $("code-refine-form").addEventListener("submit", refineCodeProject);
+$("preview-project-button").addEventListener("click", previewCodeProject);
+$("close-project-preview").addEventListener("click", () => {
+  $("project-preview-frame").srcdoc = "";
+  $("project-preview-panel").classList.add("hidden");
+});
 $("mode-workspace").addEventListener("click", () => setMode("workspace"));
 $("mode-code").addEventListener("click", () => setMode("code"));
 $("saved-search").addEventListener("input", () => {
@@ -502,7 +507,69 @@ function setMode(mode) {
   $("panel-divider").classList.toggle("hidden", !workspaceMode);
 }
 
+
+function createSandboxPreview(record) {
+  const files = new Map((record.files || []).map((file) => [
+    file.path.replace(/^\.\//, ""),
+    file.content
+  ]));
+  const html = files.get("index.html");
+  if (!html) throw new Error("This project has no index.html entry point.");
+  if (/<script\b[^>]*\btype\s*=\s*["']module["']/i.test(html)) {
+    throw new Error("This preview currently supports classic script tags, not module-based Vite/React projects.");
+  }
+
+  let output = html;
+  output = output.replace(
+    /<link\b([^>]*?)href\s*=\s*["']([^"']+)["']([^>]*)>/gi,
+    (_match, before, href, after) => {
+      const clean = href.split(/[?#]/, 1)[0].replace(/^\.\//, "");
+      if (/^(?:https?:)?\/\//i.test(clean) || clean.startsWith("/") || clean.startsWith("data:")) return "";
+      return files.has(clean) && clean.toLowerCase().endsWith(".css")
+        ? "<style>" + files.get(clean).replace(/<\/style/gi, "<\\/style") + "</style>"
+        : "";
+    }
+  );
+
+  output = output.replace(
+    /<script\b([^>]*?)src\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
+    (_match, before, src, after) => {
+      const clean = src.split(/[?#]/, 1)[0].replace(/^\.\//, "");
+      if (/^(?:https?:)?\/\//i.test(clean) || clean.startsWith("/") || clean.startsWith("data:")) return "";
+      if (!files.has(clean) || !/\.(?:js|jsx)$/i.test(clean)) return "";
+      if (/\btype\s*=\s*["']module["']/i.test(before + after)) {
+        throw new Error("Module-based scripts need a built bundle before they can be previewed here.");
+      }
+      return "<script>" + files.get(clean).replace(/<\/script/gi, "<\\/script") + "<\/script>";
+    }
+  );
+
+  const policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'\">";
+  const head = /<head\b[^>]*>/i;
+  if (head.test(output)) output = output.replace(head, (tag) => tag + policy);
+  else output = policy + output;
+
+  return "<!doctype html>" + output;
+}
+
+function previewCodeProject() {
+  if (!state.currentProject) return;
+  try {
+    const frame = $("project-preview-frame");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.referrerPolicy = "no-referrer";
+    frame.srcdoc = createSandboxPreview(state.currentProject);
+    $("project-preview-panel").classList.remove("hidden");
+    $("project-preview-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (error) {
+    toast(error.message || "This project cannot be previewed in the browser sandbox.");
+  }
+}
+
 function renderCodeProject(record) {
+  $("project-preview-panel").classList.add("hidden");
+  $("project-preview-frame").srcdoc = "";
+  $("preview-project-button").disabled = !record.files?.some((file) => file.path === "index.html");
   state.current = null;
   state.currentProject = record;
   $("canvas-intro").classList.add("hidden");
