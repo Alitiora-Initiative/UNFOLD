@@ -3,10 +3,11 @@ from functools import lru_cache
 import os
 from urllib.parse import urlsplit
 
+import httpx
 import jwt
 from fastapi import Header, HTTPException
 from jwt import PyJWKClient
-from jwt.exceptions import PyJWTError
+from jwt.exceptions import PyJWKClientError, PyJWTError
 
 
 TRUTHY = {"1", "true", "yes", "on"}
@@ -52,6 +53,45 @@ def _jwks_client(jwks_url: str) -> PyJWKClient:
     )
 
 
+def _verify_with_supabase_auth_server(
+    token: str,
+    issuer: str,
+    publishable_key: str,
+) -> str:
+    """Ask Supabase Auth to verify legacy HS256 tokens that have no JWKS key."""
+    try:
+        response = httpx.get(
+            issuer + "/user",
+            headers={
+                "apikey": publishable_key,
+                "Authorization": "Bearer " + token,
+            },
+            timeout=httpx.Timeout(5.0, connect=2.0),
+        )
+    except httpx.RequestError as exc:
+        raise RuntimeError("Supabase Auth could not be reached to verify this session.") from exc
+
+    if response.status_code in {401, 403}:
+        raise PyJWTError("Supabase Auth rejected the access token.")
+    try:
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise RuntimeError("Supabase Auth returned an invalid token-verification response.") from exc
+
+    user = payload.get("user") if isinstance(payload, dict) and isinstance(payload.get("user"), dict) else payload
+    if not isinstance(user, dict):
+        raise PyJWTError("Supabase Auth did not return a user identity.")
+    if user.get("role") not in {None, "authenticated"}:
+        raise PyJWTError("The token does not represent an authenticated user.")
+    if user.get("aud") not in {None, "authenticated"}:
+        raise PyJWTError("The token has an invalid audience.")
+    subject = user.get("id")
+    if not isinstance(subject, str) or not subject.strip() or len(subject) > 128:
+        raise PyJWTError("Supabase Auth returned no valid user identity.")
+    return subject
+
+
 def verify_access_token(token: str) -> str:
     """Verify a Supabase access token and return its immutable subject UUID."""
     supabase_url, publishable_key = supabase_settings()
@@ -77,11 +117,30 @@ def verify_access_token(token: str) -> str:
 
     issuer = supabase_url + "/auth/v1"
     jwks_url = issuer + "/.well-known/jwks.json"
-    signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token)
+    try:
+        header = jwt.get_unverified_header(token)
+    except PyJWTError:
+        raise
+    algorithm = header.get("alg")
+    if algorithm == "HS256":
+        # Supabase recommends server-side Auth verification for legacy projects
+        # using the shared JWT secret. Never attempt to verify HS256 with the
+        # public JWKS or expose the shared signing secret to this application.
+        return _verify_with_supabase_auth_server(token, issuer, publishable_key)
+    if algorithm not in {"ES256", "RS256", "EdDSA"}:
+        raise PyJWTError("The Supabase access token uses an unsupported algorithm.")
+
+    try:
+        signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token)
+    except PyJWKClientError:
+        # Supports legacy signing configurations and temporary key-set
+        # publication gaps without trusting the unverified token itself.
+        return _verify_with_supabase_auth_server(token, issuer, publishable_key)
+
     claims = jwt.decode(
         token,
         signing_key.key,
-        algorithms=["ES256", "RS256"],
+        algorithms=["ES256", "RS256", "EdDSA"],
         audience="authenticated",
         issuer=issuer,
         leeway=30,
