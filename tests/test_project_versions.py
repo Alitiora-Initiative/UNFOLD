@@ -174,3 +174,40 @@ def test_project_list_and_detail_do_not_cross_authenticated_owners(tmp_path, mon
     assert client.get("/api/projects", headers=alice_headers).json()["items"][0]["id"] == alice["id"]
     assert client.get("/api/projects", headers=bob_headers).json()["items"] == []
     assert client.get("/api/projects/" + alice["id"], headers=bob_headers).status_code == 404
+
+
+def test_delete_project_removes_only_the_owner_record_and_snapshots(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "delete-project.sqlite3")
+    alice = storage.store_code_project(project("Alice project"), owner_id="alice")
+    bob = storage.store_code_project(project("Bob project"), owner_id="bob")
+    storage.update_code_project(alice["id"], project("Alice project v2"), owner_id="alice")
+
+    assert storage.delete_code_project(alice["id"], owner_id="bob") is False
+    assert storage.get_code_project(alice["id"], owner_id="alice") is not None
+    assert storage.delete_code_project(alice["id"], owner_id="alice") is True
+    assert storage.get_code_project(alice["id"], owner_id="alice") is None
+    assert storage.list_code_project_versions(alice["id"], owner_id="alice") == []
+    assert storage.get_code_project(bob["id"], owner_id="bob") is not None
+
+
+def test_delete_project_api_is_owner_scoped(tmp_path, monkeypatch):
+    from app import auth
+
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+    monkeypatch.setattr(auth, "verify_access_token", lambda token: {"alice": "alice", "bob": "bob"}[token])
+    alice = storage.store_code_project(project("Alice protected project"), owner_id="alice")
+
+    bob_response = client.delete(
+        "/api/projects/" + alice["id"],
+        headers={"Authorization": "Bearer bob"},
+    )
+    alice_response = client.delete(
+        "/api/projects/" + alice["id"],
+        headers={"Authorization": "Bearer alice"},
+    )
+    assert bob_response.status_code == 404
+    assert alice_response.status_code == 200
+    assert alice_response.json()["deleted"] is True
