@@ -141,3 +141,12 @@ def test_production_rejects_http_supabase_jwks_endpoint(monkeypatch):
         assert False, "production must reject HTTP Supabase URLs before JWT/JWKS retrieval"
     except RuntimeError as exc:
         assert "HTTPS" in str(exc)
+
+
+def test_sqlite_uses_wal_and_busy_timeout(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "wal.sqlite3")
+    with storage._connect() as connection:
+        journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+        busy_timeout = connection.execute("PRAGMA busy_timeout").fetchone()[0]
+    assert journal_mode.lower() == "wal"
+    assert busy_timeout == 8000
