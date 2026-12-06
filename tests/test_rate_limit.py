@@ -105,6 +105,7 @@ def test_redis_limiter_uses_hashed_owner_ip_key_and_atomic_script(monkeypatch):
     assert calls["key"] == "unfold:ratelimit:" + expected
     assert "private-user-id" not in calls["key"]
     assert "203.0.113.10" not in calls["key"]
+    assert "TIME" in calls["script"]
     assert "ZREMRANGEBYSCORE" in calls["script"]
     assert "ZADD" in calls["script"]
 
