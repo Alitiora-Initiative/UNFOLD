@@ -298,6 +298,22 @@ def get_code_project(project_id: str, owner_id: str = "local") -> dict | None:
     return _to_project_record(row) if row else None
 
 
+def delete_code_project(project_id: str, owner_id: str = "local") -> bool:
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        cursor = connection.execute(
+            "DELETE FROM code_projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        )
+        if cursor.rowcount == 0:
+            return False
+        connection.execute(
+            "DELETE FROM project_versions WHERE project_id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        )
+    return True
+
+
 def update_code_project(
     project_id: str,
     document: CodeProjectDocument,
