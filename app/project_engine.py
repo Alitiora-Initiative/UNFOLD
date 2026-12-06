@@ -91,3 +91,53 @@ async def generate_project(prompt: str, stack: str) -> CodeProjectDocument:
         raise ProjectGenerationError(
             "The generated source files did not pass validation."
         ) from exc
+
+
+async def refine_project(
+    current: CodeProjectDocument,
+    prompt: str,
+) -> CodeProjectDocument:
+    """Revise a project while retaining its existing structure and quality gates."""
+    if not llm_client.is_configured():
+        raise ProjectGenerationError(
+            "Code Studio has no model configured. Connect Hugging Face or start local Qwen4.",
+            status_code=503,
+        )
+    try:
+        content = await llm_client.chat_completion(
+            role="code",
+            messages=[
+                {"role": "system", "content": _system_prompt()},
+                {
+                    "role": "user",
+                    "content": (
+                        "Revise the existing project. Preserve working features and "
+                        "existing source facts. Make the requested change across all "
+                        "affected files, keep imports and interfaces consistent, update "
+                        "tests and README where needed, and return the complete project. "
+                        "Do not silently remove features.\n\nCURRENT PROJECT JSON:\n"
+                        + current.model_dump_json()
+                        + "\n\nREQUESTED CHANGE:\n"
+                        + prompt.strip()
+                    ),
+                },
+            ],
+            temperature=0.12,
+            max_tokens=10000,
+            response_schema=CodeProjectDocument.model_json_schema(),
+            timeout_seconds=300.0,
+        )
+        document = CodeProjectDocument.model_validate(_parse_json(content))
+        issues = validate_project_document(document)
+        if issues:
+            raise ProjectGenerationError(
+                "Refined project failed static quality checks: " + "; ".join(issues[:6]),
+                status_code=422,
+            )
+        return document
+    except llm_client.ModelGatewayError as exc:
+        raise ProjectGenerationError(str(exc), status_code=exc.status_code) from exc
+    except ValueError as exc:
+        raise ProjectGenerationError(
+            "The refined source files did not pass validation."
+        ) from exc
