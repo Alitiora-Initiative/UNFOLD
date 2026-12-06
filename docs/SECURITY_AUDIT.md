@@ -12,7 +12,7 @@ Audit date: 2026-12-06. This is a source review, not an independent penetration 
 - Generated source is downloadable only and never executed.
 - ZIP paths reject traversal, absolute paths, Windows drive paths, environment secret files, private keys and common token-shaped strings.
 - UI distinguishes a configured hosted token from a ready local model.
-- A GitHub Actions workflow attempts a real Qwen4 chat completion using the repository HF_TOKEN secret. It never prints the token.
+- CI now contains a conditional real Hugging Face inference smoke test on pushes when the repository HF_TOKEN secret is present. The workflow run is the evidence of success; the source audit alone does not prove a successful live call.
 
 ## Remaining launch blockers
 
@@ -36,3 +36,18 @@ Audit date: 2026-12-06. This is a source review, not an independent penetration 
 ## Public release gate
 
 Do not launch publicly until authentication, tenant-scoped data, request limits, managed storage, backups, monitoring and sandboxed build workers are implemented and tested.
+
+
+## Model routing and CI secret findings
+
+- Hosted Qwen4 uses the base model through an explicitly selected Inference Provider.
+- The Unsloth GGUF repository is a local model distribution served by llama.cpp, not a hosted Inference Providers endpoint.
+- UD-Q4_K_M is about 35.2 GB on disk and needs substantial memory.
+- GitHub Actions secrets are not passed to deployed web hosts.
+- The CI smoke test is a real inference request and may incur provider charges.
+
+## Additional remaining blockers
+
+- No per-user authentication, tenant isolation, request quotas or abuse controls.
+- No isolated build/preview workers; generated code is not executed.
+- Static checks do not replace runtime tests, dependency scanning or SAST.
