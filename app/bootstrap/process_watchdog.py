@@ -1,6 +1,6 @@
 """Bounded process supervisor using explicit argv and exponential backoff."""
 from __future__ import annotations
-import logging, random, signal, subprocess, threading, time
+import logging, random, signal, subprocess, threading, time  # nosec B404
 from typing import Sequence
 from app.observability.flight_recorder import get_flight_recorder
 from app.observability.telemetry_logger import log_event
