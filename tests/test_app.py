@@ -3,7 +3,7 @@ import zipfile
 
 from fastapi.testclient import TestClient
 
-from app import engine, project_engine, storage
+from app import engine, project_engine, rate_limit, storage
 from app.main import app
 from app.project_schema import CodeProjectDocument, ProjectFile
 from app.schema import AppBlock, AppDocument
@@ -11,6 +11,7 @@ from app.schema import AppBlock, AppDocument
 
 def make_client(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "test.sqlite3")
+    rate_limit.limiter.reset()
     monkeypatch.setenv("LLM_PROVIDER", "hf_router")
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("AUTH_REQUIRED", "false")
