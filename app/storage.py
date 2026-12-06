@@ -57,6 +57,9 @@ def _connect() -> sqlite3.Connection:
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_code_projects_owner_created ON code_projects(owner_id, created_at DESC)"
     )
+    project_versions_existed = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_versions'"
+    ).fetchone() is not None
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS project_versions (
@@ -73,15 +76,16 @@ def _connect() -> sqlite3.Connection:
         )
         """
     )
-    # Preserve a snapshot for every project that existed before version history.
-    connection.execute(
-        """
-        INSERT OR IGNORE INTO project_versions
-        (project_id, owner_id, version_number, name, summary, stack, files_json, created_at)
-        SELECT id, owner_id, version_number, name, summary, stack, files_json, created_at
-        FROM code_projects
-        """
-    )
+    # Backfill legacy projects once, when the history table is first created.
+    if not project_versions_existed:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO project_versions
+            (project_id, owner_id, version_number, name, summary, stack, files_json, created_at)
+            SELECT id, owner_id, version_number, name, summary, stack, files_json, created_at
+            FROM code_projects
+            """
+        )
     connection.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_project_versions_owner
@@ -97,6 +101,7 @@ def _connect() -> sqlite3.Connection:
         )
         """
     )
+    connection.commit()
     return connection
 
 
@@ -274,6 +279,7 @@ def update_code_project(
     now = datetime.now(timezone.utc).isoformat()
     payload = _project_files_json(document)
     with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         current = connection.execute(
             "SELECT version_number FROM code_projects WHERE id = ? AND owner_id = ?",
             (project_id, owner_id),
@@ -343,6 +349,7 @@ def restore_code_project_version(
 ) -> dict | None:
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         current = connection.execute(
             "SELECT version_number FROM code_projects WHERE id = ? AND owner_id = ?",
             (project_id, owner_id),
