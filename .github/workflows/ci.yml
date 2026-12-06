@@ -80,7 +80,7 @@ jobs:
       - name: Build and run isolated Build & Verify runner
         run: |
           docker build -f Dockerfile.build-runner -t unfold-build-runner-ci .
-          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /tmp:rw,noexec,nosuid,size=64m --user 65534:65534 --mount type=bind,source="$PWD/tests/fixtures/build_runner",target=/workspace,readonly --workdir=/workspace unfold-build-runner-ci
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=64:64 --tmpfs /tmp:rw,noexec,nosuid,size=64m --user 65534:65534 --mount type=bind,source="$PWD/ci/build_runner_fixture",target=/workspace,readonly --workdir=/workspace unfold-build-runner-ci
       - name: Check Supabase Email Auth configuration (read only)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
