@@ -49,6 +49,11 @@ def _owner_id() -> str:
 
 
 def build_server() -> tuple[MCPServer, object] | None:
+    # The desktop build uses its native local API bridge. Do not accidentally
+    # expose the hosted remote MCP transport on a user's loopback listener.
+    if os.getenv("UNFOLD_DESKTOP_MODE", "").strip().lower() in {"1", "true", "yes"}:
+        return None
+
     supabase_url, publishable_key = auth.supabase_settings()
     resource_url = os.getenv("UNFOLD_MCP_RESOURCE_URL", "").strip()
     if not supabase_url or not publishable_key or not resource_url:
