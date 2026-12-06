@@ -11,9 +11,6 @@ function make(tag, className, text) {
 async function api(path, options = {}) {
   const { __authRetry = false, ...fetchOptions } = options;
   const headers = new Headers(fetchOptions.headers || {});
-  if (typeof window.__UNFOLD_LOCAL_TOKEN === "string" && window.__UNFOLD_LOCAL_TOKEN) {
-    headers.set("X-UNFOLD-Local-Token", window.__UNFOLD_LOCAL_TOKEN);
-  }
   if (state.authRequired && state.session?.access_token) {
     headers.set("Authorization", "Bearer " + state.session.access_token);
   }
