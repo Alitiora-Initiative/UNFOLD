@@ -106,7 +106,30 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         if service_ready(&address) {
             let endpoint = url::Url::parse(&format!("http://{address}/"))?;
             let bootstrap = format!(
-                "Object.defineProperty(window, '__UNFOLD_LOCAL_TOKEN', {{ value: '{local_token}', writable: false, configurable: false }});"
+                r#"(() => {{
+                    const secret = '{local_token}';
+                    const originalFetch = window.fetch.bind(window);
+                    Object.defineProperty(window, 'fetch', {{
+                        configurable: false,
+                        writable: false,
+                        value: (input, init = {{}}) => {{
+                            let target;
+                            try {{
+                                const source = input instanceof Request ? input.url : input;
+                                target = new URL(source, window.location.href);
+                            }} catch (_) {{
+                                return originalFetch(input, init);
+                            }}
+                            if (target.origin !== window.location.origin || !target.pathname.startsWith('/api/')) {{
+                                return originalFetch(input, init);
+                            }}
+                            const headers = new Headers(input instanceof Request ? input.headers : undefined);
+                            new Headers(init.headers || {{}}).forEach((value, key) => headers.set(key, value));
+                            headers.set('X-UNFOLD-Local-Token', secret);
+                            return originalFetch(input, {{ ...init, headers }});
+                        }}
+                    }});
+                }})();"#
             );
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(endpoint))
                 .initialization_script(&bootstrap)
