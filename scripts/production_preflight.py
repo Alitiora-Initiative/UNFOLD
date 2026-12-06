@@ -131,7 +131,7 @@ class Preflight:
         if unprotected:
             raise RuntimeError("Row Level Security is not enabled on: " + ", ".join(unprotected))
         applied_versions = {int(row["version"]) for row in versions}
-        missing_versions = sorted({1, 2, 3} - applied_versions)
+        missing_versions = sorted({1, 2, 3, 4} - applied_versions)
         if missing_versions:
             raise RuntimeError(
                 "Application migration ledger is incomplete. Apply checked-in migrations before starting the worker."

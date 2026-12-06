@@ -72,7 +72,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 - PostgreSQL version updates use row-level locks, and monthly quota reservations use per-owner/per-month advisory locks.
 - Readiness endpoint checks the selected database; Docker health check uses readiness rather than process liveness.
 - CI provisions PostgreSQL 16 and exercises migrations, CRUD, tenant isolation, version restore, build queue and usage metering against the real database engine.
-- The dedicated UNFOLD Supabase project has migrations 001 and 002 applied, creating the core tables and Build & Verify queue with RLS enabled on every public table.
+- The dedicated UNFOLD Supabase project has the core workspace/project schema, Build & Verify queue and community extension tables provisioned with RLS enabled on every public table; migration 004 adds the Build & Verify project lookup index.
 
 **Remaining:** configure the server-side DATABASE_URL on the API/worker hosts, verify the application migration ledger against the already-provisioned schema, perform an explicit SQLite-to-PostgreSQL import if needed, configure backups and restore rehearsal, set retention/deletion policy, tune the pool and test multiple production instances.
 

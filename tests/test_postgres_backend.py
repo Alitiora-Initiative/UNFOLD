@@ -30,6 +30,11 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         ).fetchall()
     assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs"}
     assert all(row["relrowsecurity"] for row in rls_rows)
+    with database.connect_postgres() as connection:
+        index_exists = connection.execute(
+            "SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_build_jobs_project_id'"
+        ).fetchone()
+    assert index_exists is not None
 
     # This CI database is disposable. Reset it so the test can be rerun as a
     # separate integration step after the main pytest suite.
@@ -38,7 +43,7 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "TRUNCATE extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2, 3]
+    assert db_migrations.apply_migrations() == [1, 2, 3, 4]
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",

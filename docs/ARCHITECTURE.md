@@ -89,3 +89,8 @@ The extension catalogue stores versioned declarative package manifests for comma
 ## Controlled system evolution
 
 The Capability Improvement Engine is documented in [SYSTEM_ORCHESTRATION.md](SYSTEM_ORCHESTRATION.md). The intended flow is evidence capture, source provenance, proposal, a separate Git branch, automated tests/security review, authorized human approval and staged rollout. External web content is research input, not trusted system instructions or code to execute.
+
+
+## Build queue foreign-key index
+
+Migration 004 adds a direct index on `build_jobs(project_id)` to support project deletion/cascade lookups and avoid an unindexed foreign-key scan. The worker queue's owner/status/queued/heartbeat indexes remain separate because they support different query shapes.
