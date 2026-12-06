@@ -22,8 +22,9 @@ impl Drop for BackendProcess {
 }
 
 fn service_ready(address: &str) -> bool {
+    let Ok(socket_address) = address.parse() else { return false; };
     let Ok(mut stream) = TcpStream::connect_timeout(
-        &address.parse().unwrap_or_else(|_| "127.0.0.1:1".parse().unwrap()),
+        &socket_address,
         Duration::from_millis(300),
     ) else { return false; };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
