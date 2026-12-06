@@ -59,6 +59,12 @@ def public_config() -> dict[str, Any]:
     return {
         "provider": provider,
         "provider_label": label,
+        "model_source": (
+            "Hugging Face Inference Providers" if provider == "hf_router"
+            else "Hugging Face GGUF served by local llama.cpp" if provider == "llama_cpp"
+            else "unsupported"
+        ),
+        "model_format": "hosted-provider" if provider == "hf_router" else "GGUF" if provider == "llama_cpp" else None,
         "configured": configured,
         "model": model_for_role("materializer") if valid_provider else None,
         "model_repository": (
