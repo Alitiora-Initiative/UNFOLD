@@ -109,3 +109,22 @@ The system has a documented improvement workflow but does not autonomously edit 
 Migration 005 revokes table, sequence and function privileges from `anon`, `authenticated` and `PUBLIC`, removes public-schema privileges for those roles, and revokes default table/sequence/function grants for future objects created by the application database role. This is intentionally stricter than RLS alone because table-level operations such as TRUNCATE are not row-filtered by RLS.
 
 The browser uses Supabase Auth only. It does not query UNFOLD application tables through PostgREST. The trusted FastAPI/worker connection uses its private server-side PostgreSQL role and owner-scoped application queries. CI tests the revocations and a newly created table's default privileges; the production preflight rejects any remaining direct public table grants.
+
+
+## Phase 4 agent gateway review
+
+- An MCP Streamable HTTP gateway is implemented on a separate feature branch using the official MCP Python SDK v2.
+- The gateway is not mounted unless Supabase Auth and an exact public HTTPS `UNFOLD_MCP_RESOURCE_URL` are configured.
+- MCP requests use the existing Supabase JWT verifier; owner identity is taken only from the verified token subject.
+- Project and mechanic reads are owner-scoped.
+- Source writes are proposal-only; acceptance checks the base version under a row lock and creates an immutable version in the same transaction.
+- Mechanic creation remains a validated, non-executable draft and uses the existing maintainer review workflow.
+- Build tools enqueue the existing isolated offline verifier; they do not provide a raw host shell.
+
+## Phase 4 remaining security gates
+
+- The current MCP access token is a Supabase user session, not a separately revocable agent credential. Use only trusted clients until per-agent scopes, credentials and revocation are delivered.
+- The supplied `agent_id` is a self-reported label, not cryptographic attribution.
+- No GitHub App is installed; MCP agents cannot edit the UNFOLD core repository.
+- No interactive terminal exists yet. Build & Verify remains a bounded offline runner.
+- MCP, Supabase and external agent-client interoperability must be tested against the deployed hostname before enabling public connections.
