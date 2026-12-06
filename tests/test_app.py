@@ -193,3 +193,10 @@ def test_generated_code_project_zip_download(tmp_path, monkeypatch):
     assert downloaded.status_code == 200
     with zipfile.ZipFile(io.BytesIO(downloaded.content)) as archive:
         assert set(archive.namelist()) == {"index.html", "app.js"}
+
+
+def test_upload_picker_includes_vision_image_formats(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    home = client.get("/")
+    assert home.status_code == 200
+    assert '.png,.jpg,.jpeg,.webp' in home.text
