@@ -121,3 +121,12 @@ def test_auth_config_exposes_only_publishable_client_settings(tmp_path, monkeypa
     assert config["supabase_url"] == "https://unfold-test.supabase.co"
     assert config["publishable_key"] == "sb_publishable_public_value"
     assert "sb_secret_should_not_be_exposed" not in str(config)
+
+
+def test_production_cannot_disable_auth_with_auth_required_false(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
+    assert client.get("/api/apps").status_code == 503
