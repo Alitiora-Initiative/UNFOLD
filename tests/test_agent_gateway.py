@@ -54,3 +54,11 @@ def test_configured_mcp_gateway_builds_streamable_http_application(monkeypatch):
     server, asgi_app = built
     assert server.name == "UNFOLD Agent Gateway"
     assert asgi_app is not None
+
+
+def test_hosted_mcp_transport_is_disabled_in_desktop_mode(monkeypatch):
+    monkeypatch.setenv("UNFOLD_DESKTOP_MODE", "1")
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("UNFOLD_MCP_RESOURCE_URL", "https://unfold.example/mcp")
+    assert agent_gateway.build_server() is None
