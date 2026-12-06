@@ -22,7 +22,10 @@ def _valid_scalar(value: Any) -> bool:
     if isinstance(value, bool):
         return True
     if isinstance(value, (int, float)):
-        return math.isfinite(float(value))
+        try:
+            return math.isfinite(float(value))
+        except OverflowError:
+            return False
     return isinstance(value, str) and len(value) <= MAX_EVENT_VALUE_LENGTH
 
 
@@ -71,7 +74,10 @@ def _condition_matches(condition: dict[str, Any], payload: dict[str, Any]) -> bo
         return False
     if not isinstance(actual, (int, float)) or not isinstance(expected, (int, float)):
         return False
-    if not math.isfinite(float(actual)) or not math.isfinite(float(expected)):
+    try:
+        if not math.isfinite(float(actual)) or not math.isfinite(float(expected)):
+            return False
+    except OverflowError:
         return False
     if operator == "greater_than":
         return actual > expected
