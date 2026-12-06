@@ -15,6 +15,11 @@ class SlidingWindowLimiter:
         self._lock = RLock()
         self._max_keys = max_keys
 
+    def reset(self) -> None:
+        """Clear state between isolated test cases or an explicit operator reset."""
+        with self._lock:
+            self._events.clear()
+
     def check(self, key: str, limit: int, window_seconds: int = 60) -> tuple[bool, int]:
         """Return (allowed, retry_after_seconds)."""
         now = monotonic()
