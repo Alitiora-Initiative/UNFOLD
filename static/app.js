@@ -499,6 +499,7 @@ $("materialize-form").addEventListener("submit", createWorkspace);
 $("project-form").addEventListener("submit", createCodeProject);
 $("code-refine-form").addEventListener("submit", refineCodeProject);
 $("preview-project-button").addEventListener("click", previewCodeProject);
+$("delete-project-button").addEventListener("click", deleteCodeProject);
 $("close-project-preview").addEventListener("click", () => {
   $("project-preview-frame").srcdoc = "";
   $("project-preview-panel").classList.add("hidden");
@@ -611,6 +612,27 @@ function createSandboxPreview(record) {
   else output = policy + output;
 
   return "<!doctype html>" + output;
+}
+
+async function deleteCodeProject() {
+  if (!state.currentProject) return;
+  const project = state.currentProject;
+  if (!window.confirm("Delete " + project.name + " and all of its saved versions? This cannot be undone.")) return;
+  const button = $("delete-project-button");
+  button.disabled = true;
+  button.textContent = "Deleting…";
+  try {
+    await api("/api/projects/" + encodeURIComponent(project.id), { method: "DELETE" });
+    state.projects = state.projects.filter((item) => item.id !== project.id);
+    renderSavedProjects();
+    resetWorkspace();
+    toast("Project and its version history were deleted.");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Delete project";
+  }
 }
 
 function previewCodeProject() {
