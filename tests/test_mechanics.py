@@ -80,3 +80,34 @@ def test_invalid_event_envelopes_are_rejected(bad_event):
 
 def test_non_mechanic_manifest_never_produces_intents():
     assert evaluate_mechanic({"kind": "formula"}, event()) == []
+
+
+def test_installed_mechanics_uses_persisted_manifest_envelope(monkeypatch):
+    from app import extensions
+    from app.mechanics import evaluate_installed_mechanics
+
+    package = {
+        "id": "stored-extension",
+        "version": "1.0.0",
+        "kind": "mechanic",
+        "status": "published",
+        "manifest": {
+            "payload": {
+                "trigger": "project.build.completed",
+                "conditions": [
+                    {"field": "status", "operator": "equals", "value": "succeeded"}
+                ],
+                "actions": [
+                    {"type": "notify_owner", "value": "Build passed"}
+                ],
+            }
+        },
+    }
+    monkeypatch.setattr(extensions, "list_installed", lambda owner_id: [package])
+    intents = evaluate_installed_mechanics(
+        "alice", event(status="succeeded")
+    )
+    assert len(intents) == 1
+    assert intents[0]["extension_id"] == "stored-extension"
+    assert intents[0]["extension_version"] == "1.0.0"
+    assert intents[0]["status"] == "pending_review"
