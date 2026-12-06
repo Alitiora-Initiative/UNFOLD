@@ -10,8 +10,8 @@ Audit date: 2026-12-06. This is a source, automated-test and configuration revie
 - Python AST, JSON and TOML static checks; required README and test/verification artifact; obvious placeholder and empty-file detection.
 - Generated code is never executed by FastAPI.
 - Supported static web source projects may be previewed in a restricted iframe with no same-origin privilege and CSP blocking external requests. This is not an OS/container sandbox.
-- Supabase Auth JWT verification, required in production; verified JWT subject is owner_id.
-- Workspace, project, project-version, restore, download and semantic-search queries are owner-scoped.
+- Supabase Auth JWT verification, required in production; verified JWT subject is owner_id. Supports asymmetric JWKS keys and legacy HS256 verification through the Supabase Auth /user endpoint.
+- Workspace, project, project-version, restore, download, delete and semantic-search queries are owner-scoped.
 - Existing SQLite records migrate to owner local without automatic transfer to an account.
 - Email/password, Google OAuth and password reset UI use Supabase JS. Live integration is unverified until a dedicated project and provider credentials are configured.
 - Process-local sliding-window limits protect materialize, code generation, refinement and search. They are per-process only and not a distributed abuse-control system.
