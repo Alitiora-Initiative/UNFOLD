@@ -139,6 +139,9 @@ def build_server() -> tuple[MCPServer, object] | None:
     def submit_mechanic_draft(extension_id: str) -> dict:
         """Submit an owned mechanic draft to the existing maintainer review queue."""
         owner = _owner_id()
+        existing = extensions.get_extension(extension_id, owner)
+        if existing is None or existing.get("kind") != "mechanic":
+            raise LookupError("An owned mechanic draft was not found.")
         result = extensions.submit_extension(extension_id, owner)
         if result is None:
             raise LookupError("An owned draft or rejected mechanic was not found.")
