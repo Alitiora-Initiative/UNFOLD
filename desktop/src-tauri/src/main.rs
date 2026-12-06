@@ -71,7 +71,7 @@ fn backend_path(app: &tauri::App) -> Result<std::path::PathBuf, String> {
 
 fn launch_secret() -> Result<String, Box<dyn std::error::Error>> {
     let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes)?;
+    getrandom::getrandom(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
     let mut output = String::with_capacity(64);
     for byte in bytes {
         use std::fmt::Write as _;
