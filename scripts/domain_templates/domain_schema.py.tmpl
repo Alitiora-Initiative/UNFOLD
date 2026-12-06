@@ -1,0 +1,37 @@
+"""Strict runtime DTO validation for public domain operations."""
+from __future__ import annotations
+import json
+from typing import Any
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .domain_constants import MAX_RECORD_BYTES, MAX_PAGE_SIZE
+class RecordCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=160)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    @model_validator(mode="after")
+    def validate_payload_size(self):
+        try: size = len(json.dumps(self.payload, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+        except (TypeError, ValueError) as exc: raise ValueError("Record payload must be valid JSON data.") from exc
+        if size > MAX_RECORD_BYTES: raise ValueError("Record payload exceeds the configured byte limit.")
+        return self
+class RecordUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    record_id: str = Field(min_length=1, max_length=128)
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    payload: dict[str, Any] | None = None
+    expected_version: int = Field(ge=1)
+    @model_validator(mode="after")
+    def validate_update(self):
+        if self.title is None and self.payload is None: raise ValueError("At least one record field must be changed.")
+        if self.payload is not None:
+            try: size = len(json.dumps(self.payload, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+            except (TypeError, ValueError) as exc: raise ValueError("Record payload must be valid JSON data.") from exc
+            if size > MAX_RECORD_BYTES: raise ValueError("Record payload exceeds the configured byte limit.")
+        return self
+class RecordReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    record_id: str = Field(min_length=1, max_length=128)
+class RecordQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limit: int = Field(default=25, ge=1, le=MAX_PAGE_SIZE)
+    cursor: str | None = Field(default=None, max_length=512)

@@ -1,0 +1,11 @@
+"""Immutable identity and paging contracts for one isolated domain."""
+from dataclasses import dataclass
+@dataclass(frozen=True, slots=True)
+class ActorContext:
+    owner_id: str
+    workspace_id: str
+    is_admin: bool = False
+@dataclass(frozen=True, slots=True)
+class RecordCursor:
+    updated_at: str
+    record_id: str

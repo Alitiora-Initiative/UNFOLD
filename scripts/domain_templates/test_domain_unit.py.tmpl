@@ -1,0 +1,39 @@
+"""Unit tests for a generated domain's pure contracts."""
+import pytest
+from pydantic import ValidationError
+from .domain_policy import authorize_record
+from .domain_schema import RecordCreate, RecordUpdate
+from .domain_state_machine import transition
+from .domain_types import ActorContext
+from .domain_enums import DomainRecordStatus
+from .domain_mapper import decode_cursor, encode_cursor
+from app.core.result import Failure, Success
+
+def test_record_create_rejects_unknown_fields():
+    with pytest.raises(ValidationError):
+        RecordCreate.model_validate({"title": "valid", "unexpected": True})
+
+def test_record_update_requires_a_change():
+    with pytest.raises(ValidationError):
+        RecordUpdate.model_validate({"record_id": "r1", "expected_version": 1})
+
+def test_record_update_accepts_a_bounded_update():
+    result = RecordUpdate.model_validate({"record_id": "r1", "title": "updated", "expected_version": 1})
+    assert result.record_id == "r1"
+
+def test_lifecycle_transition_rejects_illegal_jump():
+    assert isinstance(transition(DomainRecordStatus.DRAFT, DomainRecordStatus.ACTIVE), Success)
+    assert isinstance(transition(DomainRecordStatus.DRAFT, DomainRecordStatus.ARCHIVED), Success)
+    assert isinstance(transition(DomainRecordStatus.ARCHIVED, DomainRecordStatus.DRAFT), Failure)
+
+def test_owner_and_workspace_policy_blocks_cross_tenant_access():
+    actor = ActorContext("owner-a", "workspace-a")
+    assert isinstance(authorize_record(actor, "owner-a", "workspace-a"), Success)
+    assert isinstance(authorize_record(actor, "owner-b", "workspace-a"), Failure)
+    assert isinstance(authorize_record(actor, "owner-a", "workspace-b"), Failure)
+
+def test_cursor_round_trip_and_invalid_cursor():
+    encoded = encode_cursor("2026-01-01T00:00:00+00:00", "record-1")
+    decoded = decode_cursor(encoded)
+    assert isinstance(decoded, Success) and decoded.value[1] == "record-1"
+    assert isinstance(decode_cursor("invalid"), Failure)

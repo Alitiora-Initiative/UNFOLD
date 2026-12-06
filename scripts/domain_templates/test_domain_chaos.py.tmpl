@@ -1,0 +1,23 @@
+"""Failure-path tests for corrupted persistence and unavailable dependencies."""
+from .domain_mapper import map_row
+from .domain_service import DomainService
+from .domain_types import ActorContext
+from app.core.result import Failure, failure
+
+def test_corrupted_database_row_never_escapes_mapper():
+    row = {"id": "one", "owner_id": "owner", "workspace_id": "ws", "title": "record",
+           "payload_json": "{malformed", "status": "draft", "version": 1,
+           "created_at": "now", "updated_at": "now", "deleted_at": None}
+    result = map_row(row)
+    assert isinstance(result, Failure) and result.error.code == "CORRUPT_RECORD"
+
+class FailedRepository:
+    def create(self, _entity): return failure("DATABASE_LOCKED", "The test repository is unavailable.")
+
+class EventBus:
+    def publish(self, _event): return failure("EVENT_UNAVAILABLE", "Event listener is unavailable.")
+
+def test_service_returns_typed_failure_when_persistence_is_unavailable():
+    service = DomainService(FailedRepository(), EventBus())
+    result = service.create({"title": "Test record", "payload": {}}, ActorContext("owner", "workspace"))
+    assert isinstance(result, Failure) and result.error.code == "DATABASE_LOCKED"

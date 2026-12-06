@@ -1,0 +1,12 @@
+"""Lifecycle states and stable machine-readable error codes."""
+from enum import StrEnum
+class DomainRecordStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    ARCHIVED = "archived"
+class DomainErrorCode(StrEnum):
+    INVALID_INPUT = "INVALID_INPUT"
+    NOT_FOUND = "NOT_FOUND"
+    FORBIDDEN = "FORBIDDEN"
+    CONFLICT = "CONFLICT"
+    PERSISTENCE = "PERSISTENCE_ERROR"

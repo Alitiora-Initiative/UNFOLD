@@ -46,7 +46,7 @@ def test_go_snapshot_stages_safely(tmp_path):
         "files": [
             {"path": "go.mod", "content": "module example.com/fixture\\ngo 1.27\\n"},
             {"path": "main.go", "content": "package main\\nfunc main() {}\\n"},
-            {"path": "main_test.go", "content": "package main\\nimport \\"testing\\"\\nfunc TestOK(t *testing.T) {}\\n"},
+            {"path": "main_test.go", "content": 'package main\nimport "testing"\nfunc TestOK(t *testing.T) {}\n'},
         ],
     }
     target = tmp_path / "go-workspace"
