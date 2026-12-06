@@ -195,7 +195,6 @@ def build_server() -> tuple[MCPServer, object] | None:
         allowed_origins=[origin],
     )
     asgi_app = server.streamable_http_app(
-        streamable_http_path="/",
         json_response=True,
         transport_security=security,
     )
