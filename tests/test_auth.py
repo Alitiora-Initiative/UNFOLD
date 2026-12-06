@@ -1,0 +1,123 @@
+import sqlite3
+
+from fastapi.testclient import TestClient
+
+from app import auth, storage
+from app.main import app
+from app.schema import AppBlock, AppDocument
+
+
+def make_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "auth-test.sqlite3")
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
+    return TestClient(app)
+
+
+def sample_document(title="Private workspace"):
+    return AppDocument(
+        title=title,
+        summary="A private owner-isolation fixture.",
+        category="Test fixture",
+        blocks=[AppBlock(kind="paragraph", text="Owner-scoped test content.")],
+    )
+
+
+def test_owner_scoped_storage_hides_other_users_workspaces(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "owners.sqlite3")
+    alice = storage.store_app(sample_document("Alice workspace"), owner_id="alice")
+    storage.store_app(sample_document("Bob workspace"), owner_id="bob")
+
+    assert [row["title"] for row in storage.list_apps("alice")] == ["Alice workspace"]
+    assert storage.get_app(alice["id"], owner_id="bob") is None
+    assert storage.delete_app(alice["id"], owner_id="bob") is False
+    assert storage.get_app(alice["id"], owner_id="alice")["title"] == "Alice workspace"
+
+
+def test_existing_sqlite_database_migrates_to_local_owner(tmp_path, monkeypatch):
+    db_path = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE applications (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                document_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE code_projects (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                stack TEXT NOT NULL,
+                files_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    monkeypatch.setattr(storage, "DB_PATH", db_path)
+
+    assert storage.list_apps("local") == []
+    with sqlite3.connect(db_path) as connection:
+        app_columns = {row[1] for row in connection.execute("PRAGMA table_info(applications)")}
+        project_columns = {row[1] for row in connection.execute("PRAGMA table_info(code_projects)")}
+    assert "owner_id" in app_columns
+    assert "owner_id" in project_columns
+
+
+def test_auth_required_rejects_missing_or_invalid_bearer(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+    monkeypatch.setattr(auth, "verify_access_token", lambda token: (_ for _ in ()).throw(ValueError("invalid")))
+
+    assert client.get("/api/apps").status_code == 401
+    assert client.get("/api/apps", headers={"Authorization": "Basic wrong"}).status_code == 401
+    assert client.get("/api/apps", headers={"Authorization": "Bearer bad-token"}).status_code == 401
+
+
+def test_api_data_isolation_uses_verified_token_subject(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+    monkeypatch.setattr(auth, "verify_access_token", lambda token: {"alice-token": "alice", "bob-token": "bob"}[token])
+    alice_record = storage.store_app(sample_document("Alice private"), owner_id="alice")
+
+    alice_headers = {"Authorization": "Bearer alice-token"}
+    bob_headers = {"Authorization": "Bearer bob-token"}
+    assert client.get("/api/apps", headers=alice_headers).json()["items"][0]["id"] == alice_record["id"]
+    assert client.get("/api/apps", headers=bob_headers).json()["items"] == []
+    assert client.get("/api/apps/" + alice_record["id"], headers=bob_headers).status_code == 404
+    assert client.delete("/api/apps/" + alice_record["id"], headers=bob_headers).status_code == 404
+
+
+def test_production_mode_fails_closed_without_supabase_auth_config(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.delenv("AUTH_REQUIRED", raising=False)
+    monkeypatch.setenv("APP_ENV", "production")
+    assert client.get("/api/apps").status_code == 503
+
+
+def test_auth_config_exposes_only_publishable_client_settings(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("SUPABASE_URL", "https://unfold-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_public_value")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_secret_should_not_be_exposed")
+
+    config = client.get("/api/config").json()["auth"]
+    assert config["required"] is True
+    assert config["configured"] is True
+    assert config["supabase_url"] == "https://unfold-test.supabase.co"
+    assert config["publishable_key"] == "sb_publishable_public_value"
+    assert "sb_secret_should_not_be_exposed" not in str(config)
