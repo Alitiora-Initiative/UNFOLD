@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 
@@ -105,7 +106,7 @@ def _run(args: list[str], cwd: Path) -> None:
 def verify(source: Path) -> int:
     root = source.resolve(strict=True)
     source_files = _safe_source(root)
-    work = Path("/tmp/unfold-project")
+    work = Path(tempfile.gettempdir()) / "unfold-project"
     if work.exists():
         shutil.rmtree(work)
     shutil.copytree(root, work)

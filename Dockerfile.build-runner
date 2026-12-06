@@ -4,7 +4,8 @@ FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    HOME=/tmp
+    HOME=/sandbox-tmp \
+    TMPDIR=/sandbox-tmp
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends nodejs ca-certificates \
