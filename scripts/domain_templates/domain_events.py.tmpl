@@ -1,0 +1,21 @@
+"""Factories and safe telemetry subscriber for domain lifecycle events."""
+import logging
+from app.core.domain_event_bus import DomainEvent
+from app.core.result import Result, failure, success
+from .domain_constants import DOMAIN_SLUG
+from .domain_entity import DomainEntity
+
+_LOGGER = logging.getLogger("unfold.domain-events")
+
+def record_event(action: str, entity: DomainEntity) -> Result[DomainEvent]:
+    if action not in {"created", "updated", "archived"}:
+        return failure("INVALID_EVENT_ACTION", "Unsupported domain lifecycle event.")
+    return DomainEvent.create(f"{DOMAIN_SLUG}.record.{action}", entity.id,
+                              {"record_id": entity.id, "workspace_id": entity.workspace_id,
+                               "version": entity.version, "status": entity.status.value})
+
+def handle_record_event(event: DomainEvent):
+    _LOGGER.info("Domain record lifecycle event", extra={"unfold_fields": {
+        "domain": DOMAIN_SLUG, "event_name": event.name, "aggregate_id": event.aggregate_id,
+        "event_id": event.event_id, "correlation_id": event.correlation_id}})
+    return success(True)

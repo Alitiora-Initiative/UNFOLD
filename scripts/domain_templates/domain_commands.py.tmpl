@@ -1,0 +1,23 @@
+"""Reversible command object for history/undo integrations."""
+from dataclasses import dataclass
+from app.core.result import Failure, Result, failure
+from .domain_schema import RecordCreate
+from .domain_types import ActorContext
+from .domain_service import DomainService
+
+@dataclass(slots=True)
+class CreateRecordCommand:
+    service: DomainService
+    payload: RecordCreate
+    actor: ActorContext
+    record_id: str | None = None
+
+    def execute(self):
+        result = self.service.create(self.payload, self.actor)
+        if not isinstance(result, Failure): self.record_id = result.value.id
+        return result
+
+    def undo(self) -> Result[bool]:
+        if not self.record_id:
+            return failure("COMMAND_NOT_EXECUTED", "The create command has not completed.")
+        return self.service.delete(self.record_id, self.actor)

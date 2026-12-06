@@ -1,0 +1,14 @@
+"""Deterministic record lifecycle transitions."""
+from app.core.result import Result, failure, success
+from .domain_enums import DomainRecordStatus
+
+_TRANSITIONS = {
+    DomainRecordStatus.DRAFT: frozenset({DomainRecordStatus.ACTIVE, DomainRecordStatus.ARCHIVED}),
+    DomainRecordStatus.ACTIVE: frozenset({DomainRecordStatus.ARCHIVED}),
+    DomainRecordStatus.ARCHIVED: frozenset({DomainRecordStatus.ACTIVE}),
+}
+
+def transition(current: DomainRecordStatus, target: DomainRecordStatus) -> Result[DomainRecordStatus]:
+    if target not in _TRANSITIONS.get(current, frozenset()):
+        return failure("ILLEGAL_STATE_TRANSITION", "The requested lifecycle transition is not permitted.")
+    return success(target)
