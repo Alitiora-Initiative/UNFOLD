@@ -12,7 +12,7 @@ import select
 import shutil
 import socket
 import struct
-import subprocess
+import subprocess  # nosec B404 - all invocations use fixed argv without a shell
 import sys  # nosec B404 - worker invokes fixed Docker argv without a shell
 import tempfile
 import time
@@ -100,7 +100,7 @@ CORE_MSG_ERROR = 12
 
 
 def _core_socket_path() -> str:
-    path = os.getenv("UNFOLD_CORE_SOCKET", "/tmp/unfold.sock").strip()
+    path = os.getenv("UNFOLD_CORE_SOCKET", os.path.join(tempfile.gettempdir(), "unfold.sock")).strip()
     if not path or not os.path.isabs(path):
         raise ValueError("UNFOLD_CORE_SOCKET must be an absolute Unix-domain socket path")
     return path
