@@ -39,6 +39,12 @@ from a checkout of the UNFOLD repository:
 bash scripts/build_unfl_terminal_image.sh
 ```
 
+On Windows PowerShell, run:
+
+```powershell
+.\scripts\build_unfl_terminal_image.ps1
+```
+
 The script builds `unfl-terminal:1` and checks that the expected toolchains
 are present. The desktop app starts containers with `--pull=never`; it does
 not download or replace the runtime image when a user clicks Start.
