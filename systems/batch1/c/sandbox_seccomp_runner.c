@@ -158,23 +158,40 @@ static int run_isolated(const char *rootfs, char **command) {
     if (WIFSIGNALED(child_status)) return 128 + WTERMSIG(child_status);
     return 70;
 }
-static int self_test_filter(void) {
+static void trigger_network_syscall(void) {
+    (void)socket(AF_INET, SOCK_STREAM, 0);
+}
+
+static void trigger_process_creation(void) {
+    (void)fork();
+}
+
+static int expect_seccomp_kill(void (*operation)(void)) {
     pid_t child = fork();
-    if (child < 0) return 70;
+    if (child < 0) return -1;
     if (child == 0) {
         if (unfold_install_job_filter() != 0) _exit(72);
-        (void)socket(AF_INET, SOCK_STREAM, 0);
+        operation();
         _exit(0);
     }
     int status = 0;
-    if (waitpid(child, &status, 0) < 0) return 70;
-    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS) {
-        puts("seccomp network syscall denial passed");
-        return 0;
-    }
-    fprintf(stderr, "seccomp self-test failed: child status=%d\n", status);
-    return 1;
+    if (waitpid(child, &status, 0) < 0) return -1;
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS ? 1 : 0;
 }
+
+static int self_test_filter(void) {
+    if (expect_seccomp_kill(trigger_network_syscall) != 1) {
+        fprintf(stderr, "seccomp network syscall was not killed\\n");
+        return 1;
+    }
+    if (expect_seccomp_kill(trigger_process_creation) != 1) {
+        fprintf(stderr, "seccomp process creation was not killed\\n");
+        return 1;
+    }
+    puts("seccomp network and process-creation deny checks passed");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--self-test-seccomp") == 0) return self_test_filter();
     if (argc < 5 || strcmp(argv[1], "--rootfs") != 0 || strcmp(argv[3], "--") != 0) {
