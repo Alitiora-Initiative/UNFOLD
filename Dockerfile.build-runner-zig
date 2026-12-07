@@ -10,7 +10,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HOME=/sandbox-tmp \
     TMPDIR=/build-tmp
 
-RUN apt-get update \
+RUN mkdir -p /build-tmp /sandbox-tmp \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl xz-utils python3 libc6-dev \
     && rm -rf /var/lib/apt/lists/* \
     && curl --fail --location --proto '=https' --tlsv1.2 \
