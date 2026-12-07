@@ -74,3 +74,22 @@ A green test suite is necessary but not sufficient. No automatic merge to protec
 The current UNFOLD Build & Verify worker already runs bounded offline checks in isolated containers. It is not an interactive terminal. The PTY/WebSocket broker, session persistence, Ubuntu terminal image, browser terminal UI, GitHub App integration, per-agent credentials and automated contribution orchestrator are not yet implemented.
 
 The terminal may be enabled for public users only after isolation tests, cross-tenant tests, resource exhaustion tests, container escape review, session cancellation tests, backup/version recovery and independent security review pass.
+
+## Phase 7 — offline crypto toolchains
+
+The Build & Verify worker has separate operator-owned images for Rust,
+TypeScript and Solidity. This expands the language toolchains available to
+projects without turning the worker into an interactive shell. Containers
+remain unprivileged, network-disabled, read-only at the root and bounded by
+resource/time/output limits.
+
+The Solidity profile runs local Forge tests with a hash-verified solc and
+Foundry release. Rust uses Cargo offline/locked with no third-party crates;
+TypeScript uses a pinned compiler and no downloaded project packages. These
+profiles do not expose a host terminal, external RPC, deployment, wallets or
+private keys. See docs/PHASE_7_CRYPTO_TOOLCHAINS.md.
+
+The interactive Ubuntu PTY/WebSocket terminal described above remains a
+separate delivery phase and is not represented as complete by these build
+containers.
+
