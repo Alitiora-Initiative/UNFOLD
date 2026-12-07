@@ -232,7 +232,7 @@ def public_capabilities() -> dict:
             "endpoint": "/mcp/",
             "enabled_when": ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "UNFOLD_MCP_RESOURCE_URL"],
             "write_policy": "agent source writes are proposals; owner approval creates a new immutable project version",
-            "terminal": "interactive Ubuntu terminal is not yet available; use isolated Build & Verify jobs",
+            "terminal": "UNFL Terminal is available in desktop builds when Docker Engine/Desktop is installed and the trusted Ubuntu image is built; browser deployments cannot start a local shell",
         },
         "orchestration": {
             "build": "validate snapshot -> choose trusted profile -> run isolated checks -> record owner-scoped result",
