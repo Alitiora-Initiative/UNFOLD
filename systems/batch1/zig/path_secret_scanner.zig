@@ -40,14 +40,14 @@ fn validTokenByte(byte: u8, uppercase_only: bool) bool {
 }
 
 pub fn scanSecrets(allocator: std.mem.Allocator, input: []const u8) ![]Finding {
-    var findings: std.ArrayList(Finding) = .{};
-    errdefer findings.deinit(allocator);
+    var findings = std.ArrayList(Finding).init(allocator);
+    errdefer findings.deinit();
     var index: usize = 0;
     while (index < input.len) {
         var matched = false;
         for (pem_markers) |marker| {
             if (std.mem.startsWith(u8, input[index..], marker)) {
-                try findings.append(allocator, .{
+                try findings.append( .{
                     .label = "pem-private-key",
                     .start = index,
                     .end = index + marker.len,
@@ -65,7 +65,7 @@ pub fn scanSecrets(allocator: std.mem.Allocator, input: []const u8) ![]Finding {
             var end = suffix_start;
             while (end < input.len and validTokenByte(input[end], pattern.uppercase_only)) : (end += 1) {}
             if (end - suffix_start >= pattern.minimum) {
-                try findings.append(allocator, .{
+                try findings.append( .{
                     .label = pattern.label,
                     .start = index,
                     .end = end,
@@ -77,7 +77,7 @@ pub fn scanSecrets(allocator: std.mem.Allocator, input: []const u8) ![]Finding {
         }
         if (!matched) index += 1;
     }
-    return findings.toOwnedSlice(allocator);
+    return findings.toOwnedSlice();
 }
 
 test "secret state machine detects provider credentials without printing values" {
