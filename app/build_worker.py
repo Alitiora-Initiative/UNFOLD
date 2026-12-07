@@ -10,9 +10,14 @@ import os
 from pathlib import Path
 import select
 import shutil
-import subprocess  # nosec B404 - worker invokes fixed Docker argv without a shell
+import socket
+import struct
+import subprocess
+import sys  # nosec B404 - worker invokes fixed Docker argv without a shell
 import tempfile
 import time
+import msgpack
+import zlib
 from uuid import uuid4
 
 from app import build_jobs, capabilities, database
@@ -84,13 +89,336 @@ def _remove_previous_attempt(container_name: str) -> None:
         pass
 
 
+CORE_MAGIC = 0x554E464C
+CORE_VERSION = 1
+CORE_HEADER = struct.Struct("!IBHII")
+CORE_MAX_PAYLOAD = 16 * 1024 * 1024
+CORE_MSG_PING = 1
+CORE_MSG_SANDBOX_EXEC = 2
+CORE_MSG_CANCEL = 13
+CORE_MSG_ERROR = 12
+
+
+def _core_socket_path() -> str:
+    path = os.getenv("UNFOLD_CORE_SOCKET", "/tmp/unfold.sock").strip()
+    if not path or not os.path.isabs(path):
+        raise ValueError("UNFOLD_CORE_SOCKET must be an absolute Unix-domain socket path")
+    return path
+
+
+def _core_frame(message_type: int, payload: dict) -> bytes:
+    packed = msgpack.packb(payload, use_bin_type=True, strict_types=True)
+    if len(packed) > CORE_MAX_PAYLOAD:
+        raise ValueError("UNFOLD core IPC payload exceeds 16 MiB")
+    checksum = zlib.crc32(packed) & 0xFFFFFFFF
+    return CORE_HEADER.pack(CORE_MAGIC, CORE_VERSION, message_type, len(packed), checksum) + packed
+
+
+def _core_recv_exact(stream: socket.socket, count: int, on_timeout=None) -> bytes:
+    output = bytearray()
+    while len(output) < count:
+        try:
+            chunk = stream.recv(count - len(output))
+        except socket.timeout:
+            if on_timeout is not None:
+                on_timeout()
+            continue
+        except InterruptedError:
+            continue
+        if not chunk:
+            raise ConnectionError("UNFOLD core daemon closed an incomplete IPC frame")
+        output.extend(chunk)
+    return bytes(output)
+
+
+def _core_recv_frame(stream: socket.socket, on_timeout=None) -> tuple[int, dict]:
+    header = _core_recv_exact(stream, CORE_HEADER.size, on_timeout)
+    magic, version, message_type, payload_length, expected_crc = CORE_HEADER.unpack(header)
+    if magic != CORE_MAGIC or version != CORE_VERSION:
+        raise ValueError("UNFOLD core daemon returned an invalid protocol header")
+    if payload_length > CORE_MAX_PAYLOAD:
+        raise ValueError("UNFOLD core daemon declared an oversized IPC payload")
+    payload = _core_recv_exact(stream, payload_length, on_timeout)
+    if (zlib.crc32(payload) & 0xFFFFFFFF) != expected_crc:
+        raise ValueError("UNFOLD core daemon response CRC-32 did not match")
+    value = msgpack.unpackb(payload, raw=False, strict_map_key=False)
+    if not isinstance(value, dict):
+        raise ValueError("UNFOLD core daemon response must be a MessagePack map")
+    return message_type, value
+
+
+def _core_send_cancel(request_id: str) -> None:
+    path = _core_socket_path()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(5.0)
+        stream.connect(path)
+        stream.sendall(_core_frame(CORE_MSG_CANCEL, {"request_id": request_id}))
+        message_type, response = _core_recv_frame(stream)
+        if message_type == CORE_MSG_ERROR:
+            raise RuntimeError("UNFOLD core daemon rejected cancellation: " + str(response))
+        if not response:
+            raise RuntimeError("UNFOLD core daemon returned an empty cancellation response")
+
+
+def _core_daemon_ping() -> None:
+    path = _core_socket_path()
+    nonce = f"worker-{os.getpid()}-{time.time_ns()}"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(5.0)
+        stream.connect(path)
+        stream.sendall(_core_frame(CORE_MSG_PING, {"nonce": nonce}))
+        message_type, response = _core_recv_frame(stream)
+    if message_type != CORE_MSG_PING or response.get("nonce") != nonce:
+        raise RuntimeError("UNFOLD core daemon ping did not return the matching nonce")
+
+
+def _core_runner_executable(profile: str) -> str:
+    if profile == "default":
+        return "/usr/local/bin/python"
+    return "/usr/bin/python3"
+
+
+def run_core_daemon_isolated(
+    job: dict,
+    worker_id: str,
+    *,
+    heartbeat_interval: float = 10.0,
+) -> dict:
+    """Execute a trusted runner image's Python verifier in the local isolated core daemon."""
+    started = time.monotonic()
+    request_id = f"build-{str(job['id'])}-{uuid4().hex}"
+    try:
+        snapshot = json.loads(job["source_json"])
+        source_paths = [
+            item.get("path", "")
+            for item in snapshot.get("files", [])
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        ]
+        profile = capabilities.detect_runner_profile(source_paths)
+        if profile not in capabilities.RUNNER_PROFILES:
+            raise ValueError("runner profile is not registered")
+        socket_path = _core_socket_path()
+    except (KeyError, TypeError, ValueError) as exc:
+        return {
+            "status": "failed", "exit_code": None, "duration_ms": 0,
+            "logs": "The saved snapshot, registered runner profile or core IPC configuration is invalid.",
+            "error_code": "core_profile_invalid",
+        }
+
+    timeout_defaults = {"default": 90, "native": 90, "go": 90, "dotnet": 180, "rust": 180, "typescript": 180, "solidity": 180}
+    try:
+        timeout_seconds = int(os.getenv("UNFOLD_BUILD_TIMEOUT_SECONDS", str(timeout_defaults[profile])))
+    except ValueError:
+        timeout_seconds = timeout_defaults[profile]
+    timeout_seconds = max(10, min(timeout_seconds, 180))
+    heavy_profile = profile in {"dotnet", "rust", "solidity"}
+    typescript_profile = profile == "typescript"
+    memory_bytes = 1024 * 1024 * 1024 if heavy_profile else 768 * 1024 * 1024 if typescript_profile else 512 * 1024 * 1024
+    process_limit = 128 if heavy_profile else 96 if typescript_profile else 64
+    file_limit = 1024 if heavy_profile else 256 if typescript_profile else 64
+    build_tmp_size = "512m" if heavy_profile else "256m" if typescript_profile else "128m"
+    runtime_path = {
+        "go": "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
+        "rust": "/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin",
+        "dotnet": "/usr/share/dotnet:/usr/local/bin:/usr/bin:/bin",
+        "default": "/usr/local/bin:/usr/bin:/bin",
+        "native": "/usr/local/bin:/usr/bin:/bin",
+        "typescript": "/usr/local/bin:/usr/bin:/bin",
+        "solidity": "/usr/local/bin:/usr/bin:/bin",
+    }[profile]
+
+    if sys.platform != "linux":
+        return {
+            "status": "failed", "exit_code": None, "duration_ms": 0,
+            "logs": "The rootfs/cgroup core-daemon worker backend is supported only on its dedicated Linux execution host.",
+            "error_code": "core_backend_platform_unsupported",
+        }
+
+    logs = bytearray()
+    stream = None
+    output_limit_hit = False
+    cancellation_state = {"cancelled": False, "lease_lost": False, "database_unavailable": False}
+    last_heartbeat = time.monotonic()
+    last_cancel_check = 0.0
+    cancel_sent = False
+    error_code = None
+
+    def poll_worker_state() -> None:
+        nonlocal last_heartbeat, last_cancel_check, cancel_sent, error_code
+        now = time.monotonic()
+        if now - last_heartbeat >= heartbeat_interval:
+            if not build_jobs.heartbeat_job(job["id"], worker_id):
+                cancellation_state["lease_lost"] = True
+                error_code = "worker_lease_lost"
+            last_heartbeat = now
+        if now - last_cancel_check >= 2.0:
+            last_cancel_check = now
+            try:
+                if build_jobs.cancellation_requested(job["id"], worker_id):
+                    cancellation_state["cancelled"] = True
+                    error_code = "cancelled"
+            except Exception:
+                cancellation_state["database_unavailable"] = True
+                error_code = "worker_database_unavailable"
+        must_cancel = any(cancellation_state.values()) or time.monotonic() - started >= timeout_seconds
+        if must_cancel and not cancel_sent:
+            cancel_sent = True
+            if time.monotonic() - started >= timeout_seconds:
+                cancellation_state["timed_out"] = True
+                error_code = "time_limit"
+            try:
+                _core_send_cancel(request_id)
+            except (OSError, ValueError, RuntimeError) as exc:
+                cancellation_state["cancel_failed"] = True
+                if error_code is None:
+                    error_code = "core_cancel_failed"
+                logs.extend(f"\nCore cancellation request failed: {exc.__class__.__name__}".encode())
+
+    with tempfile.TemporaryDirectory(prefix="unfold-build-core-") as temp:
+        workspace = Path(temp).resolve()
+        try:
+            _stage_snapshot(job["source_json"], workspace)
+            workspace.chmod(0o755)
+            for staged_path in workspace.rglob("*"):
+                staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
+            request = {
+                "request_id": request_id,
+                "runner_profile": profile,
+                "workspace": str(workspace),
+                "executable": _core_runner_executable(profile),
+                "arguments": ["/opt/unfold-runner.py"],
+                "environment": {
+                    "PATH": runtime_path,
+                    "HOME": "/sandbox-tmp",
+                    "TMPDIR": "/build-tmp",
+                    "TEMP": "/build-tmp",
+                    "LANG": "C",
+                    "LC_ALL": "C",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "PYTHONUNBUFFERED": "1",
+                    "UNFOLD_RUNNER_PROFILE": profile,
+                    "CARGO_HOME": "/build-tmp/cargo-home",
+                    "RUSTUP_HOME": "/usr/local/rustup",
+                    "RUSTUP_TOOLCHAIN": "1.100.1",
+                    "CARGO_NET_OFFLINE": "true",
+                    "CARGO_INCREMENTAL": "0",
+                    "CARGO_TARGET_DIR": "/build-tmp/cargo-target",
+                    "NPM_CONFIG_OFFLINE": "true",
+                    "FOUNDRY_OFFLINE": "true",
+                    "FOUNDRY_SOLC": "/usr/local/bin/solc",
+                    "GOPROXY": "off",
+                    "GOSUMDB": "off",
+                    "GOTOOLCHAIN": "local",
+                    "GOWORK": "off",
+                    "GOFLAGS": "-mod=readonly",
+                    "GOCACHE": "/build-tmp/go-cache",
+                    "GOMODCACHE": "/build-tmp/go-mod",
+                    "DOTNET_CLI_HOME": "/sandbox-tmp/dotnet",
+                    "DOTNET_NOLOGO": "1",
+                    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+                    "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
+                    "NUGET_PACKAGES": "/build-tmp/nuget-packages",
+                    "NUGET_XMLDOC_MODE": "skip",
+                    "NODE_OPTIONS": "--max-old-space-size=128",
+                },
+                "limits": {
+                    "timeout_ms": timeout_seconds * 1000,
+                    "cpu_seconds": timeout_seconds,
+                    "memory_bytes": memory_bytes,
+                    "max_processes": process_limit,
+                    "max_open_files": file_limit,
+                    "max_output_bytes": MAX_CONTAINER_OUTPUT_BYTES,
+                },
+            }
+            stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            stream.settimeout(0.5)
+            stream.connect(socket_path)
+            stream.sendall(_core_frame(CORE_MSG_SANDBOX_EXEC, request))
+            message_type, response = _core_recv_frame(stream, poll_worker_state)
+            stream.close()
+        except (OSError, ValueError, TypeError, RuntimeError, ConnectionError) as exc:
+            if stream is not None:
+                stream.close()
+            return {
+                "status": "failed",
+                "exit_code": None,
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "logs": "Core-daemon execution failed closed: " + exc.__class__.__name__ + ": " + str(exc),
+                "error_code": "core_execution_failed",
+            }
+
+    if message_type == CORE_MSG_ERROR:
+        return {
+            "status": "failed", "exit_code": None,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "logs": "Core-daemon rejected Build & Verify request: " + str(response),
+            "error_code": "core_execution_rejected",
+        }
+    if message_type != CORE_MSG_SANDBOX_EXEC or response.get("result") != "sandbox_execution":
+        return {
+            "status": "failed", "exit_code": None,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "logs": "Core-daemon returned an unexpected execution response.",
+            "error_code": "core_response_invalid",
+        }
+
+    stdout = response.get("stdout", "")
+    stderr = response.get("stderr", "")
+    if not isinstance(stdout, str):
+        stdout = str(stdout)
+    if not isinstance(stderr, str):
+        stderr = str(stderr)
+    combined = (stdout + ("\n" if stdout and stderr else "") + stderr).encode("utf-8", errors="replace")
+    truncated = bool(response.get("output_truncated", False)) or len(combined) > MAX_CONTAINER_OUTPUT_BYTES
+    if truncated:
+        output_limit_hit = True
+        error_code = "output_limit"
+    logs.extend(combined[:MAX_STORED_LOG_CHARS])
+    exit_code = response.get("exit_code")
+    timed_out = bool(response.get("timed_out", False)) or bool(cancellation_state.get("timed_out"))
+    cancelled = cancellation_state["cancelled"] or cancellation_state["lease_lost"] or cancellation_state["database_unavailable"]
+    if cancelled:
+        status = "cancelled"
+    elif timed_out:
+        status = "timed_out"
+        error_code = "time_limit"
+    elif output_limit_hit or cancellation_state.get("cancel_failed"):
+        status = "failed"
+        if cancellation_state.get("cancel_failed") and error_code is None:
+            error_code = "core_cancel_failed"
+    elif exit_code == 0:
+        status = "succeeded"
+    else:
+        status = "failed"
+    if response.get("signal") is not None and error_code is None:
+        error_code = "sandbox_signal"
+    if response.get("output_truncated"):
+        logs.extend(b"\nSandbox output was truncated at the configured capture limit.")
+    return {
+        "status": status,
+        "exit_code": exit_code if isinstance(exit_code, int) else None,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+        "logs": ("Runner profile: " + profile + "\n" + logs.decode("utf-8", errors="replace"))[-MAX_STORED_LOG_CHARS:],
+        "error_code": error_code,
+    }
+
+
 def run_isolated(
     job: dict,
     worker_id: str,
     *,
     heartbeat_interval: float = 10.0,
 ) -> dict:
-    """Run the fixed verifier command with strict Docker isolation flags."""
+    """Run the fixed verifier command with the explicitly configured isolated backend."""
+    backend = os.getenv("UNFOLD_BUILD_EXECUTION_BACKEND", "docker").strip().lower()
+    if backend == "core-daemon":
+        return run_core_daemon_isolated(job, worker_id, heartbeat_interval=heartbeat_interval)
+    if backend != "docker":
+        return {
+            "status": "failed", "exit_code": None, "duration_ms": 0,
+            "logs": "UNFOLD_BUILD_EXECUTION_BACKEND must be docker or core-daemon.",
+            "error_code": "execution_backend_invalid",
+        }
     started = time.monotonic()
     job_suffix = "".join(ch for ch in str(job["id"]) if ch.isalnum())[:32]
     container_name = "unfold-build-" + job_suffix
@@ -291,17 +619,24 @@ def run_worker(*, once: bool = False, poll_interval: float = 2.0) -> None:
     database.validate_configuration()
     if not database.is_postgres_configured():
         raise RuntimeError("Set DATABASE_URL to PostgreSQL before starting a Build & Verify worker.")
-    # Fail before polling if the worker cannot reach the Docker daemon.
-    docker_bin = _docker_path()
-    if not docker_bin:
-        raise RuntimeError("Docker executable was not found on the worker PATH.")
-    subprocess.run(  # nosec B603 - fixed Docker health-check argv, no shell
-        [docker_bin, "info"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        timeout=10,
-        check=True,
-    )
+    backend = os.getenv("UNFOLD_BUILD_EXECUTION_BACKEND", "docker").strip().lower()
+    if backend == "core-daemon":
+        if sys.platform != "linux":
+            raise RuntimeError("The core-daemon Build & Verify backend requires its dedicated Linux execution host.")
+        _core_daemon_ping()
+    elif backend == "docker":
+        docker_bin = _docker_path()
+        if not docker_bin:
+            raise RuntimeError("Docker executable was not found on the worker PATH.")
+        subprocess.run(  # nosec B603 - fixed Docker health-check argv, no shell
+            [docker_bin, "info"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=10,
+            check=True,
+        )
+    else:
+        raise RuntimeError("UNFOLD_BUILD_EXECUTION_BACKEND must be docker or core-daemon.")
     worker_id = f"{os.uname().nodename[:40]}-{uuid4().hex[:12]}"
     print("UNFOLD Build & Verify worker started.", flush=True)
     while True:

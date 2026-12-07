@@ -16,6 +16,10 @@ path = "src/bin/unfold_core_daemon.rs"
 name = "unfold-sandbox-exec"
 path = "src/bin/unfold_sandbox_exec.rs"
 
+[[bin]]
+name = "unfold-corectl"
+path = "src/bin/unfold_corectl.rs"
+
 [dependencies]
 axum = { version = "=0.7.9", features = ["http1", "tokio"] }
 jsonwebtoken = "=9.3.0"

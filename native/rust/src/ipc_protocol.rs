@@ -166,7 +166,7 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, frame: &Frame) -
 
 #[cfg(unix)]
 pub async fn bind_unix(path: &std::path::Path) -> io::Result<tokio::net::UnixListener> {
-    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -174,6 +174,9 @@ pub async fn bind_unix(path: &std::path::Path) -> io::Result<tokio::net::UnixLis
         Ok(metadata) => {
             if !metadata.file_type().is_socket() {
                 return Err(io::Error::new(io::ErrorKind::AlreadyExists, "IPC path exists and is not a socket"));
+            }
+            if metadata.uid() != unsafe { libc::geteuid() } {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing to replace a Unix socket owned by another user"));
             }
             tokio::fs::remove_file(path).await?;
         }
@@ -194,13 +197,30 @@ pub async fn connect_unix(path: &std::path::Path) -> io::Result<tokio::net::Unix
 pub fn create_named_pipe(name: &std::ffi::OsStr, first_instance: bool) -> io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
     tokio::net::windows::named_pipe::ServerOptions::new()
         .first_pipe_instance(first_instance)
-        .pipe_mode(tokio::net::windows::named_pipe::PipeMode::Byte)
+        .reject_remote_clients(true)
         .create(name)
+}
+
+#[cfg(windows)]
+pub fn connect_named_pipe(name: &std::ffi::OsStr) -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    tokio::net::windows::named_pipe::ClientOptions::new().open(name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stream_reader_and_writer_handle_partial_transport_chunks() {
+        let (mut left, mut right) = tokio::io::duplex(7);
+        let sent = Frame::new(MessageType::ShellExecute, b"structured-pipeline".to_vec()).expect("frame");
+        let sender = tokio::spawn(async move {
+            write_frame(&mut left, &sent).await.expect("write frame");
+        });
+        let received = read_frame(&mut right).await.expect("read frame");
+        sender.await.expect("sender task");
+        assert_eq!(received, Frame::new(MessageType::ShellExecute, b"structured-pipeline".to_vec()).expect("frame"));
+    }
 
     #[test]
     fn crc_matches_ieee_reference_vectors() {

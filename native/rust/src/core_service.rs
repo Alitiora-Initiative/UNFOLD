@@ -375,7 +375,7 @@ where
                         let exit = PtyExit {
                             exit_code: status.exit_code(),
                             success: status.success(),
-                            status: status.to_string(),
+                            status: format!("{status:?}"),
                         };
                         let exit_frame = encode_message(MessageType::PtyExit, &exit)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -404,7 +404,7 @@ where
                         let exit = PtyExit {
                             exit_code: status.exit_code(),
                             success: status.success(),
-                            status: status.to_string(),
+                            status: format!("{status:?}"),
                         };
                         let frame = encode_message(MessageType::PtyExit, &exit)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;

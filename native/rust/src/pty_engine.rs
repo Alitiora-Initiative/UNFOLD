@@ -64,7 +64,20 @@ impl PtySession {
         command.env("PATH", if cfg!(windows) { r"C:\Windows\System32;C:\Windows" } else { "/usr/local/bin:/usr/bin:/bin" });
         command.env("HOME", &request.workspace);
         command.env("UNFOLD_PTY_SESSION", "1");
-        for key in ["UNFOLD_SANDBOX_ROOTFS", "UNFOLD_CGROUP_ROOT", "UNFOLD_SANDBOX_UID", "UNFOLD_SANDBOX_GID"] {
+        for key in [
+            "UNFOLD_SANDBOX_ROOTFS",
+            "UNFOLD_SANDBOX_ROOTFS_DEFAULT",
+            "UNFOLD_SANDBOX_ROOTFS_NATIVE",
+            "UNFOLD_SANDBOX_ROOTFS_GO",
+            "UNFOLD_SANDBOX_ROOTFS_DOTNET",
+            "UNFOLD_SANDBOX_ROOTFS_RUST",
+            "UNFOLD_SANDBOX_ROOTFS_TYPESCRIPT",
+            "UNFOLD_SANDBOX_ROOTFS_SOLIDITY",
+            "UNFOLD_CGROUP_ROOT",
+            "UNFOLD_SANDBOX_UID",
+            "UNFOLD_SANDBOX_GID",
+            "UNFOLD_REQUIRE_CGROUP_V2",
+        ] {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);
             }

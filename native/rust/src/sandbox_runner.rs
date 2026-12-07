@@ -258,7 +258,7 @@ fn valid_environment_key(key: &str) -> bool {
             | "DOTNET_CLI_HOME" | "DOTNET_NOLOGO" | "DOTNET_CLI_TELEMETRY_OPTOUT"
             | "DOTNET_SKIP_FIRST_TIME_EXPERIENCE" | "NUGET_PACKAGES" | "NUGET_XMLDOC_MODE"
             | "PYTHONDONTWRITEBYTECODE" | "PYTHONUNBUFFERED" | "NODE_OPTIONS"
-            | "UNFOLD_RUNNER_PROFILE" | "FOUNDRY_SOLC"
+            | "UNFOLD_RUNNER_PROFILE" | "FOUNDRY_SOLC" | "RUSTUP_HOME" | "RUSTUP_TOOLCHAIN"
     )
 }
 
@@ -775,7 +775,7 @@ fn run_macos(
     drop(profile_file);
 
     let mut command = Command::new("/usr/bin/sandbox-exec");
-    command.arg("-f").arg(&profile_path).arg("--")
+    command.arg("-f").arg(&profile_path)
         .arg(&request.executable).args(&request.arguments)
         .current_dir(&workspace);
     apply_environment(&mut command, &request, &temp);
