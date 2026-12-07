@@ -44,12 +44,32 @@ async def _embed(texts: list[str], model: str | None = None) -> list[list[float]
         )
     if response.status_code >= 400:
         raise RuntimeError("Hugging Face embedding provider returned HTTP " + str(response.status_code))
-    data = response.json().get("data")
+    body = response.json()
+    data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, list) or len(data) != len(texts):
         raise RuntimeError("Hugging Face returned an incomplete embedding response.")
-    ordered = sorted(data, key=lambda item: item.get("index", 0))
-    vectors = [item.get("embedding") for item in ordered]
-    if any(not isinstance(vector, list) or not vector for vector in vectors):
+    if any(
+        not isinstance(item, dict)
+        or type(item.get("index")) is not int
+        or not isinstance(item.get("embedding"), list)
+        for item in data
+    ):
+        raise RuntimeError("Hugging Face returned malformed embedding records.")
+    ordered = sorted(data, key=lambda item: item["index"])
+    if [item["index"] for item in ordered] != list(range(len(texts))):
+        raise RuntimeError("Hugging Face returned duplicate or missing embedding indexes.")
+    vectors = [item["embedding"] for item in ordered]
+    dimensions = len(vectors[0]) if vectors else 0
+    if dimensions == 0 or any(
+        len(vector) != dimensions
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            for value in vector
+        )
+        for vector in vectors
+    ):
         raise RuntimeError("Hugging Face returned an invalid embedding vector.")
     return vectors
 
