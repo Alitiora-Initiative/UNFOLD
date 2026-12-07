@@ -128,45 +128,41 @@ def _check_manifest(root: Path) -> None:
 
 
 def _detect_profile(root: Path) -> str:
+    """Select one fixed profile and reject ambiguous mixed-language snapshots."""
     forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
-    if forced in {"default", "native", "dotnet", "go", "rust", "typescript", "solidity"}:
-        return forced
-    if forced != "auto":
+    allowed = {"auto", "default", "native", "dotnet", "go", "rust", "typescript", "solidity"}
+    if forced not in allowed:
         raise ValueError("Unsupported runner profile configuration.")
+
     files = [path for path in root.rglob("*") if path.is_file()]
     names = {path.name.lower() for path in files}
     suffixes = {path.suffix.lower() for path in files}
+    candidates = set()
     if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
-        return "dotnet"
+        candidates.add("dotnet")
     if "foundry.toml" in names or ".sol" in suffixes:
-        return "solidity"
+        candidates.add("solidity")
     if "cargo.toml" in names or ".rs" in suffixes:
-        return "rust"
+        candidates.add("rust")
     if "tsconfig.json" in names or ".ts" in suffixes:
-        return "typescript"
+        candidates.add("typescript")
     if "go.mod" in names or ".go" in suffixes:
-        return "go"
+        candidates.add("go")
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
         {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
     ):
-        return "native"
-    return "default"
-
-
-def _reject_unverified_sources(work: Path) -> None:
-    """Fail closed for accepted structured source files without a reviewed verifier."""
-    unsupported = sorted(
-        path.relative_to(work).as_posix()
-        for path in work.rglob("*")
-        if path.is_file() and path.suffix.lower() in {".sql", ".yaml", ".yml"}
-    )
-    if unsupported:
-        names = ", ".join(unsupported[:8])
-        more = " (and additional files)" if len(unsupported) > 8 else ""
+        candidates.add("native")
+    if len(candidates) > 1:
         raise ValueError(
-            "No reviewed Build & Verify analyzer is provisioned for these source/config files: "
-            + names + more + ". The job was not reported as successful."
+            "This build snapshot contains multiple language toolchain families. "
+            "Run one isolated Build & Verify job per language family."
         )
+    detected = next(iter(candidates), "default")
+    if forced != "auto" and forced != detected:
+        raise ValueError(
+            "The requested trusted runner profile does not match the source snapshot."
+        )
+    return detected
 
 
 def _verify_default(work: Path) -> int:
