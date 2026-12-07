@@ -24,7 +24,6 @@ unsafe extern "C" {
     fn epoll_wait(epoll_fd: i32, events: *mut EpollEvent, max_events: i32, timeout: i32) -> i32;
     fn close(fd: i32) -> i32;
 }
-
 struct Request {
     method: String,
     target: String,
