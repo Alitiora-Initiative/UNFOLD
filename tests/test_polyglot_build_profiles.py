@@ -86,18 +86,18 @@ def test_crypto_snapshot_files_stage_safely(tmp_path):
         "summary": "Rust, TypeScript and Solidity sample files",
         "stack": "Crypto",
         "files": [
-            {"path": "Cargo.toml", "content": '[package]\\nname = "crypto-fixture"\\nversion = "0.1.0"\\nedition = "2024"\\n'},
-            {"path": "Cargo.lock", "content": 'version = 4\\n'},
-            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\\n"},
-            {"path": "foundry.toml", "content": '[profile.default]\\nsolc_version = "0.8.39"\\n'},
-            {"path": "src/CryptoHarness.sol", "content": "pragma solidity 0.8.39;\\n"},
-            {"path": "src/crypto.ts", "content": 'export const ready: boolean = true;\\n'},
+            {"path": "Cargo.toml", "content": '[package]\nname = "crypto-fixture"\nversion = "0.1.0"\nedition = "2024"\n'},
+            {"path": "Cargo.lock", "content": 'version = 4\n'},
+            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\n"},
+            {"path": "foundry.toml", "content": '[profile.default]\nsolc_version = "0.8.39"\n'},
+            {"path": "src/CryptoHarness.sol", "content": "pragma solidity 0.8.39;\n"},
+            {"path": "src/crypto.ts", "content": 'export const ready: boolean = true;\n'},
         ],
     }
     target = tmp_path / "crypto-workspace"
     target.mkdir()
     _stage_snapshot(json.dumps(snapshot), target)
-    assert (target / "Cargo.lock").read_text(encoding="utf-8") == "version = 4\\n"
+    assert (target / "Cargo.lock").read_text(encoding="utf-8") == "version = 4\n"
     assert "pub fn ready" in (target / "src/lib.rs").read_text(encoding="utf-8")
     assert "pragma solidity" in (target / "src/CryptoHarness.sol").read_text(encoding="utf-8")
     assert "export const ready" in (target / "src/crypto.ts").read_text(encoding="utf-8")
