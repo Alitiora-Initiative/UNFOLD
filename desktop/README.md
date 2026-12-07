@@ -67,3 +67,26 @@ The hosted MCP HTTP gateway is deliberately disabled when
 UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration
 will use a separately authenticated local bridge; it must not expose the hosted
 remote-agent transport on the loopback desktop service.
+
+## UNFL Terminal
+
+The desktop host registers the `unfl_terminal_start`,
+`unfl_terminal_input`, `unfl_terminal_resize` and `unfl_terminal_stop`
+commands. They connect the terminal UI to a native PTY whose child process is
+a Docker container named from a generated session identifier. Before starting
+a session, build and smoke-test the trusted image:
+
+```bash
+bash scripts/build_unfl_terminal_image.sh
+```
+
+Docker Engine/Desktop must already be installed and accessible to the desktop
+user. Sessions use a persistent `unfl-terminal-workspace` volume and run
+without network access, as non-root, with a read-only root, dropped Linux
+capabilities, no-new-privileges and bounded CPU/memory/PIDs/output. The UI
+currently loads pinned xterm.js and font assets from their configured external
+origins; the Tauri CSP restricts those sources, but bundling them locally is
+still a release-hardening task.
+
+See [UNFL Terminal requirements and limits](../docs/UNFL_TERMINAL.md).
+
