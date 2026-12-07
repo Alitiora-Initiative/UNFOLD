@@ -113,12 +113,12 @@ pub fn verify_signature(
     let key = OpenSslKey(key_ptr);
     let key_is_valid = if algorithm == "RS256" {
         unsafe {
-            EVP_PKEY_is_a(key.0, b"RSA\0".as_ptr().cast()) == 1
+            EVP_PKEY_is_a(key.0, c"RSA".as_ptr()) == 1
                 && EVP_PKEY_get_bits(key.0) >= 2048
         }
     } else {
         let is_p256 = unsafe {
-            EVP_PKEY_is_a(key.0, b"EC\0".as_ptr().cast()) == 1
+            EVP_PKEY_is_a(key.0, c"EC".as_ptr()) == 1
                 && EVP_PKEY_get_bits(key.0) == 256
         };
         if !is_p256 { false } else {
@@ -126,7 +126,7 @@ pub fn verify_signature(
             let mut written = 0usize;
             let read_group = unsafe {
                 EVP_PKEY_get_utf8_string_param(
-                    key.0, b"group\0".as_ptr().cast(),
+                    key.0, c"group".as_ptr(),
                     group.as_mut_ptr(), group.len(), &mut written,
                 )
             };
