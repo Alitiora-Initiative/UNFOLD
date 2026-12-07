@@ -30,7 +30,7 @@ def _load() -> dict[str, Any]:
     components: set[str] = set()
     names: set[str] = set()
     tier_counts = {tier: 0 for tier in EXPECTED_TIER_COUNTS}
-    required = {"id", "name", "tier", "subsystem", "assignment", "component", "stage", "runner_profile"}
+    required = {"id", "name", "tier", "subsystem", "assignment", "component", "stage", "runner_profile", "subsystem_status"}
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) != required:
             raise RuntimeError("A polyglot catalogue entry does not match the required contract.")
@@ -54,6 +54,8 @@ def _load() -> dict[str, Any]:
             raise RuntimeError("A polyglot catalogue entry references an unregistered runner.")
         if entry["stage"] in {"active", "ci_pending"} and runner is None:
             raise RuntimeError("Executable catalogue entries must declare a trusted runner.")
+        if entry["subsystem_status"] not in {"integrated", "planned"}:
+            raise RuntimeError("A polyglot subsystem has an unknown implementation status.")
 
     if tier_counts != EXPECTED_TIER_COUNTS:
         raise RuntimeError("The polyglot catalogue tier counts do not match the approved architecture.")
@@ -65,10 +67,15 @@ def public_catalogue() -> dict[str, Any]:
     data = _load()
     entries = data["languages"]
     counts = {stage: sum(item["stage"] == stage for item in entries) for stage in sorted(VALID_STAGES)}
+    subsystem_counts = {
+        status: sum(item["subsystem_status"] == status for item in entries)
+        for status in ("integrated", "planned")
+    }
     return {
         "schema_version": data["schema_version"],
         "total_languages": len(entries),
         "stage_counts": counts,
+        "subsystem_counts": subsystem_counts,
         "execution_policy": data["execution_policy"],
         "languages": deepcopy(entries),
     }
