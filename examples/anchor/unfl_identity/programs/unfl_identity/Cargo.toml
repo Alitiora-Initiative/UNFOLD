@@ -1,0 +1,20 @@
+[package]
+name = "unfl_identity"
+version = "0.1.0"
+description = "UNFL Identity profile registry program"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "unfl_identity"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = { workspace = true }
