@@ -21,7 +21,6 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
 #if defined(__x86_64__)
 #define UNFOLD_AUDIT_ARCH AUDIT_ARCH_X86_64
 #elif defined(__aarch64__)
@@ -29,11 +28,9 @@
 #else
 #error "UNFOLD seccomp runner supports x86_64 and aarch64 Linux only"
 #endif
-
 #define DENY_SYSCALL(number) \
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (number), 0, 1), \
     BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS)
-
 static int install_job_filter(void) {
     struct sock_filter code[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
@@ -115,7 +112,6 @@ static int install_job_filter(void) {
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return -1;
     return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
 }
-
 static int write_proc_value(const char *path, const char *value) {
     int fd = open(path, O_WRONLY | O_CLOEXEC);
     if (fd < 0) return -1;
@@ -126,7 +122,6 @@ static int write_proc_value(const char *path, const char *value) {
     errno = saved_errno;
     return written == (ssize_t)length ? 0 : -1;
 }
-
 static int enter_user_namespace(void) {
     char mapping[96];
     const uid_t uid = getuid();
@@ -139,7 +134,6 @@ static int enter_user_namespace(void) {
     if (write_proc_value("/proc/self/gid_map", mapping) != 0) return -1;
     return 0;
 }
-
 static int set_limits(void) {
     struct rlimit core = {0, 0};
     struct rlimit files = {64, 64};
@@ -148,7 +142,6 @@ static int set_limits(void) {
     return setrlimit(RLIMIT_CORE, &core) || setrlimit(RLIMIT_NOFILE, &files)
         || setrlimit(RLIMIT_AS, &memory) || setrlimit(RLIMIT_CPU, &cpu) ? -1 : 0;
 }
-
 static int valid_executable(const char *path) {
     if (path == NULL || path[0] != '/' || strstr(path, "//") != NULL) return 0;
     const char *segment = path + 1;
@@ -163,7 +156,6 @@ static int valid_executable(const char *path) {
     }
     return 1;
 }
-
 static int prepare_readonly_rootfs(const char *rootfs) {
     char temporary_path[PATH_MAX];
     struct stat status;
@@ -181,7 +173,6 @@ static int prepare_readonly_rootfs(const char *rootfs) {
               "size=64m,mode=1777") != 0) return -1;
     return 0;
 }
-
 static int run_isolated(const char *rootfs, char **command) {
     struct stat status;
     char resolved[4096];
@@ -227,7 +218,6 @@ static int run_isolated(const char *rootfs, char **command) {
     if (WIFSIGNALED(child_status)) return 128 + WTERMSIG(child_status);
     return 70;
 }
-
 static int self_test_filter(void) {
     pid_t child = fork();
     if (child < 0) return 70;
@@ -245,7 +235,6 @@ static int self_test_filter(void) {
     fprintf(stderr, "seccomp self-test failed: child status=%d\n", status);
     return 1;
 }
-
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--self-test-seccomp") == 0) return self_test_filter();
     if (argc < 5 || strcmp(argv[1], "--rootfs") != 0 || strcmp(argv[3], "--") != 0) {
