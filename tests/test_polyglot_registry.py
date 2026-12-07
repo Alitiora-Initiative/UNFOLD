@@ -9,8 +9,8 @@ def test_polyglot_catalogue_contains_all_100_unique_components():
     assert len({entry["name"] for entry in entries}) == 100
     assert len({entry["component"] for entry in entries}) == 100
     assert public["stage_counts"] == {
-        "active": 8,
-        "ci_pending": 2,
+        "active": 7,
+        "ci_pending": 3,
         "planned": 90,
     }
 
