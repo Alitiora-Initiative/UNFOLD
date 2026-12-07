@@ -84,10 +84,11 @@ restricted container.
 - The persistent Docker workspace volume has no enforced disk quota or
   automated cleanup/backup policy. An owner must manage its disk usage. Add a
   quota-aware workspace store before broad or multi-user release.
-- The terminal image runs without internet/package downloads. Although it
-  includes the Anchor CLI, the Anchor example's full dependency set is not
-  guaranteed to be pre-cached, so Anchor builds are not certified by this
-  terminal prototype yet.
+- The terminal image runs without internet access. It includes a persistent,
+  per-workspace npm cache seeded with the exact Anchor TypeScript client
+  packages used by the UNFL Identity example. The Anchor CLI is installed.
+  The complete Anchor Rust/SBF dependency build still requires a successful
+  terminal-image integration test before it is called fully verified.
 - The initial terminal is local to the desktop host. There is no remote
   terminal broker, browser-to-cloud PTY service, multi-user session broker or
   agent raw-shell API.
