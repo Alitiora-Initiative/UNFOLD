@@ -79,6 +79,7 @@ jobs:
         run: |
           bash -n scripts/start-qwen4.sh
           bash -n scripts/install_agent_skills.sh
+          bash -n scripts/build_runner_images.sh
       - name: Build and run isolated Build & Verify profiles
         run: |
           docker build -f Dockerfile.build-runner -t unfold-build-runner-ci .
