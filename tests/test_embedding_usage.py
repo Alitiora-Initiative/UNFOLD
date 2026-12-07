@@ -47,16 +47,14 @@ def test_embedding_inference_reserves_and_settles_owner_usage(monkeypatch):
     assert calls["reservation"]["action"] == "embedding_search"
     assert calls["reservation"]["provider"] == "huggingface"
     assert calls["reservation"]["max_tokens"] == 1
-    assert finishes == [(
-        "request-123",
-        {
-            "status": "succeeded",
-            "completion_tokens": 0,
-            "provider_prompt_tokens": 15,
-            "provider_completion_tokens": 0,
-            "latency_ms": finishes[0][1]["latency_ms"],
-        },
-    )]
+    assert len(finishes) == 1
+    request_id, settlement = finishes[0]
+    assert request_id == "request-123"
+    assert settlement["status"] == "succeeded"
+    assert settlement["completion_tokens"] == 0
+    assert settlement["provider_prompt_tokens"] == 15
+    assert settlement["provider_completion_tokens"] == 0
+    assert settlement["latency_ms"] >= 0
     assert calls["cache_owner"] == "alice"
 
 
