@@ -1,0 +1,5 @@
+add_executable(avx2-cosine-selftest avx2_cosine_sim.S cosine_harness.cpp)
+target_compile_options(avx2-cosine-selftest PRIVATE -mavx2 -mfma -Wall -Wextra -Wpedantic -Werror)
+include(CTest)
+add_test(NAME avx2-cosine-1024 COMMAND avx2-cosine-selftest)
+set_tests_properties(avx2-cosine-1024 PROPERTIES SKIP_RETURN_CODE 77)
