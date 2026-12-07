@@ -5,8 +5,8 @@ use std::{
     thread,
 };
 
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize, PtySystem};
-use tauri::{AppHandle, Emitter, State};
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const TERMINAL_IMAGE: &str = "unfl-terminal:1";
 
