@@ -126,7 +126,7 @@ async def security_headers(request, call_next):
     connect_sources = "'self'" + (f" {supabase_origin}" if supabase_origin else "")
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; "
-        "style-src 'self' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+        "style-src 'self' https://fonts.googleapis.com https://cdn.jsdelivr.net; ""style-src-attr 'unsafe-inline'; "
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data: blob:; connect-src " + connect_sources + "; "
         "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
