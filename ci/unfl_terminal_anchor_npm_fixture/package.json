@@ -1,0 +1,12 @@
+{
+  "name": "unfl-terminal-anchor-npm-smoke",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "@anchor-lang/core": "1.2.2",
+    "@solana/web3.js": "1.99.0",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "@types/node": "26.0.0"
+  }
+}
