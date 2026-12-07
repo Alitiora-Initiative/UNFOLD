@@ -12,55 +12,6 @@ const O_NOFOLLOW: c_int = 0x20000;
 const O_CLOEXEC: c_int = 0x80000;
 const ENOENT: c_int = 2;
 
-fn validTokenByte(byte: u8, uppercase_only: bool) bool {
-    if (byte >= '0' and byte <= '9') return true;
-    if (byte >= 'A' and byte <= 'Z') return true;
-    if (!uppercase_only and byte >= 'a' and byte <= 'z') return true;
-    if (!uppercase_only and (byte == '_' or byte == '-')) return true;
-    return false;
-}
-
-pub fn scanSecrets(allocator: std.mem.Allocator, input: []const u8) ![]Finding {
-    var findings: std.ArrayList(Finding) = .empty;
-    errdefer findings.deinit(allocator);
-    var index: usize = 0;
-    while (index < input.len) {
-        var matched = false;
-        for (pem_markers) |marker| {
-            if (std.mem.startsWith(u8, input[index..], marker)) {
-                try findings.append(allocator, .{
-                    .label = "pem-private-key",
-                    .start = index,
-                    .end = index + marker.len,
-                });
-                index += marker.len;
-                matched = true;
-                break;
-            }
-        }
-        if (matched) continue;
-
-        for (patterns) |pattern| {
-            if (!std.mem.startsWith(u8, input[index..], pattern.prefix)) continue;
-            const suffix_start = index + pattern.prefix.len;
-            var end = suffix_start;
-            while (end < input.len and validTokenByte(input[end], pattern.uppercase_only)) : (end += 1) {}
-            if (end - suffix_start >= pattern.minimum) {
-                try findings.append(allocator, .{
-                    .label = pattern.label,
-                    .start = index,
-                    .end = end,
-                });
-                index = end;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) index += 1;
-    }
-    return findings.toOwnedSlice(allocator);
-}
-
 fn verifyNoSymlinkTraversal(
     allocator: std.mem.Allocator,
     root: []const u8,
@@ -138,7 +89,7 @@ pub fn openExistingWithin(
 ) !c_int {
     if (candidate.len == 0 or candidate[0] == '/'
         or std.mem.indexOfScalar(u8, candidate, 0) != null
-        or std.mem.indexOfScalar(u8, candidate, '\\\\') != null)
+        or std.mem.indexOfScalar(u8, candidate, '\\') != null)
     {
         return error.InvalidPath;
     }
@@ -148,30 +99,19 @@ pub fn openExistingWithin(
     defer allocator.free(root_z);
     var current_fd = open(root_z, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (current_fd < 0) return error.InvalidRoot;
+    errdefer _ = close(current_fd);
     var iterator = std.mem.splitScalar(u8, candidate, '/');
     var components: std.ArrayList([]const u8) = .empty;
     defer components.deinit(allocator);
     while (iterator.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".")) continue;
-        if (std.mem.eql(u8, component, "..")) {
-            _ = close(current_fd);
-            return error.PathTraversal;
-        }
-        if (component.len > 255) {
-            _ = close(current_fd);
-            return error.PathComponentTooLong;
-        }
+        if (std.mem.eql(u8, component, "..")) return error.PathTraversal;
+        if (component.len > 255) return error.PathComponentTooLong;
         try components.append(allocator, component);
     }
-    if (components.items.len == 0) {
-        _ = close(current_fd);
-        return error.InvalidPath;
-    }
+    if (components.items.len == 0) return error.InvalidPath;
     for (components.items, 0..) |component, index| {
-        const component_z = allocator.dupeZ(u8, component) catch |err| {
-            _ = close(current_fd);
-            return err;
-        };
+        const component_z = try allocator.dupeZ(u8, component);
         defer allocator.free(component_z);
         const is_final = index + 1 == components.items.len;
         const flags = if (is_final)
@@ -179,12 +119,10 @@ pub fn openExistingWithin(
         else
             O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
         const next_fd = openat(current_fd, component_z, flags);
-        if (next_fd < 0) {
-            _ = close(current_fd);
-            return error.PathComponentRejected;
-        }
-        _ = close(current_fd);
+        if (next_fd < 0) return error.PathComponentRejected;
+        const previous_fd = current_fd;
         current_fd = next_fd;
+        _ = close(previous_fd);
     }
     return current_fd;
 }
