@@ -206,10 +206,8 @@ pub fn unfl_terminal_start(
                     Ok(count) => {
                         if emitted_bytes.saturating_add(count) > MAX_TERMINAL_OUTPUT_BYTES {
                             output_limit_reached = true;
-                            let _ = output_app.emit(
-                                "unfl-terminal-output-limit",
-                                MAX_TERMINAL_OUTPUT_BYTES,
-                            );
+                            let _ = output_app
+                                .emit("unfl-terminal-output-limit", MAX_TERMINAL_OUTPUT_BYTES);
                             stop_container(&output_container_name);
                             break;
                         }
