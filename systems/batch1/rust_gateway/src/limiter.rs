@@ -65,6 +65,7 @@ impl TokenBucketLimiter {
         let elapsed = now.duration_since(bucket.last_refill).as_nanos();
         let refill_numerator = elapsed
             .saturating_mul(self.refill_per_second as u128)
+            .saturating_mul(MICROTOKENS)
             .saturating_add(bucket.refill_remainder);
         let refill = refill_numerator / 1_000_000_000;
         bucket.refill_remainder = refill_numerator % 1_000_000_000;
@@ -87,8 +88,10 @@ impl TokenBucketLimiter {
             })
         } else {
             let missing = cost_microtokens - bucket.available_microtokens;
+            let refill_rate_microtokens = (self.refill_per_second as u128)
+                .saturating_mul(MICROTOKENS);
             let nanos = missing.saturating_mul(1_000_000_000)
-                .div_ceil(self.refill_per_second as u128);
+                .div_ceil(refill_rate_microtokens);
             Ok(LimitDecision::Denied {
                 retry_after: Duration::from_nanos(nanos.min(u64::MAX as u128) as u64),
             })
