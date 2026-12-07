@@ -119,15 +119,18 @@ The following responsibilities intentionally share contracts and durable state:
 
 All worker families use a versioned job envelope with these logical fields:
 
-- `job_id`, `owner_id`, `project_id`, `project_version`, and the immutable
-  `snapshot_digest`
-- `language_id`, `component_id`, `toolchain_id` and the declared check stage
+- `contract_version`, `job_id`, `owner_id`, `project_id`, `project_version`,
+  and the immutable `snapshot_digest`
+- the fixed `runner_profile`, `language_id`, `component_id`, `toolchain_id` and
+  the declared check stage
 - bounded source manifest, resource policy, deadline and cancellation/lease token
 - a correlation ID and idempotency key
 
 Results contain a typed status, tool and version, bounded findings, bounded redacted logs,
-exit code, duration and the same snapshot digest. The caller verifies the worker lease,
-job owner, digest and terminal-state transition before persisting a result. Workers cannot
+exit code, duration and the same snapshot digest. UNFOLD stores a result digest over the
+contract version, job ID, owner, project, immutable version, snapshot digest, runner profile
+and terminal result fields. The caller verifies the worker lease, job owner, digest and
+terminal-state transition before persisting a result. Workers cannot
 choose Docker images, commands, mounts, host paths, environment variables or network
 rules from project input. Contract evolution is additive and versioned; unknown versions
 fail closed.
