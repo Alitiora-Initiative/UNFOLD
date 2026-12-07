@@ -229,10 +229,16 @@ pub fn run(
             if event_data != 1 { continue; }
             loop {
                 match listener.accept() {
-                    Ok((stream, _)) => {
-                        if sender.try_send(stream).is_err() {
-                            let mut stream = sender.try_send;
-                            let _ = &mut stream;
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nodelay(true);
+                        match sender.try_send(stream) {
+                            Ok(()) => {}
+                            Err(mpsc::TrySendError::Full(mut rejected)) => {
+                                write_status(&mut rejected, 503, "Gateway queue full");
+                            }
+                            Err(mpsc::TrySendError::Disconnected(mut rejected)) => {
+                                write_status(&mut rejected, 503, "Gateway workers unavailable");
+                            }
                         }
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
