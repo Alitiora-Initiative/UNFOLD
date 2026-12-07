@@ -137,10 +137,6 @@ def run_isolated(
             source_root.chmod(0o755)
             for staged_path in source_root.rglob("*"):
                 staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
-            # The .NET SDK has a larger CLI process/file-descriptor footprint.
-            # Keep the tighter limits for the lightweight Python/Node and native
-            # compilers while granting the .NET profile a bounded 1 GiB/128 PID
-            # envelope and 1024 descriptors.
             # .NET, Rust and Solidity need larger bounded compiler envelopes.
             # Every runner remains single-CPU, non-root, offline and disposable.
             heavy_profile = profile in {"dotnet", "rust", "solidity"}
