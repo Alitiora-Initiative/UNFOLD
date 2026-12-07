@@ -9,7 +9,20 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": "default-src 'self' asset:; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' asset: http://asset.localhost data: blob: https://*.supabase.co; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'"
+      "csp": {
+        "default-src": "'self' asset: http://asset.localhost",
+        "script-src": "'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0 https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js",
+        "style-src": "'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css",
+        "font-src": "'self' https://fonts.gstatic.com data:",
+        "img-src": "'self' asset: http://asset.localhost blob: data: https:",
+        "connect-src": "'self' ipc: http://ipc.localhost https://ipc.localhost https: wss:",
+        "media-src": "'self' blob: data:",
+        "frame-src": "'self' https:",
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "form-action": "'self'"
+      },
+      "freezePrototype": true
     },
     "withGlobalTauri": true
   },
