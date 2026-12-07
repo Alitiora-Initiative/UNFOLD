@@ -114,7 +114,7 @@ worker.
 
 ### Zig — path canonicalizer and credential scanner
 
-Source: `zig/path_secret_scanner.zig`
+Source: `zig/path_secret_scanner.zig`, `zig/safe_path.zig` and `zig/src/main.zig`
 
 - Normalizes relative POSIX paths; rejects absolute paths, NULs, backslashes, parent
   traversal and overlong path components.
@@ -137,8 +137,9 @@ docker run --rm --network=none --read-only --cap-drop=ALL \
   unfold-build-runner-zig:1
 ```
 
-The path scanner is currently a standalone toolchain component; it is not yet wired into
-every API upload or materialization route.
+The scanner opens the final file through the verified directory descriptor; it does not
+re-open a canonicalized string path. It is currently a standalone toolchain component;
+it is not yet wired into every API upload or materialization route.
 
 ### x86-64 Assembly — AVX2/FMA cosine similarity
 
