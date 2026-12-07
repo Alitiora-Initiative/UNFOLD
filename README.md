@@ -336,3 +336,15 @@ python scripts/run-supervised.py -- uvicorn app.main:app --host 127.0.0.1 --port
 The watchdog is an optional process supervisor, not a replacement for a deployment platform's tested service manager. Configure only one restart supervisor for each process. The in-process event bus is not durable messaging; use a transactional outbox for effects that must survive a crash.
 
 See [Phase 2 foundation](docs/PHASE2_FOUNDATION.md) and [engineering governance](AGENTS.md) for the current boundaries. The domain generator creates packages but does not automatically activate them until a runtime supplies migration, command, event and health registries.
+
+## UNFL Terminal — native Ubuntu workspace
+
+The desktop app includes a native Tauri PTY bridge to an isolated Ubuntu
+24.04 terminal container. Build the trusted image with
+`bash scripts/build_unfl_terminal_image.sh` after installing Docker Engine
+or Docker Desktop. The shell runs with no network, a read-only root
+filesystem, non-root UID, dropped capabilities and bounded CPU/memory/PIDs.
+Its workspace persists in a Docker volume. It does not yet mount host folders
+or synchronize Code Studio project files. See
+[UNFL Terminal requirements and limits](docs/UNFL_TERMINAL.md).
+
