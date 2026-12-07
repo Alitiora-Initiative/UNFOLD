@@ -1,5 +1,5 @@
 #include "gguf_parser.hpp"
-#include "../include/unfold_ipc.h"
+#include "unfold_ipc.h"
 
 #include <cassert>
 #include <cstddef>
