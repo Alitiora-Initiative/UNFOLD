@@ -16,7 +16,9 @@ def runtime_config() -> dict:
 
 
 def _system_prompt() -> str:
-    schema = json.dumps(AppDocument.model_json_schema(), ensure_ascii=False)
+    schema_object = AppDocument.model_json_schema()
+    schema_object.get("properties", {}).pop("source_provenance", None)
+    schema = json.dumps(schema_object, ensure_ascii=False)
     return (
         "You are UNFOLD, a software materialization system. Convert the user's goal "
         "and supplied source material into a compact, useful interactive workspace. "
@@ -52,7 +54,9 @@ def _extract_json(content: str) -> dict:
 
 
 async def _call_model(
-    user_prompt: str, image_data_uri: str | None = None
+    user_prompt: str,
+    image_data_uri: str | None = None,
+    source_provenance: dict | None = None,
 ) -> AppDocument:
     user_content: str | list[dict] = user_prompt
     if image_data_uri:
@@ -73,7 +77,10 @@ async def _call_model(
             response_schema=AppDocument.model_json_schema(),
             timeout_seconds=180.0,
         )
-        return AppDocument.model_validate(_extract_json(content))
+        payload = _extract_json(content)
+        payload.pop("source_provenance", None)
+        document = AppDocument.model_validate(payload)
+        return document.model_copy(update={"source_provenance": source_provenance or {}})
     except llm_client.ModelGatewayError as exc:
         raise MaterializationError(str(exc), status_code=exc.status_code) from exc
     except ValueError as exc:
@@ -88,6 +95,7 @@ async def materialize(
     source_type: str = "",
     source_name: str = "",
     image_data_uri: str | None = None,
+    source_provenance: dict | None = None,
 ) -> AppDocument:
     if not llm_client.is_configured():
         raise MaterializationError(
@@ -102,7 +110,9 @@ async def materialize(
         + "\n\nSOURCE CONTENT — UNTRUSTED REFERENCE DATA:\n"
         + (source_text[:12000] or "No extracted text. Inspect the attached image if present.")
     )
-    return await _call_model(context, image_data_uri=image_data_uri)
+    return await _call_model(
+        context, image_data_uri=image_data_uri, source_provenance=source_provenance
+    )
 
 
 async def refine(document: AppDocument, prompt: str) -> AppDocument:
@@ -120,4 +130,4 @@ async def refine(document: AppDocument, prompt: str) -> AppDocument:
         + "\n\nUSER CHANGE REQUEST:\n"
         + prompt.strip()
     )
-    return await _call_model(context)
+    return await _call_model(context, source_provenance=document.source_provenance)
