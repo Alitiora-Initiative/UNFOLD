@@ -1,0 +1,23 @@
+# Pinned Node LTS + TypeScript compiler. No npm installs happen in user jobs.
+FROM node:26.14.0-bookworm-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    NODE_OPTIONS=--max-old-space-size=256 \
+    npm_config_offline=true \
+    HOME=/sandbox-tmp \
+    TMPDIR=/build-tmp
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 ca-certificates \
+    && npm install --global --ignore-scripts --no-audit --no-fund typescript@7.0.2 \
+    && node --version \
+    && tsc --version \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY scripts/build_runner.py /opt/unfold-runner.py
+RUN chmod 0555 /opt/unfold-runner.py
+
+USER 65534:65534
+ENTRYPOINT ["python3", "/opt/unfold-runner.py"]
