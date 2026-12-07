@@ -221,15 +221,53 @@ impl Parser<'_> {
 
     fn number(&mut self) -> Result<Json, String> {
         let start = self.offset;
-        while self.offset < self.input.len()
-            && matches!(self.input[self.offset], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
-        {
+        if self.input.get(self.offset) == Some(&b'-') {
             self.offset += 1;
+        }
+        match self.input.get(self.offset) {
+            Some(b'0') => {
+                self.offset += 1;
+                if self.input.get(self.offset).is_some_and(u8::is_ascii_digit) {
+                    return Err("JSON number has a leading zero".into());
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.offset += 1;
+                while self.input.get(self.offset).is_some_and(u8::is_ascii_digit) {
+                    self.offset += 1;
+                }
+            }
+            _ => return Err("JSON number requires an integer part".into()),
+        }
+        if self.input.get(self.offset) == Some(&b'.') {
+            self.offset += 1;
+            let fraction_start = self.offset;
+            while self.input.get(self.offset).is_some_and(u8::is_ascii_digit) {
+                self.offset += 1;
+            }
+            if fraction_start == self.offset {
+                return Err("JSON number fraction requires at least one digit".into());
+            }
+        }
+        if matches!(self.input.get(self.offset), Some(b'e' | b'E')) {
+            self.offset += 1;
+            if matches!(self.input.get(self.offset), Some(b'+' | b'-')) {
+                self.offset += 1;
+            }
+            let exponent_start = self.offset;
+            while self.input.get(self.offset).is_some_and(u8::is_ascii_digit) {
+                self.offset += 1;
+            }
+            if exponent_start == self.offset {
+                return Err("JSON number exponent requires at least one digit".into());
+            }
         }
         let text = std::str::from_utf8(&self.input[start..self.offset])
             .map_err(|_| "invalid JSON number")?;
         let number = text.parse::<f64>().map_err(|_| "invalid JSON number")?;
-        if !number.is_finite() { return Err("non-finite JSON number".into()); }
+        if !number.is_finite() {
+            return Err("non-finite JSON number".into());
+        }
         Ok(Json::Number(number))
     }
 }
