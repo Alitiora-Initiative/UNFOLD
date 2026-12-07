@@ -1,10 +1,11 @@
 """Trusted capability registry for UNFOLD orchestration.
 
-Only operator-approved runner profiles live here. User projects may select
-from registered languages, but cannot choose Docker images or commands.
+Only built-in, operator-approved capabilities live here. User projects and
+community extension manifests can reference these identifiers but cannot
+supply Docker images, shell commands, imports, or arbitrary callbacks.
 """
-import os
 from pathlib import Path
+import os
 
 RUNNER_PROFILES = {
     "default": {
@@ -12,17 +13,18 @@ RUNNER_PROFILES = {
         "default_image": "unfold-build-runner:1",
         "label": "Python, JavaScript, HTML/CSS and Bash checks",
         "limitations": [
-            "External Python and JavaScript package installation is disabled",
-            "Bash scripts are syntax-checked; they are not started as services",
+            "No arbitrary Python or JavaScript package installation",
+            "React/JSX requires a separately reviewed frontend profile",
+            "Bash is syntax-checked, not launched as a background service",
         ],
     },
     "native": {
         "image_env": "UNFOLD_BUILD_RUNNER_NATIVE_IMAGE",
         "default_image": "unfold-build-runner-native:1",
-        "label": "C17 and C++20 on Ubuntu 24.04",
+        "label": "C17 and C++20 on Ubuntu 24.04 LTS",
         "limitations": [
             "Multi-file native projects need CMakeLists.txt or Makefile",
-            "Network package installation and remote dependencies are disabled",
+            "No network package installation or remote dependencies",
         ],
     },
     "go": {
@@ -39,17 +41,18 @@ RUNNER_PROFILES = {
         "default_image": "unfold-build-runner-dotnet:1",
         "label": ".NET 10 LTS SDK",
         "limitations": [
-            "NuGet package downloads are disabled",
-            "The first profile targets package-free .NET projects",
+            "NuGet package downloads and unreviewed PackageReference entries are disabled",
+            "The first profile targets package-free .NET console projects",
         ],
     },
     "rust": {
         "image_env": "UNFOLD_BUILD_RUNNER_RUST_IMAGE",
         "default_image": "unfold-build-runner-rust:1",
-        "label": "Rust 1.100.1 with Cargo",
+        "label": "Rust 1.100 with offline RustCrypto primitives",
         "limitations": [
-            "Rust standard library projects only; third-party crates are disabled",
-            "Cargo.lock is required and builds run offline with --locked",
+            "Only the pinned sha2, sha3, ed25519-dalek and zeroize crates are pre-vendored",
+            "Cargo runs offline; Git, alternate registries, custom Cargo configuration and workspaces are disabled",
+            "Custom build scripts are disabled in this first reviewed profile",
         ],
     },
     "typescript": {
@@ -57,8 +60,8 @@ RUNNER_PROFILES = {
         "default_image": "unfold-build-runner-typescript:1",
         "label": "TypeScript 7.0.2 on Node.js 26 LTS",
         "limitations": [
-            "Strict TypeScript type-checking is supported",
-            "External npm packages, React and JSX require a separate reviewed dependency profile",
+            "Dependency-free .ts projects only; npm packages and React/JSX are not installed",
+            "The browser-compatible Web Crypto API is available for hashing and signing tests",
         ],
     },
     "solidity": {
@@ -66,9 +69,9 @@ RUNNER_PROFILES = {
         "default_image": "unfold-build-runner-solidity:1",
         "label": "Solidity 0.8.39 with Foundry 1.10.1",
         "limitations": [
-            "Forge tests run offline; remote RPC and deployment are disabled",
-            "FFI, filesystem permissions and external Solidity dependencies are disabled",
-            "Projects receive no private keys, wallet signing or funded accounts",
+            "Forge builds and local EVM tests are offline; external Solidity libraries are disabled",
+            "No RPC, chain fork, deployment, wallet signing or transaction broadcasting",
+            "Foundry FFI and project filesystem permissions are disabled",
         ],
     },
 }
@@ -79,86 +82,87 @@ PROJECT_STACKS = [
         "label": "Web app — HTML, CSS and JavaScript",
         "runner_profile": "default",
         "build_ready": True,
-        "description": "Static browser projects and dependency-free JavaScript, HTML and CSS checks.",
+        "description": "Static browser projects, dependency-free JavaScript, HTML and CSS checks.",
     },
     {
         "value": "Python CLI tool",
         "label": "Python CLI tool",
         "runner_profile": "default",
         "build_ready": True,
-        "description": "Python syntax and standard-library unittest; external project packages are disabled.",
+        "description": "Python syntax and standard-library unittest. External Python packages are currently disabled.",
     },
     {
         "value": "C (C17) native project",
         "label": "C — C17 (Ubuntu/GCC)",
         "runner_profile": "native",
         "build_ready": True,
-        "description": "Single-file C or multi-file projects using CMake or Make, built in isolated Ubuntu.",
+        "description": "Single-file C, or multi-file projects with CMake or Make. Compiles and runs inside the isolated Ubuntu container.",
     },
     {
         "value": "C++ (C++20) native project",
         "label": "C++ — C++20 (Ubuntu/G++)",
         "runner_profile": "native",
         "build_ready": True,
-        "description": "Single-file C++ or multi-file CMake/Make projects, built in isolated Ubuntu.",
+        "description": "Single-file C++, or multi-file projects with CMake or Make. CTest and Make test targets are supported.",
     },
     {
         "value": "Go 1.27 CLI application",
         "label": "Go — 1.27 CLI and services",
         "runner_profile": "go",
         "build_ready": True,
-        "description": "Go test/build and CLI execution with standard-library packages only.",
+        "description": "Go test/build and console execution using the standard library; external modules are disabled in the offline profile.",
     },
     {
         "value": "C# / .NET 10 console application",
         "label": "C# — .NET 10 console application",
         "runner_profile": "dotnet",
         "build_ready": True,
-        "description": "Package-free .NET 10 console projects; NuGet package downloads are disabled.",
+        "description": "Package-free .NET 10 console projects. NuGet package downloads are currently disabled.",
+    },
+    {
+        "value": "Rust crypto project",
+        "label": "Rust — cryptography and systems",
+        "runner_profile": "rust",
+        "build_ready": True,
+        "description": "Rust 1.100 with offline SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize crates; cargo test, build, format and Clippy run in Ubuntu.",
+    },
+    {
+        "value": "TypeScript cryptography project",
+        "label": "TypeScript — Web Crypto",
+        "runner_profile": "typescript",
+        "build_ready": True,
+        "description": "Strict TypeScript compilation on Node.js 26 with built-in Web Crypto hash and signature tests; npm package downloads are disabled.",
+    },
+    {
+        "value": "Solidity smart contract project",
+        "label": "Solidity — smart contracts and Foundry",
+        "runner_profile": "solidity",
+        "build_ready": True,
+        "description": "Solidity 0.8.39 contracts compiled and tested with Foundry 1.10.1 in a local EVM; no RPC, deployment or broadcasts.",
     },
     {
         "value": "Ubuntu / Linux Bash CLI tool",
         "label": "Ubuntu — Linux Bash CLI tool",
         "runner_profile": "default",
         "build_ready": True,
-        "description": "Bash syntax checks and explicit tests in the disposable Linux container.",
-    },
-    {
-        "value": "Rust 1.100.1 systems / cryptography library",
-        "label": "Rust — systems and crypto foundations",
-        "runner_profile": "rust",
-        "build_ready": True,
-        "description": "Offline Cargo test/build for standard-library Rust projects with a committed Cargo.lock.",
-    },
-    {
-        "value": "TypeScript 7.0.2 application",
-        "label": "TypeScript — Node.js 26 LTS",
-        "runner_profile": "typescript",
-        "build_ready": True,
-        "description": "Strict TypeScript type-checking without external npm dependencies.",
-    },
-    {
-        "value": "Solidity 0.8.39 smart contract",
-        "label": "Solidity — EVM smart contracts",
-        "runner_profile": "solidity",
-        "build_ready": True,
-        "description": "Foundry compile/tests offline with pinned Solidity 0.8.39; no deployment or wallet signing.",
+        "description": "Bash syntax checks and explicit tests under tests/*.sh run inside the disposable Linux container.",
     },
     {
         "value": "React and Vite",
         "label": "React + Vite (generation only)",
         "runner_profile": "future-frontend",
         "build_ready": False,
-        "description": "Code generation is available; dependency installation and builds need a reviewed frontend runner.",
+        "description": "Code generation is available; dependency installation and React/Vite builds need a reviewed frontend runner.",
     },
     {
         "value": "Python and FastAPI",
         "label": "Python + FastAPI (generation only)",
         "runner_profile": "future-python-packages",
         "build_ready": False,
-        "description": "Code generation is available; external Python project dependencies need a reviewed runner.",
+        "description": "Code generation is available; installing FastAPI or other external project packages needs a reviewed dependency runner.",
     },
 ]
+
 
 COMMAND_OPERATIONS = {
     "project.run_checks": {
@@ -177,28 +181,26 @@ EXTENSION_KINDS = {
 
 
 def detect_runner_profile(source_paths: list[str]) -> str:
-    """Select a fixed runner based on validated source file names."""
     names = {Path(value).name.lower() for value in source_paths}
     suffixes = {Path(value).suffix.lower() for value in source_paths}
-    if ".sol" in suffixes:
-        return "solidity"
-    if "cargo.toml" in names or "cargo.lock" in names or ".rs" in suffixes:
-        return "rust"
-    if suffixes.intersection({".ts", ".mts", ".cts"}):
-        return "typescript"
     if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
         return "dotnet"
+    if "foundry.toml" in names or ".sol" in suffixes:
+        return "solidity"
+    if "cargo.toml" in names or ".rs" in suffixes:
+        return "rust"
+    if "tsconfig.json" in names or ".ts" in suffixes:
+        return "typescript"
     if "go.mod" in names or ".go" in suffixes:
         return "go"
-    native_names = {"cmakelists.txt", "makefile", "gnumakefile"}
-    native_suffixes = {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
-    if names.intersection(native_names) or suffixes.intersection(native_suffixes):
+    if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
+        {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
+    ):
         return "native"
     return "default"
 
 
 def runner_image(profile: str) -> str:
-    """Return only the operator-configured image for a registered profile."""
     settings = RUNNER_PROFILES.get(profile)
     if settings is None:
         raise ValueError("Unsupported runner profile.")
@@ -209,7 +211,6 @@ def runner_image(profile: str) -> str:
 
 
 def public_capabilities() -> dict:
-    """Return safe public capability metadata without private image names."""
     return {
         "runners": [
             {
@@ -231,7 +232,7 @@ def public_capabilities() -> dict:
             "endpoint": "/mcp/",
             "enabled_when": ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "UNFOLD_MCP_RESOURCE_URL"],
             "write_policy": "agent source writes are proposals; owner approval creates a new immutable project version",
-            "terminal": "UNFL Terminal is a native PTY in an isolated Ubuntu container; remote terminal access is not enabled",
+            "terminal": "interactive Ubuntu terminal is not yet available; use isolated Build & Verify jobs",
         },
         "orchestration": {
             "build": "validate snapshot -> choose trusted profile -> run isolated checks -> record owner-scoped result",
