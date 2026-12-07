@@ -14,10 +14,41 @@ struct TerminalSession {
     writer: Box<dyn Write + Send>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
+    container_name: String,
+}
+
+fn stop_container(container_name: &str) {
+    let Ok(mut process) = Command::new("docker")
+        .args(["stop", "--time", "2", container_name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        match process.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Ok(None) => {
+                let _ = process.kill();
+                let _ = process.wait();
+                break;
+            }
+        }
+    }
 }
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
+        // Stop the container by its generated name before closing the Docker PTY client.
+        // This avoids leaving a shell running when the desktop window closes.
+        stop_container(&self.container_name);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -189,6 +220,7 @@ pub fn unfl_terminal_start(
         writer,
         master,
         child,
+        container_name: session_name,
     });
 
     Ok("UNFL Terminal connected to its isolated Ubuntu workspace.".to_string())
