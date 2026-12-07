@@ -1,0 +1,36 @@
+# Pinned Foundry and Solidity compiler toolchain on Ubuntu 24.04 LTS.
+# SHA-256 is verified for both upstream release archives before installation.
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/sandbox-tmp \
+    TMPDIR=/build-tmp \
+    FOUNDRY_OFFLINE=true \
+    FOUNDRY_DISABLE_NIGHTLY_WARNING=1 \
+    XDG_CACHE_HOME=/build-tmp/cache
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git python3 tar \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl --fail --location --retry 5 \
+       https://github.com/foundry-rs/foundry/releases/download/v1.10.1/foundry_v1.10.1_linux_amd64.tar.gz \
+       --output /tmp/foundry.tar.gz \
+    && echo "577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc  /tmp/foundry.tar.gz" | sha256sum --check - \
+    && tar -xzf /tmp/foundry.tar.gz -C /usr/local/bin \
+    && curl --fail --location --retry 5 \
+       https://github.com/argotorg/solidity/releases/download/v0.8.39/solc-static-linux \
+       --output /usr/local/bin/solc \
+    && echo "b8b0642d46838575d3177628b685564b52f51f2aee546cb4dce781951d23c666  /usr/local/bin/solc" | sha256sum --check - \
+    && chmod 0755 /usr/local/bin/solc \
+    && forge --version \
+    && solc --version | grep -F "0.8.39" \
+    && rm -f /tmp/foundry.tar.gz
+
+WORKDIR /workspace
+COPY scripts/build_runner.py /opt/unfold-runner.py
+RUN chmod 0555 /opt/unfold-runner.py
+
+USER 65534:65534
+ENTRYPOINT ["python3", "/opt/unfold-runner.py"]
