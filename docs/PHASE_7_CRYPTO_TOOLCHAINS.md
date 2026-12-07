@@ -98,9 +98,10 @@ non-root user, disabled network, read-only container root, no added
 capabilities and bounded CPU/memory/process/file descriptors. A 16 MiB output
 cap stops unusually noisy sessions.
 
-The terminal uses a persistent Docker volume. It currently has no enforced
-per-user disk quota, no automatic session idle timeout, and its xterm renderer
-is fetched from a pinned CDN. The image must be built manually. It is a
+The terminal uses a persistent Docker volume and seeds a per-workspace offline
+npm cache with the pinned Anchor TypeScript client packages. It currently has
+no enforced per-user disk quota, no automatic session idle timeout, and its
+xterm renderer is fetched from a pinned CDN. The image must be built manually. It is a
 local single-user prototype, not a hosted/multi-tenant terminal service.
 These constraints remain release gates.
 
