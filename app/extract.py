@@ -59,6 +59,11 @@ def _finish(
     cleaned = text[:MAX_EXTRACTED_CHARS]
     provenance["extracted_characters"] = len(cleaned)
     provenance["truncated"] = bool(truncated or len(text) > MAX_EXTRACTED_CHARS)
+    provenance["segments"] = [
+        {**segment, "end": min(segment["end"], len(cleaned))}
+        for segment in provenance["segments"]
+        if segment["start"] < len(cleaned)
+    ]
     return ExtractionResult(cleaned, source_type, provenance)
 
 
