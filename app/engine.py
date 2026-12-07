@@ -15,9 +15,15 @@ def runtime_config() -> dict:
     return llm_client.public_config()
 
 
+def _response_schema() -> dict:
+    """Return only model-authored fields; provenance belongs to the trusted API."""
+    schema = AppDocument.model_json_schema()
+    schema.get("properties", {}).pop("source_provenance", None)
+    return schema
+
+
 def _system_prompt() -> str:
-    schema_object = AppDocument.model_json_schema()
-    schema_object.get("properties", {}).pop("source_provenance", None)
+    schema_object = _response_schema()
     schema = json.dumps(schema_object, ensure_ascii=False)
     return (
         "You are UNFOLD, a software materialization system. Convert the user's goal "
@@ -74,7 +80,7 @@ async def _call_model(
             ],
             temperature=0.2,
             max_tokens=3000,
-            response_schema=schema_object,
+            response_schema=_response_schema(),
             timeout_seconds=180.0,
         )
         payload = _extract_json(content)
@@ -133,7 +139,7 @@ async def refine(document: AppDocument, prompt: str) -> AppDocument:
         "correct source facts and existing working structure. Do not fabricate data, "
         "add fake examples, or introduce empty placeholder sections. Return the full "
         "updated document.\n\nCURRENT WORKSPACE JSON:\n"
-        + document.model_dump_json()
+        + document.model_dump_json(exclude={"source_provenance"})
         + "\n\nUSER CHANGE REQUEST:\n"
         + prompt.strip()
     )
