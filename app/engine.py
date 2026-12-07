@@ -90,7 +90,7 @@ async def _call_model(
             source_provenance
             if isinstance(source_provenance, SourceProvenance)
             else SourceProvenance.model_validate(source_provenance)
-            if source_provenance is not None
+            if source_provenance
             else None
         )
         return document.model_copy(update={"source_provenance": provenance})
