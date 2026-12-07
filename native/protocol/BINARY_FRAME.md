@@ -1,19 +1,42 @@
 # UNFOLD binary IPC frame, version 1
 
-Every internal Unix-domain socket and TCP message is one frame. The fixed header is **15 bytes**. Integers in the header are unsigned and big-endian.
+The standalone daemon, CLI client and UNFOLD backend use one length-prefixed frame for Unix-domain sockets and Windows named pipes. The fixed header is **15 bytes**. Header integers are unsigned big-endian.
 
 | Offset | Width | Field | Required value / meaning |
 |---:|---:|---|---|
 | 0 | 4 | magic | `0x554E464C` (`UNFL`) |
 | 4 | 1 | version | `1` |
-| 5 | 2 | service_id | Assigned by the service registry |
+| 5 | 2 | msg_type | Registered message type listed below |
 | 7 | 4 | payload_len | Payload byte count, `0..16,777,216` |
 | 11 | 4 | crc32 | IEEE CRC-32 of payload bytes only |
 
-Service identifiers: `1` gateway control, `2` build/verify runner, `3` inference transport, `4` snapshot transport, `5` telemetry. Unassigned values must be rejected by a service that does not explicitly register them.
+CRC-32 uses reflected polynomial `0xEDB88320`, initial value `0xFFFFFFFF`, final XOR `0xFFFFFFFF`. Empty payload CRC is zero. Header bytes are not included in the checksum. Payloads are MessagePack maps encoded with named fields by the Rust `rmp-serde` codec.
 
-CRC-32 uses the reflected IEEE polynomial `0xEDB88320`, initial value `0xFFFFFFFF`, final XOR `0xFFFFFFFF`. Empty payload CRC is zero. Header bytes are not included in the checksum.
+## Message registry
 
-Receivers must read the complete fixed header before reading a payload, validate magic/version/length/service registration, then read exactly `payload_len` bytes and compare CRC. A short read, EOF mid-frame, invalid field or checksum failure closes the connection; receivers must not attempt stream resynchronization. Zero-length payloads are valid and carry CRC `0`.
+| ID | Message | Direction / meaning |
+|---:|---|---|
+| 1 | Ping | Client health probe |
+| 2 | SandboxExecute | Request one isolated process execution |
+| 3 | ShellExecute | Execute one parsed shell command or structured pipeline |
+| 4 | SnapshotCreate | Store an immutable directory snapshot |
+| 5 | SnapshotRestore | Restore a verified snapshot atomically |
+| 6 | PtyOpen | Open a sandboxed PTY session |
+| 7 | PtyInput | Send bytes to the PTY |
+| 8 | PtyResize | Resize the PTY |
+| 9 | PtyClose | Terminate and close the PTY session |
+| 10 | PtyOutput | Bytes emitted by the PTY |
+| 11 | PtyExit | PTY process completion status |
+| 12 | Error | Structured request or execution error |
 
-Writers must encode the header in the order above and write the header and payload completely, handling partial writes. A connection carries a sequence of frames with no padding between frames. Protocol version changes require a new negotiated version; version 1 receivers reject every other version.
+## Receiver requirements
+
+A receiver reads the complete fixed header before reading a payload, validates magic/version/message type/length, then reads exactly `payload_len` bytes and compares CRC. A short read, EOF mid-frame, unregistered type, invalid field or checksum failure closes the connection; receivers must not attempt stream resynchronization. Zero-length payloads are valid and carry CRC `0`.
+
+Writers must encode the header in the order above and write the header and payload completely, handling partial writes. A byte-mode connection carries consecutive frames with no padding. The initial daemon connection accepts one request and emits one response; a PTY connection remains open until PtyClose or peer disconnect. A protocol version change requires negotiation outside version 1; version 1 receivers reject every other version.
+
+## Endpoints and permissions
+
+- Linux/macOS: Unix-domain socket, default `/tmp/unfold.sock`, created with owner-only mode `0600`.
+- Windows: byte-mode named pipe, default `\\.\pipe\unfold-core`, first-instance ownership enabled by the daemon.
+- Linux/macOS socket paths are local IPC only. The Rust client library exposes bounded frame read/write routines for internal TCP links, but no public TCP listener is enabled by the daemon.

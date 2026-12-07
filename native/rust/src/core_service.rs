@@ -1,0 +1,412 @@
+use crate::{
+    ipc_protocol::{decode_message, encode_message, read_frame, write_frame, Frame, MessageType},
+    pty_engine::{PtyLaunchRequest, PtySession},
+    sandbox_runner::{ResourceLimits, SandboxExecRequest, SandboxExecResult, SandboxPolicy, SandboxRunner},
+    shell_vm::{ShellResult, ShellVm},
+    snapshot_store::{SnapshotInfo, SnapshotStore},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    io,
+    path::PathBuf,
+    sync::Arc,
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::mpsc,
+};
+#[cfg(unix)]
+use crate::ipc_protocol::bind_unix;
+#[cfg(windows)]
+use crate::ipc_protocol::create_named_pipe;
+
+#[derive(Clone)]
+pub struct CoreState {
+    pub runner: SandboxRunner,
+    pub snapshots: Arc<SnapshotStore>,
+    pub sandbox_launcher: PathBuf,
+}
+
+impl CoreState {
+    pub fn from_environment() -> io::Result<Self> {
+        let database = std::env::var_os("UNFOLD_CORE_DATABASE")
+            .map(PathBuf::from)
+            .unwrap_or_else(default_database_path);
+        let snapshots = SnapshotStore::open(database)
+            .map_err(|error| io::Error::other(format!("snapshot database initialization failed: {error}")))?;
+
+        let mut policy = SandboxPolicy::default();
+        if let Some(root) = std::env::var_os("UNFOLD_CGROUP_ROOT") {
+            policy.cgroup_root = Some(PathBuf::from(root));
+        }
+        if let Some(require) = std::env::var("UNFOLD_REQUIRE_CGROUP_V2").ok() {
+            policy.require_cgroup_v2 = !matches!(require.as_str(), "0" | "false" | "no");
+        }
+        let runner = SandboxRunner::new(policy);
+        let current = std::env::current_exe()?;
+        let launcher_name = if cfg!(windows) { "unfold-sandbox-exec.exe" } else { "unfold-sandbox-exec" };
+        let sandbox_launcher = std::env::var_os("UNFOLD_SANDBOX_EXEC")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| current.parent().unwrap_or(std::path::Path::new(".")).join(launcher_name));
+        if !sandbox_launcher.is_absolute() || !sandbox_launcher.is_file() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "UNFOLD sandbox launcher must exist beside the daemon or be configured with UNFOLD_SANDBOX_EXEC"));
+        }
+        Ok(Self { runner, snapshots: Arc::new(snapshots), sandbox_launcher })
+    }
+}
+
+fn default_database_path() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join("UNFOLD").join("Core").join("snapshots.sqlite3");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join("Library").join("Application Support").join("UNFOLD").join("snapshots.sqlite3");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
+            return PathBuf::from(data_home).join("unfold-core").join("snapshots.sqlite3");
+        }
+    }
+    std::env::var_os("HOME").map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(".local").join("share").join("unfold-core").join("snapshots.sqlite3")
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PingRequest {
+    pub nonce: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PingResponse {
+    pub nonce: String,
+    pub protocol_version: u8,
+    pub daemon: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ShellExecuteRequest {
+    pub workspace: PathBuf,
+    pub source: String,
+    #[serde(default)]
+    pub limits: ResourceLimits,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SnapshotCreateRequest {
+    pub directory: PathBuf,
+    pub parent_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SnapshotRestoreRequest {
+    pub snapshot_id: String,
+    pub destination: PathBuf,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PtyOpenRequest {
+    pub workspace: PathBuf,
+    pub executable: PathBuf,
+    #[serde(default)]
+    pub arguments: Vec<String>,
+    pub rows: u16,
+    pub columns: u16,
+    #[serde(default)]
+    pub limits: ResourceLimits,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PtyInputRequest {
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PtyResizeRequest {
+    pub rows: u16,
+    pub columns: u16,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PtyOutput {
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PtyExit {
+    pub exit_code: u32,
+    pub success: bool,
+    pub status: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ErrorResponse {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum CoreResponse {
+    Pong(PingResponse),
+    SandboxExecution(SandboxExecResult),
+    ShellExecution(ShellResult),
+    SnapshotCreated(SnapshotInfo),
+    SnapshotRestored(SnapshotInfo),
+    Acknowledged,
+    Error(ErrorResponse),
+}
+
+pub async fn handle_connection<S>(stream: S, state: Arc<CoreState>) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let frame = read_frame(&mut reader).await?;
+    if frame.msg_type == MessageType::PtyOpen {
+        return handle_pty_connection(frame, reader, writer, state).await;
+    }
+    let response_type = frame.msg_type;
+    let response = dispatch(frame, state).await;
+    let response_frame = match response {
+        Ok(response) => encode_message(response_type, &response)?,
+        Err(error) => encode_message(MessageType::Error, &CoreResponse::Error(error))?,
+    };
+    write_frame(&mut writer, &response_frame).await
+}
+
+async fn dispatch(frame: Frame, state: Arc<CoreState>) -> Result<CoreResponse, ErrorResponse> {
+    match frame.msg_type {
+        MessageType::Ping => {
+            let request: PingRequest = decode_message(&frame).map_err(protocol_error)?;
+            Ok(CoreResponse::Pong(PingResponse {
+                nonce: request.nonce,
+                protocol_version: crate::ipc_protocol::VERSION,
+                daemon: "unfold-core".to_owned(),
+            }))
+        }
+        MessageType::SandboxExecute => {
+            let request: SandboxExecRequest = decode_message(&frame).map_err(protocol_error)?;
+            let runner = state.runner.clone();
+            let result = tokio::task::spawn_blocking(move || runner.execute(request))
+                .await.map_err(|error| internal_error(format!("sandbox worker task failed: {error}")))?
+                .map_err(|error| execution_error(error.to_string()))?;
+            Ok(CoreResponse::SandboxExecution(result))
+        }
+        MessageType::ShellExecute => {
+            let request: ShellExecuteRequest = decode_message(&frame).map_err(protocol_error)?;
+            let runner = state.runner.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                ShellVm::new(runner, request.limits).execute(&request.workspace, &request.source)
+            }).await.map_err(|error| internal_error(format!("shell worker task failed: {error}")))?
+                .map_err(|error| execution_error(error.to_string()))?;
+            Ok(CoreResponse::ShellExecution(result))
+        }
+        MessageType::SnapshotCreate => {
+            let request: SnapshotCreateRequest = decode_message(&frame).map_err(protocol_error)?;
+            let store = Arc::clone(&state.snapshots);
+            let result = tokio::task::spawn_blocking(move || {
+                store.create_snapshot(&request.directory, request.parent_id.as_deref())
+            }).await.map_err(|error| internal_error(format!("snapshot task failed: {error}")))?
+                .map_err(|error| execution_error(error.to_string()))?;
+            Ok(CoreResponse::SnapshotCreated(result))
+        }
+        MessageType::SnapshotRestore => {
+            let request: SnapshotRestoreRequest = decode_message(&frame).map_err(protocol_error)?;
+            let store = Arc::clone(&state.snapshots);
+            let result = tokio::task::spawn_blocking(move || {
+                store.restore_snapshot(&request.snapshot_id, &request.destination)
+            }).await.map_err(|error| internal_error(format!("restore task failed: {error}")))?
+                .map_err(|error| execution_error(error.to_string()))?;
+            Ok(CoreResponse::SnapshotRestored(result))
+        }
+        _ => Err(ErrorResponse {
+            code: "message_not_supported".into(),
+            message: "message type is valid on the wire but is not a one-shot core operation".into(),
+        }),
+    }
+}
+
+async fn handle_pty_connection<R, W>(
+    frame: Frame,
+    mut reader: R,
+    mut writer: W,
+    state: Arc<CoreState>,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let request: PtyOpenRequest = decode_message(&frame)?;
+    let launch = PtyLaunchRequest {
+        sandbox_launcher: state.sandbox_launcher.clone(),
+        workspace: request.workspace,
+        executable: request.executable,
+        arguments: request.arguments,
+        rows: request.rows,
+        columns: request.columns,
+        limits: request.limits,
+    };
+    let session = tokio::task::spawn_blocking(move || PtySession::spawn_sandboxed(launch))
+        .await.map_err(|error| io::Error::other(format!("PTY spawn task failed: {error}")))??;
+    let session = Arc::new(session);
+    let (output_sender, mut output_receiver) = mpsc::channel::<Vec<u8>>(64);
+    let output_session = Arc::clone(&session);
+    let output_task = tokio::spawn(async move {
+        output_session.stream_output(output_sender).await
+    });
+    let open_ack = encode_message(MessageType::PtyOpen, &CoreResponse::Acknowledged)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    write_frame(&mut writer, &open_ack).await?;
+
+    loop {
+        tokio::select! {
+            incoming = read_frame(&mut reader) => {
+                let incoming = match incoming {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        let _ = session.terminate();
+                        let _ = tokio::task::spawn_blocking({
+                            let session = Arc::clone(&session);
+                            move || session.wait()
+                        }).await;
+                        return if error.kind() == io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(error) };
+                    }
+                };
+                match incoming.msg_type {
+                    MessageType::PtyInput => {
+                        let input: PtyInputRequest = decode_message(&incoming)?;
+                        session.write_input(input.bytes).await?;
+                    }
+                    MessageType::PtyResize => {
+                        let dimensions: PtyResizeRequest = decode_message(&incoming)?;
+                        session.resize(dimensions.rows, dimensions.columns)?;
+                        let ack = encode_message(MessageType::PtyResize, &CoreResponse::Acknowledged)
+                            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                        write_frame(&mut writer, &ack).await?;
+                    }
+                    MessageType::PtyClose => {
+                        let _ = session.terminate();
+                        let status = tokio::task::spawn_blocking({
+                            let session = Arc::clone(&session);
+                            move || session.wait()
+                        }).await.map_err(|error| io::Error::other(format!("PTY wait task failed: {error}")))??;
+                        let exit = PtyExit {
+                            exit_code: status.exit_code(),
+                            success: status.success(),
+                            status: status.to_string(),
+                        };
+                        let exit_frame = encode_message(MessageType::PtyExit, &exit)
+                            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                        write_frame(&mut writer, &exit_frame).await?;
+                        output_task.abort();
+                        return Ok(());
+                    }
+                    _ => {
+                        let _ = session.terminate();
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid message on PTY session channel"));
+                    }
+                }
+            }
+            output = output_receiver.recv() => {
+                match output {
+                    Some(bytes) => {
+                        let frame = encode_message(MessageType::PtyOutput, &PtyOutput { bytes })
+                            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                        write_frame(&mut writer, &frame).await?;
+                    }
+                    None => {
+                        let status = tokio::task::spawn_blocking({
+                            let session = Arc::clone(&session);
+                            move || session.wait()
+                        }).await.map_err(|error| io::Error::other(format!("PTY wait task failed: {error}")))??;
+                        let exit = PtyExit {
+                            exit_code: status.exit_code(),
+                            success: status.success(),
+                            status: status.to_string(),
+                        };
+                        let frame = encode_message(MessageType::PtyExit, &exit)
+                            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                        write_frame(&mut writer, &frame).await?;
+                        output_task.abort();
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn protocol_error(error: io::Error) -> ErrorResponse {
+    ErrorResponse { code: "invalid_request".into(), message: error.to_string() }
+}
+
+fn execution_error(message: String) -> ErrorResponse {
+    ErrorResponse { code: "execution_failed".into(), message }
+}
+
+fn internal_error(message: String) -> ErrorResponse {
+    ErrorResponse { code: "internal_error".into(), message }
+}
+
+pub async fn run_daemon() -> io::Result<()> {
+    let state = Arc::new(CoreState::from_environment()?);
+    #[cfg(unix)]
+    {
+        let path = std::env::var_os("UNFOLD_CORE_SOCKET")
+            .map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp/unfold.sock"));
+        let listener = bind_unix(&path).await?;
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => {
+                    let (stream, _) = accepted?;
+                    let state = Arc::clone(&state);
+                    tokio::spawn(async move {
+                        if let Err(error) = handle_connection(stream, state).await {
+                            tracing::warn!(%error, "UNFOLD core IPC connection closed");
+                        }
+                    });
+                }
+                signal = tokio::signal::ctrl_c() => {
+                    signal?;
+                    break;
+                }
+            }
+        }
+        let _ = tokio::fs::remove_file(path).await;
+    }
+    #[cfg(windows)]
+    {
+        let name = std::ffi::OsString::from(
+            std::env::var("UNFOLD_CORE_PIPE").unwrap_or_else(|_| r"\\.\pipe\unfold-core".to_owned())
+        );
+        let mut first_instance = true;
+        loop {
+            let server = create_named_pipe(&name, first_instance)?;
+            first_instance = false;
+            tokio::select! {
+                connected = server.connect() => {
+                    connected?;
+                    let state = Arc::clone(&state);
+                    tokio::spawn(async move {
+                        if let Err(error) = handle_connection(server, state).await {
+                            tracing::warn!(%error, "UNFOLD core named-pipe connection closed");
+                        }
+                    });
+                }
+                signal = tokio::signal::ctrl_c() => {
+                    signal?;
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}

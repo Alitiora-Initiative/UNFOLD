@@ -14,16 +14,16 @@ permissions:
 
 jobs:
   linux-native:
-    name: Rust, C, C++, Zig and AVX2 verification
+    name: Linux native algorithms and core crate tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-      - name: Compile and test Rust gateway
-        run: cargo test --manifest-path native/rust/Cargo.toml
+      - name: Compile and test shared Rust core
+        run: cargo test --manifest-path native/rust/Cargo.toml --all-targets
       - name: Install Zig 0.13
         uses: mlugg/setup-zig@v2
         with:
@@ -38,3 +38,27 @@ jobs:
         run: make -C native/cpp clean test
       - name: Assemble and execute AVX2 cosine tests
         run: make -C native/x86_64 clean all
+
+  macos-core:
+    name: macOS shared core compile
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Compile all core targets for macOS
+        run: cargo check --manifest-path native/rust/Cargo.toml --all-targets
+
+  windows-core:
+    name: Windows shared core compile
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Compile all core targets for Windows
+        run: cargo check --manifest-path native/rust/Cargo.toml --all-targets

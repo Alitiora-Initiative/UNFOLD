@@ -1,0 +1,1320 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+use wait_timeout::ChildExt;
+
+static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+const DEFAULT_OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
+const MAX_ARGUMENTS: usize = 4096;
+const MAX_ARGUMENT_BYTES: usize = 1024 * 1024;
+const MAX_TIMEOUT_MS: u64 = 15 * 60 * 1000;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResourceLimits {
+    pub timeout_ms: u64,
+    pub cpu_seconds: u64,
+    pub memory_bytes: u64,
+    pub max_processes: u32,
+    pub max_open_files: u64,
+    pub max_output_bytes: usize,
+}
+
+impl Default for ResourceLimits {
+    fn default() -> Self {
+        Self {
+            timeout_ms: 90_000,
+            cpu_seconds: 60,
+            memory_bytes: 1024 * 1024 * 1024,
+            max_processes: 64,
+            max_open_files: 256,
+            max_output_bytes: DEFAULT_OUTPUT_LIMIT,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SandboxExecRequest {
+    pub workspace: PathBuf,
+    pub executable: PathBuf,
+    #[serde(default)]
+    pub arguments: Vec<String>,
+    #[serde(default)]
+    pub environment: BTreeMap<String, String>,
+    #[serde(default)]
+    pub limits: ResourceLimits,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SandboxExecResult {
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    pub stdout: String,
+    pub stderr: String,
+    pub output_truncated: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SandboxPolicy {
+    pub require_cgroup_v2: bool,
+    pub cgroup_root: Option<PathBuf>,
+    pub require_rootfs: bool,
+    pub rootfs: Option<PathBuf>,
+    pub sandbox_uid: u32,
+    pub sandbox_gid: u32,
+}
+
+impl Default for SandboxPolicy {
+    fn default() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let uid = std::env::var("UNFOLD_SANDBOX_UID").ok()
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or_else(|| unsafe { if libc::geteuid() == 0 { 65534 } else { libc::geteuid() } });
+            let gid = std::env::var("UNFOLD_SANDBOX_GID").ok()
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or_else(|| unsafe { if libc::getegid() == 0 { 65534 } else { libc::getegid() } });
+            Self {
+                require_cgroup_v2: true,
+                cgroup_root: Some(PathBuf::from("/sys/fs/cgroup/unfold-core")),
+                require_rootfs: true,
+                rootfs: std::env::var_os("UNFOLD_SANDBOX_ROOTFS").map(PathBuf::from),
+                sandbox_uid: uid,
+                sandbox_gid: gid,
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Self {
+                require_cgroup_v2: false,
+                cgroup_root: None,
+                require_rootfs: false,
+                rootfs: None,
+                sandbox_uid: 0,
+                sandbox_gid: 0,
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct SandboxRunner {
+    policy: SandboxPolicy,
+}
+
+impl SandboxRunner {
+    pub fn new(policy: SandboxPolicy) -> Self {
+        Self { policy }
+    }
+
+    pub fn execute(&self, request: SandboxExecRequest) -> io::Result<SandboxExecResult> {
+        validate_request(&request)?;
+        #[cfg(target_os = "linux")]
+        { run_linux(&self.policy, request, OutputMode::Capture) }
+        #[cfg(target_os = "macos")]
+        { run_macos(request, OutputMode::Capture) }
+        #[cfg(windows)]
+        { run_windows(request, OutputMode::Capture) }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        { Err(io::Error::new(io::ErrorKind::Unsupported, "UNFOLD sandbox runner does not support this operating system")) }
+    }
+
+    pub fn execute_inherited(&self, request: SandboxExecRequest) -> io::Result<i32> {
+        validate_request(&request)?;
+        #[cfg(target_os = "linux")]
+        {
+            let result = run_linux(&self.policy, request, OutputMode::Inherit)?;
+            Ok(result.exit_code.unwrap_or(125))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let result = run_macos(request, OutputMode::Inherit)?;
+            Ok(result.exit_code.unwrap_or(125))
+        }
+        #[cfg(windows)]
+        {
+            let result = run_windows(request, OutputMode::Inherit)?;
+            Ok(result.exit_code.unwrap_or(125))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        { Err(io::Error::new(io::ErrorKind::Unsupported, "UNFOLD sandbox runner does not support this operating system")) }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum OutputMode {
+    Capture,
+    Inherit,
+}
+
+fn validate_request(request: &SandboxExecRequest) -> io::Result<()> {
+    if request.arguments.len() > MAX_ARGUMENTS {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox command has too many arguments"));
+    }
+    let argument_bytes = request.arguments.iter().try_fold(0usize, |total, value| {
+        if value.contains('\0') {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox argument contains a NUL byte"));
+        }
+        total.checked_add(value.len())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "sandbox argument size overflow"))
+    })?;
+    if argument_bytes > MAX_ARGUMENT_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox command arguments exceed 1 MiB"));
+    }
+    if !request.executable.is_absolute() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox executable must be an absolute path"));
+    }
+    if request.limits.timeout_ms == 0 || request.limits.timeout_ms > MAX_TIMEOUT_MS
+        || request.limits.cpu_seconds == 0
+        || request.limits.memory_bytes < 16 * 1024 * 1024
+        || request.limits.max_processes == 0
+        || request.limits.max_open_files < 16
+        || request.limits.max_output_bytes == 0
+        || request.limits.max_output_bytes > 64 * 1024 * 1024
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox resource limits are outside supported bounds"));
+    }
+    for (key, value) in &request.environment {
+        if !valid_environment_key(key) || value.contains('\0') || value.len() > 32_768 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox environment contains an invalid entry"));
+        }
+    }
+    let workspace = fs::symlink_metadata(&request.workspace)?;
+    if workspace.file_type().is_symlink() || !workspace.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox workspace must be a real directory"));
+    }
+    let canonical_workspace = fs::canonicalize(&request.workspace)?;
+    if canonical_workspace != request.workspace.canonicalize()? {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox workspace canonicalization changed"));
+    }
+    let executable = fs::metadata(&request.executable)?;
+    if !executable.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox executable is not a regular file"));
+    }
+    Ok(())
+}
+
+fn valid_environment_key(key: &str) -> bool {
+    matches!(
+        key,
+        "PATH" | "HOME" | "TMPDIR" | "TEMP" | "TMP" | "LANG" | "LC_ALL" | "TZ"
+            | "CARGO_HOME" | "CARGO_NET_OFFLINE" | "CARGO_TARGET_DIR" | "CARGO_INCREMENTAL"
+            | "GOPROXY" | "GOSUMDB" | "GOTOOLCHAIN" | "GOWORK" | "GOFLAGS" | "GOCACHE"
+            | "GOMODCACHE" | "NPM_CONFIG_OFFLINE" | "FOUNDRY_OFFLINE"
+            | "DOTNET_CLI_HOME" | "DOTNET_NOLOGO" | "DOTNET_CLI_TELEMETRY_OPTOUT"
+            | "DOTNET_SKIP_FIRST_TIME_EXPERIENCE" | "NUGET_PACKAGES" | "NUGET_XMLDOC_MODE"
+            | "PYTHONDONTWRITEBYTECODE" | "PYTHONUNBUFFERED" | "NODE_OPTIONS"
+    )
+}
+
+fn bounded_reader<R: Read + Send + 'static>(
+    mut reader: R,
+    maximum: usize,
+) -> thread::JoinHandle<io::Result<(Vec<u8>, bool)>> {
+    thread::spawn(move || {
+        let mut output = Vec::with_capacity(maximum.min(64 * 1024));
+        let mut truncated = false;
+        let mut buffer = [0u8; 16 * 1024];
+        loop {
+            let count = reader.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            let remaining = maximum.saturating_sub(output.len());
+            let captured = count.min(remaining);
+            output.extend_from_slice(&buffer[..captured]);
+            if captured < count {
+                truncated = true;
+            }
+        }
+        Ok((output, truncated))
+    })
+}
+
+#[cfg(unix)]
+fn finish_result(
+    status: ExitStatus,
+    start: Instant,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    timed_out: bool,
+    truncated: bool,
+) -> SandboxExecResult {
+    use std::os::unix::process::ExitStatusExt;
+    SandboxExecResult {
+        exit_code: status.code(),
+        signal: status.signal(),
+        timed_out,
+        duration_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        output_truncated: truncated,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_linux(policy: &SandboxPolicy, request: SandboxExecRequest, output_mode: OutputMode) -> io::Result<SandboxExecResult> {
+    use std::os::unix::process::CommandExt;
+    let start = Instant::now();
+    let rootfs = match (&policy.rootfs, policy.require_rootfs) {
+        (Some(path), _) => Some(validate_rootfs(path, &request.workspace, &request.executable)?),
+        (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UNFOLD_SANDBOX_ROOTFS is required for filesystem-isolated Linux execution")),
+        (None, false) => None,
+    };
+    let cgroup = match (&policy.cgroup_root, policy.require_cgroup_v2) {
+        (Some(root), _) => Some(Cgroup::create(root, &request.limits)?),
+        (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cgroup v2 is required but no delegated cgroup root is configured")),
+        (None, false) => None,
+    };
+    let (release_read, release_write) = create_release_pipe()?;
+    let mut command = base_command(&request);
+    match output_mode {
+        OutputMode::Capture => { command.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null()); }
+        OutputMode::Inherit => { command.stdout(Stdio::inherit()).stderr(Stdio::inherit()).stdin(Stdio::inherit()); }
+    }
+    let limits = request.limits.clone();
+    let sandbox_uid = policy.sandbox_uid;
+    let sandbox_gid = policy.sandbox_gid;
+    let rootfs_for_child = rootfs.clone();
+    let workspace_for_child = fs::canonicalize(&request.workspace)?;
+    unsafe {
+        command.pre_exec(move || {
+            libc::close(release_write);
+            if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
+            let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
+            if libc::unshare(namespaces) != 0 { return Err(io::Error::last_os_error()); }
+            if libc::mount(
+                std::ptr::null(),
+                b"/\0".as_ptr() as *const libc::c_char,
+                std::ptr::null(),
+                (libc::MS_REC | libc::MS_PRIVATE) as libc::c_ulong,
+                std::ptr::null(),
+            ) != 0 { return Err(io::Error::last_os_error()); }
+            let rootfs_path = rootfs_for_child.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "filesystem-isolation rootfs is missing"))?;
+            setup_linux_rootfs(rootfs_path, &workspace_for_child)?;
+            if set_linux_limits(&limits) != 0 { return Err(io::Error::last_os_error()); }
+            set_linux_identity(sandbox_uid, sandbox_gid)?;
+            if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
+            if install_network_seccomp() != 0 { return Err(io::Error::last_os_error()); }
+            let mut release = 0u8;
+            let read_count = libc::read(release_read, &mut release as *mut u8 as *mut libc::c_void, 1);
+            libc::close(release_read);
+            if read_count != 1 || release != 1 {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "sandbox parent did not authorize process release"));
+            }
+            Ok(())
+        });
+    }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            unsafe { libc::close(release_read); libc::close(release_write); }
+            drop(cgroup);
+            return Err(error);
+        }
+    };
+    unsafe { libc::close(release_read); }
+    if let Some(group) = &cgroup {
+        if let Err(error) = group.attach(child.id()) {
+            unsafe { libc::close(release_write); }
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            let _ = child.kill();
+            let _ = child.wait();
+            drop(group);
+            return Err(error);
+        }
+    }
+    let release_byte = [1u8];
+    let written = unsafe { libc::write(release_write, release_byte.as_ptr() as *const libc::c_void, 1) };
+    unsafe { libc::close(release_write); }
+    if written != 1 {
+        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(io::Error::new(io::ErrorKind::BrokenPipe, "failed to release sandbox process"));
+    }
+
+    if matches!(output_mode, OutputMode::Inherit) {
+        let status = child.wait_timeout(Duration::from_millis(request.limits.timeout_ms))?;
+        let timed_out = status.is_none();
+        let status = match status {
+            Some(status) => status,
+            None => {
+                if let Some(group) = &cgroup { group.kill_all(); }
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+                let _ = child.kill();
+                child.wait()?
+            }
+        };
+        if let Some(group) = &cgroup { group.kill_all(); }
+        drop(cgroup);
+        return Ok(SandboxExecResult {
+            exit_code: status.code(),
+            signal: status.signal(),
+            timed_out,
+            duration_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            stdout: String::new(),
+            stderr: String::new(),
+            output_truncated: false,
+        });
+    }
+
+    let stdout = child.stdout.take().ok_or_else(|| io::Error::other("stdout pipe was not created"))?;
+    let stderr = child.stderr.take().ok_or_else(|| io::Error::other("stderr pipe was not created"))?;
+    let out_reader = bounded_reader(stdout, request.limits.max_output_bytes);
+    let err_reader = bounded_reader(stderr, request.limits.max_output_bytes);
+    let status = child.wait_timeout(Duration::from_millis(request.limits.timeout_ms))?;
+    let timed_out = status.is_none();
+    let status = match status {
+        Some(status) => status,
+        None => {
+            if let Some(group) = &cgroup { group.kill_all(); }
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            let _ = child.kill();
+            child.wait()?
+        }
+    };
+    if let Some(group) = &cgroup { group.kill_all(); }
+    let (stdout_bytes, stdout_truncated) = join_reader(out_reader)?;
+    let (stderr_bytes, stderr_truncated) = join_reader(err_reader)?;
+    drop(cgroup);
+    Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, stdout_truncated || stderr_truncated))
+}
+
+
+#[cfg(target_os = "linux")]
+fn validate_rootfs(rootfs: &Path, workspace: &Path, executable: &Path) -> io::Result<PathBuf> {
+    if !rootfs.is_absolute() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox rootfs path must be absolute"));
+    }
+    let metadata = fs::symlink_metadata(rootfs)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox rootfs must be a real directory"));
+    }
+    let canonical_rootfs = fs::canonicalize(rootfs)?;
+    let canonical_workspace = fs::canonicalize(workspace)?;
+    if canonical_workspace.starts_with(&canonical_rootfs) || canonical_rootfs.starts_with(&canonical_workspace) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox rootfs and workspace must not contain one another"));
+    }
+    for mountpoint in ["workspace", "tmp", ".oldroot"] {
+        let path = canonical_rootfs.join(mountpoint);
+        let metadata = fs::symlink_metadata(&path).map_err(|error| {
+            io::Error::new(error.kind(), format!("sandbox rootfs is missing /{mountpoint} mountpoint: {error}"))
+        })?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("sandbox rootfs /{mountpoint} must be a real directory")));
+        }
+    }
+    let executable_relative = executable.strip_prefix("/").map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidInput, "sandbox executable must be an absolute path inside the rootfs")
+    })?;
+    let rootfs_executable = fs::canonicalize(canonical_rootfs.join(executable_relative))?;
+    if !rootfs_executable.starts_with(&canonical_rootfs) || !rootfs_executable.is_file() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "sandbox executable resolves outside the rootfs or is not a file"));
+    }
+    Ok(canonical_rootfs)
+}
+
+#[cfg(target_os = "linux")]
+fn setup_linux_rootfs(rootfs: &Path, workspace: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    fn path_string(path: &Path) -> io::Result<CString> {
+        CString::new(path.as_os_str().as_encoded_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "sandbox mount path contains NUL"))
+    }
+    let root = path_string(rootfs)?;
+    let workspace_source = path_string(workspace)?;
+    let workspace_target = path_string(&rootfs.join("workspace"))?;
+    let tmp_target = path_string(&rootfs.join("tmp"))?;
+    let old_root = path_string(&rootfs.join(".oldroot"))?;
+    let filesystem = CString::new("tmpfs").expect("static string");
+    let mount_options = CString::new("size=134217728,nosuid,nodev,mode=1777").expect("static string");
+
+    if unsafe { libc::mount(root.as_ptr(), root.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::mount(std::ptr::null(), root.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::mount(workspace_source.as_ptr(), workspace_target.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::mount(std::ptr::null(), workspace_target.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REMOUNT | libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, std::ptr::null()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::mount(std::ptr::null(), tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, mount_options.as_ptr() as *const libc::c_void) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::syscall(libc::SYS_pivot_root, root.as_ptr(), old_root.as_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::chdir(b"/\0".as_ptr() as *const libc::c_char) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::umount2(b"/.oldroot\0".as_ptr() as *const libc::c_char, libc::MNT_DETACH) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::rmdir(b"/.oldroot\0".as_ptr() as *const libc::c_char) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::chdir(b"/workspace\0".as_ptr() as *const libc::c_char) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn set_linux_identity(uid: u32, gid: u32) -> io::Result<()> {
+    let effective_uid = unsafe { libc::geteuid() };
+    let effective_gid = unsafe { libc::getegid() };
+    if effective_uid == 0 {
+        if unsafe { libc::setgroups(0, std::ptr::null()) } != 0
+            || unsafe { libc::setresgid(gid, gid, gid) } != 0
+            || unsafe { libc::setresuid(uid, uid, uid) } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        return Ok(());
+    }
+    if effective_uid != uid || effective_gid != gid {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "sandbox uid/gid differ from unprivileged daemon identity"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+struct Cgroup {
+    path: PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+impl Cgroup {
+    fn create(root: &Path, limits: &ResourceLimits) -> io::Result<Self> {
+        let controllers = Path::new("/sys/fs/cgroup/cgroup.controllers");
+        if !controllers.is_file() {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "host does not expose cgroup v2"));
+        }
+        fs::create_dir_all(root)?;
+        let root_metadata = fs::symlink_metadata(root)?;
+        if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cgroup root must be a real delegated directory"));
+        }
+        let id = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("job-{}-{id}", std::process::id()));
+        fs::create_dir(&path)?;
+        let setup = (|| {
+            write_control(&path.join("memory.max"), limits.memory_bytes.to_string().as_bytes())?;
+            write_control(&path.join("pids.max"), limits.max_processes.to_string().as_bytes())?;
+            write_control(&path.join("cpu.max"), b"100000 100000")?;
+            Ok(())
+        })();
+        if let Err(error) = setup {
+            let _ = fs::remove_dir(&path);
+            return Err(io::Error::new(error.kind(), format!("cannot configure cgroup v2 limits: {error}")));
+        }
+        Ok(Self { path })
+    }
+
+    fn attach(&self, pid: u32) -> io::Result<()> {
+        write_control(&self.path.join("cgroup.procs"), pid.to_string().as_bytes())
+    }
+
+    fn kill_all(&self) {
+        let _ = write_control(&self.path.join("cgroup.kill"), b"1");
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Cgroup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.path);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn write_control(path: &Path, value: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().write(true).open(path)?;
+    file.write_all(value)
+}
+
+#[cfg(target_os = "linux")]
+fn create_release_pipe() -> io::Result<(i32, i32)> {
+    let mut descriptors = [-1; 2];
+    let result = unsafe { libc::pipe2(descriptors.as_mut_ptr(), libc::O_CLOEXEC) };
+    if result != 0 { return Err(io::Error::last_os_error()); }
+    Ok((descriptors[0], descriptors[1]))
+}
+
+#[cfg(target_os = "linux")]
+fn set_linux_limits(limits: &ResourceLimits) -> i32 {
+    fn apply(resource: libc::__rlimit_resource_t, soft: u64) -> i32 {
+        let value = libc::rlimit { rlim_cur: soft as libc::rlim_t, rlim_max: soft as libc::rlim_t };
+        unsafe { libc::setrlimit(resource, &value) }
+    }
+    if apply(libc::RLIMIT_CPU, limits.cpu_seconds) != 0 { return -1; }
+    if apply(libc::RLIMIT_AS, limits.memory_bytes) != 0 { return -1; }
+    if apply(libc::RLIMIT_FSIZE, limits.memory_bytes.saturating_mul(2)) != 0 { return -1; }
+    if apply(libc::RLIMIT_NOFILE, limits.max_open_files) != 0 { return -1; }
+    0
+}
+
+#[cfg(target_os = "linux")]
+fn install_network_seccomp() -> i32 {
+    use libc::{sock_filter, sock_fprog};
+    const BPF_LD_W_ABS: u16 = 0x20;
+    const BPF_JMP_JEQ_K: u16 = 0x15;
+    const BPF_RET_K: u16 = 0x06;
+    const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
+    const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
+    const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+    #[cfg(target_arch = "x86_64")]
+    const AUDIT_ARCH: u32 = 0xC000_003E;
+    #[cfg(target_arch = "aarch64")]
+    const AUDIT_ARCH: u32 = 0xC000_00B7;
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    compile_error!("UNFOLD Linux seccomp filter requires x86-64 or AArch64");
+
+    let mut filters = Vec::<sock_filter>::new();
+    filters.push(sock_filter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 4 });
+    filters.push(sock_filter { code: BPF_JMP_JEQ_K, jt: 1, jf: 0, k: AUDIT_ARCH });
+    filters.push(sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_KILL_PROCESS });
+    filters.push(sock_filter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 0 });
+    let denied = [
+        libc::SYS_socket,
+        libc::SYS_socketpair,
+        libc::SYS_connect,
+        libc::SYS_accept,
+        libc::SYS_accept4,
+        libc::SYS_bind,
+        libc::SYS_listen,
+        libc::SYS_sendto,
+        libc::SYS_recvfrom,
+        libc::SYS_sendmsg,
+        libc::SYS_recvmsg,
+        libc::SYS_setsockopt,
+        libc::SYS_getsockopt,
+        libc::SYS_io_uring_setup,
+        libc::SYS_setns,
+        libc::SYS_unshare,
+        libc::SYS_mount,
+        libc::SYS_umount2,
+        libc::SYS_pivot_root,
+        libc::SYS_ptrace,
+        libc::SYS_bpf,
+        libc::SYS_open_by_handle_at,
+        libc::SYS_name_to_handle_at,
+        libc::SYS_reboot,
+        libc::SYS_swapon,
+        libc::SYS_swapoff,
+        libc::SYS_kexec_load,
+        libc::SYS_perf_event_open,
+        libc::SYS_keyctl,
+        libc::SYS_add_key,
+        libc::SYS_request_key,
+    ];
+    for syscall_number in denied {
+        filters.push(sock_filter { code: BPF_JMP_JEQ_K, jt: 0, jf: 1, k: syscall_number as u32 });
+        filters.push(sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ERRNO | libc::EPERM as u32 });
+    }
+    filters.push(sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ALLOW });
+    let mut program = sock_fprog {
+        len: filters.len() as u16,
+        filter: filters.as_mut_ptr(),
+    };
+    unsafe {
+        libc::prctl(
+            libc::PR_SET_SECCOMP,
+            libc::SECCOMP_MODE_FILTER,
+            &mut program as *mut sock_fprog,
+        )
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_macos(request: SandboxExecRequest, output_mode: OutputMode) -> io::Result<SandboxExecResult> {
+    use std::os::unix::process::CommandExt;
+    let start = Instant::now();
+    let workspace = fs::canonicalize(&request.workspace)?;
+    let temp = workspace.join(".unfold-tmp");
+    fs::create_dir_all(&temp)?;
+    let profile_path = std::env::temp_dir().join(format!(
+        "unfold-seatbelt-{}-{}.sb", std::process::id(), RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profile = seatbelt_profile(&workspace, &temp);
+    let mut profile_file = fs::OpenOptions::new().write(true).create_new(true).open(&profile_path)?;
+    use std::io::Write;
+    profile_file.write_all(profile.as_bytes())?;
+    profile_file.sync_all()?;
+    drop(profile_file);
+
+    let mut command = Command::new("/usr/bin/sandbox-exec");
+    command.arg("-f").arg(&profile_path).arg("--")
+        .arg(&request.executable).args(&request.arguments)
+        .current_dir(&workspace);
+    apply_environment(&mut command, &request, &temp);
+    match output_mode {
+        OutputMode::Capture => { command.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null()); }
+        OutputMode::Inherit => { command.stdout(Stdio::inherit()).stderr(Stdio::inherit()).stdin(Stdio::inherit()); }
+    }
+    let posix_limits = request.limits.clone();
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
+            set_posix_limits(&posix_limits)
+        });
+    }
+    let result = run_child_with_timeout(command, request.limits.clone(), output_mode, start);
+    let _ = fs::remove_file(&profile_path);
+    result
+}
+
+#[cfg(target_os = "macos")]
+fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
+    fn quote(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
+    }
+    format!(
+        "(version 1)\n(deny default)\n(allow process*)\n(allow file-read* (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/Library/Developer\") (subpath \"/Applications/Xcode.app\") (subpath \"{}\") (subpath \"{}\"))\n(allow file-write* (subpath \"{}\") (subpath \"{}\") (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\"))\n(deny network*)\n(allow sysctl-read)\n",
+        quote(workspace), quote(temp), quote(workspace), quote(temp)
+    )
+}
+
+#[cfg(any(target_os = "macos"))]
+fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
+    let entries = [
+        (libc::RLIMIT_CPU, limits.cpu_seconds),
+        (libc::RLIMIT_AS, limits.memory_bytes),
+        (libc::RLIMIT_FSIZE, limits.memory_bytes.saturating_mul(2)),
+        (libc::RLIMIT_NOFILE, limits.max_open_files),
+        (libc::RLIMIT_NPROC, limits.max_processes as u64),
+    ];
+    for (resource, value) in entries {
+        let limit = libc::rlimit { rlim_cur: value as libc::rlim_t, rlim_max: value as libc::rlim_t };
+        if unsafe { libc::setrlimit(resource, &limit) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+fn base_command(request: &SandboxExecRequest) -> Command {
+    let mut command = Command::new(&request.executable);
+    command.args(&request.arguments).current_dir(&request.workspace);
+    apply_environment(&mut command, request, &request.workspace.join(".unfold-tmp"));
+    command
+}
+
+fn apply_environment(command: &mut Command, request: &SandboxExecRequest, temp: &Path) {
+    command.env_clear();
+    command.env("PATH", if cfg!(windows) { "C:\\Windows\\System32;C:\\Windows" } else { "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" });
+    if cfg!(target_os = "linux") {
+        command.env("HOME", "/workspace");
+        command.env("TMPDIR", "/tmp");
+        command.env("TEMP", "/tmp");
+    } else {
+        command.env("HOME", request.workspace.join(".unfold-home"));
+        command.env("TMPDIR", temp);
+        command.env("TEMP", temp);
+    }
+    for (key, value) in &request.environment {
+        command.env(key, value);
+    }
+}
+
+fn join_reader(
+    reader: thread::JoinHandle<io::Result<(Vec<u8>, bool)>>,
+) -> io::Result<(Vec<u8>, bool)> {
+    reader.join().map_err(|_| io::Error::other("sandbox output reader panicked"))?
+}
+
+fn run_child_with_timeout(
+    mut command: Command,
+    limits: ResourceLimits,
+    output_mode: OutputMode,
+    start: Instant,
+) -> io::Result<SandboxExecResult> {
+    let mut child = command.spawn()?;
+    if matches!(output_mode, OutputMode::Inherit) {
+        let status = child.wait_timeout(Duration::from_millis(limits.timeout_ms))?;
+        let timed_out = status.is_none();
+        let status = match status {
+            Some(status) => status,
+            None => { let _ = child.kill(); child.wait()? }
+        };
+        return Ok(SandboxExecResult {
+            exit_code: status.code(),
+            signal: None,
+            timed_out,
+            duration_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            stdout: String::new(),
+            stderr: String::new(),
+            output_truncated: false,
+        });
+    }
+    let stdout = child.stdout.take().ok_or_else(|| io::Error::other("stdout pipe was not created"))?;
+    let stderr = child.stderr.take().ok_or_else(|| io::Error::other("stderr pipe was not created"))?;
+    let out_reader = bounded_reader(stdout, limits.max_output_bytes);
+    let err_reader = bounded_reader(stderr, limits.max_output_bytes);
+    let status = child.wait_timeout(Duration::from_millis(limits.timeout_ms))?;
+    let timed_out = status.is_none();
+    let status = match status {
+        Some(status) => status,
+        None => {
+            #[cfg(unix)]
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            let _ = child.kill();
+            child.wait()?
+        }
+    };
+    #[cfg(unix)]
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+    #[cfg(unix)]
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+    let (stdout_bytes, stdout_truncated) = join_reader(out_reader)?;
+    let (stderr_bytes, stderr_truncated) = join_reader(err_reader)?;
+    #[cfg(unix)]
+    {
+        Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, stdout_truncated || stderr_truncated))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(SandboxExecResult {
+            exit_code: status.code(), signal: None, timed_out,
+            duration_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+            output_truncated: stdout_truncated || stderr_truncated,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn run_windows(request: SandboxExecRequest, output_mode: OutputMode) -> io::Result<SandboxExecResult> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        Security::{
+            CreateRestrictedToken, FreeSid, OpenProcessToken, SECURITY_ATTRIBUTES,
+            SECURITY_CAPABILITIES, DISABLE_MAX_PRIVILEGE, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
+            TOKEN_QUERY, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, CONTAINER_INHERIT_ACE,
+        },
+        Security::Authorization::{
+            GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
+            EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, REVOKE_ACCESS,
+            NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_USER,
+        },
+        Security::Isolation::CreateAppContainerProfile,
+        Storage::FileSystem::FILE_ALL_ACCESS,
+        System::{
+            Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+            JobObjects::{
+                CreateJobObjectW, AssignProcessToJobObject, SetInformationJobObject,
+                TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+                JOB_OBJECT_LIMIT_JOB_TIME,
+            },
+            Threading::{
+                CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess,
+                GetExitCodeProcess, InitializeProcThreadAttributeList, ResumeThread,
+                TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+                CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
+                STARTF_USESTDHANDLES, STARTUPINFOEXW,
+            },
+            Pipes::CreatePipe,
+        },
+    };
+    let started = Instant::now();
+    let workspace = fs::canonicalize(&request.workspace)?;
+    let workspace_meta = fs::symlink_metadata(&workspace)?;
+    if workspace_meta.file_type().is_symlink() || !workspace_meta.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "AppContainer workspace must be a real directory"));
+    }
+    let private_home = workspace.join(".unfold-home");
+    let private_temp = workspace.join(".unfold-tmp");
+    create_private_directory(&private_home)?;
+    create_private_directory(&private_temp)?;
+
+    let sequence = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let profile_name = wide(&format!("UNFOLD.Core.{}.{}", std::process::id(), sequence));
+    let display_name = wide("UNFOLD isolated execution");
+    let description = wide("Temporary network-restricted UNFOLD build and terminal process");
+    let mut app_sid = ptr::null_mut();
+    let profile_status = unsafe {
+        CreateAppContainerProfile(
+            profile_name.as_ptr(), display_name.as_ptr(), description.as_ptr(),
+            ptr::null(), 0, &mut app_sid,
+        )
+    };
+    if profile_status < 0 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("AppContainer profile creation failed: HRESULT 0x{:08X}", profile_status as u32)));
+    }
+
+    let acl_result = unsafe { update_appcontainer_workspace_acl(&workspace, app_sid, true) };
+    let execution = match acl_result {
+        Ok(()) => windows_create_process(&request, &workspace, app_sid, started, output_mode),
+        Err(error) => Err(error),
+    };
+    let revoke_result = unsafe { update_appcontainer_workspace_acl(&workspace, app_sid, false) };
+    let deletion = unsafe {
+        windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile(profile_name.as_ptr())
+    };
+    unsafe { if !app_sid.is_null() { FreeSid(app_sid); } }
+
+    if let Err(error) = revoke_result {
+        return Err(io::Error::new(error.kind(), format!("AppContainer workspace ACL cleanup failed: {error}")));
+    }
+    if deletion < 0 {
+        return Err(io::Error::other(format!("AppContainer profile cleanup failed: HRESULT 0x{:08X}", deletion as u32)));
+    }
+    execution
+}
+
+#[cfg(windows)]
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "sandbox private directory must not be a symlink or non-directory"))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(path),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(windows)]
+unsafe fn update_appcontainer_workspace_acl(
+    workspace: &Path,
+    app_sid: windows_sys::Win32::Security::PSID,
+    grant: bool,
+) -> io::Result<()> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::{HLOCAL, LocalFree},
+        Security::{DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, CONTAINER_INHERIT_ACE},
+        Security::Authorization::{
+            GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
+            EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, REVOKE_ACCESS,
+            NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_USER,
+        },
+        Storage::FileSystem::FILE_ALL_ACCESS,
+    };
+    let path = wide(workspace.as_os_str());
+    let mut old_acl = ptr::null_mut();
+    let mut descriptor = ptr::null_mut();
+    let result = GetNamedSecurityInfoW(
+        path.as_ptr() as *mut u16,
+        1,
+        DACL_SECURITY_INFORMATION,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        &mut old_acl,
+        ptr::null_mut(),
+        &mut descriptor,
+    );
+    if result != 0 {
+        return Err(io::Error::from_raw_os_error(result as i32));
+    }
+
+    let trustee = TRUSTEE_W {
+        pMultipleTrustee: ptr::null_mut(),
+        MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+        TrusteeForm: TRUSTEE_IS_SID,
+        TrusteeType: TRUSTEE_IS_USER,
+        ptstrName: app_sid as *mut u16,
+    };
+    let entry = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: FILE_ALL_ACCESS,
+        grfAccessMode: if grant { GRANT_ACCESS } else { REVOKE_ACCESS },
+        grfInheritance: OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+        Trustee: trustee,
+    };
+    let mut new_acl = ptr::null_mut();
+    let acl_status = SetEntriesInAclW(1, &entry, old_acl, &mut new_acl);
+    if acl_status != 0 {
+        if !descriptor.is_null() { LocalFree(descriptor as HLOCAL); }
+        return Err(io::Error::from_raw_os_error(acl_status as i32));
+    }
+    let set_status = SetNamedSecurityInfoW(
+        path.as_ptr() as *mut u16,
+        1,
+        DACL_SECURITY_INFORMATION,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        new_acl,
+        ptr::null_mut(),
+    );
+    if !new_acl.is_null() { LocalFree(new_acl as HLOCAL); }
+    if !descriptor.is_null() { LocalFree(descriptor as HLOCAL); }
+    if set_status != 0 {
+        return Err(io::Error::from_raw_os_error(set_status as i32));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+unsafe fn windows_create_process(
+    request: &SandboxExecRequest,
+    workspace: &Path,
+    app_sid: windows_sys::Win32::Security::PSID,
+    started: Instant,
+    output_mode: OutputMode,
+) -> io::Result<SandboxExecResult> {
+    use std::{
+        os::windows::io::FromRawHandle,
+        ptr,
+    };
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        Security::{
+            CreateRestrictedToken, OpenProcessToken, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
+            DISABLE_MAX_PRIVILEGE, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
+        },
+        System::JobObjects::{
+            CreateJobObjectW, AssignProcessToJobObject, SetInformationJobObject,
+            TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_JOB_TIME,
+            JobObjectExtendedLimitInformation,
+        },
+        System::Pipes::CreatePipe,
+        System::Threading::{
+            CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess,
+            InitializeProcThreadAttributeList, DeleteProcThreadAttributeList, ResumeThread,
+            TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+            CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
+            STARTF_USESTDHANDLES, STARTUPINFOEXW,
+        },
+        System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+    };
+
+    let executable = fs::canonicalize(&request.executable)?;
+    let executable_w = wide(executable.as_os_str());
+    let workspace_w = wide(workspace.as_os_str());
+    let mut command_w = wide(&quote_windows_command_line(&executable, &request.arguments));
+    let mut environment = windows_environment(request)?;
+    let mut token: HANDLE = ptr::null_mut();
+    let mut restricted_token: HANDLE = ptr::null_mut();
+    if OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY, &mut token) == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let token_result = CreateRestrictedToken(
+        token, DISABLE_MAX_PRIVILEGE, 0, ptr::null(), 0, ptr::null(), 0, ptr::null(), &mut restricted_token,
+    );
+    CloseHandle(token);
+    if token_result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut capabilities = SECURITY_CAPABILITIES {
+        AppContainerSid: app_sid,
+        Capabilities: ptr::null_mut(),
+        CapabilityCount: 0,
+        Reserved: 0,
+    };
+    let mut attribute_bytes = 0usize;
+    let _ = InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut attribute_bytes);
+    if attribute_bytes == 0 {
+        CloseHandle(restricted_token);
+        return Err(io::Error::last_os_error());
+    }
+    let mut attribute_storage = vec![0usize; (attribute_bytes + std::mem::size_of::<usize>() - 1) / std::mem::size_of::<usize>()];
+    let attribute_list = attribute_storage.as_mut_ptr() as *mut _;
+    if InitializeProcThreadAttributeList(attribute_list, 1, 0, &mut attribute_bytes) == 0 {
+        CloseHandle(restricted_token);
+        return Err(io::Error::last_os_error());
+    }
+    if UpdateProcThreadAttribute(
+        attribute_list,
+        0,
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+        &mut capabilities as *mut SECURITY_CAPABILITIES as *mut _,
+        std::mem::size_of::<SECURITY_CAPABILITIES>(),
+        ptr::null_mut(),
+        ptr::null_mut(),
+    ) == 0 {
+        DeleteProcThreadAttributeList(attribute_list);
+        CloseHandle(restricted_token);
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut read_pipe: HANDLE = ptr::null_mut();
+    let mut write_pipe: HANDLE = ptr::null_mut();
+    let mut startup: STARTUPINFOEXW = std::mem::zeroed();
+    startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    let mut capture_pipe = false;
+    match output_mode {
+        OutputMode::Capture => {
+            let mut security = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: ptr::null_mut(),
+                bInheritHandle: 1,
+            };
+            if CreatePipe(&mut read_pipe, &mut write_pipe, &mut security, 0) == 0 {
+                DeleteProcThreadAttributeList(attribute_list);
+                CloseHandle(restricted_token);
+                return Err(io::Error::last_os_error());
+            }
+            if SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0) == 0 {
+                CloseHandle(read_pipe);
+                CloseHandle(write_pipe);
+                DeleteProcThreadAttributeList(attribute_list);
+                CloseHandle(restricted_token);
+                return Err(io::Error::last_os_error());
+            }
+            startup.StartupInfo.hStdOutput = write_pipe;
+            startup.StartupInfo.hStdError = write_pipe;
+            startup.StartupInfo.hStdInput = ptr::null_mut();
+            capture_pipe = true;
+        }
+        OutputMode::Inherit => {
+            startup.StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+            startup.StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+            startup.StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        }
+    }
+    startup.lpAttributeList = attribute_list;
+    let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
+    let creation = CreateProcessAsUserW(
+        restricted_token,
+        executable_w.as_ptr(),
+        command_w.as_mut_ptr(),
+        ptr::null(),
+        ptr::null(),
+        1,
+        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+        environment.as_mut_ptr() as *mut _,
+        workspace_w.as_ptr(),
+        &mut startup.StartupInfo,
+        &mut process_info,
+    );
+    CloseHandle(restricted_token);
+    DeleteProcThreadAttributeList(attribute_list);
+    if capture_pipe { CloseHandle(write_pipe); }
+    if creation == 0 {
+        if capture_pipe { CloseHandle(read_pipe); }
+        return Err(io::Error::last_os_error());
+    }
+
+    let job_name = wide(&format!("UNFOLD.Core.Job.{}.{}", std::process::id(), RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)));
+    let job = CreateJobObjectW(ptr::null(), job_name.as_ptr());
+    if job.is_null() {
+        TerminateProcess(process_info.hProcess, 125);
+        CloseHandle(process_info.hThread);
+        CloseHandle(process_info.hProcess);
+        if capture_pipe { CloseHandle(read_pipe); }
+        return Err(io::Error::last_os_error());
+    }
+    let mut job_limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+    job_limits.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+            | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_JOB_TIME;
+    job_limits.BasicLimitInformation.ActiveProcessLimit = request.limits.max_processes;
+    job_limits.BasicLimitInformation.PerJobUserTimeLimit =
+        (request.limits.cpu_seconds.saturating_mul(10_000_000)).min(i64::MAX as u64) as i64;
+    job_limits.ProcessMemoryLimit = request.limits.memory_bytes as usize;
+    if SetInformationJobObject(
+        job,
+        JobObjectExtendedLimitInformation,
+        &job_limits as *const _ as *const _,
+        std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+    ) == 0 || AssignProcessToJobObject(job, process_info.hProcess) == 0 {
+        TerminateProcess(process_info.hProcess, 125);
+        CloseHandle(job);
+        CloseHandle(process_info.hThread);
+        CloseHandle(process_info.hProcess);
+        if capture_pipe { CloseHandle(read_pipe); }
+        return Err(io::Error::last_os_error());
+    }
+    if ResumeThread(process_info.hThread) == u32::MAX {
+        TerminateProcess(process_info.hProcess, 125);
+        CloseHandle(job);
+        CloseHandle(process_info.hThread);
+        CloseHandle(process_info.hProcess);
+        if capture_pipe { CloseHandle(read_pipe); }
+        return Err(io::Error::last_os_error());
+    }
+    CloseHandle(process_info.hThread);
+
+    let output_reader = if capture_pipe {
+        let maximum_output_bytes = request.limits.max_output_bytes;
+        Some(std::thread::spawn(move || {
+            let mut file = std::fs::File::from_raw_handle(read_pipe as *mut _);
+            let mut bytes = Vec::new();
+            let mut truncated = false;
+            let mut buffer = [0u8; 16 * 1024];
+            loop {
+                match file.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        let remaining = maximum_output_bytes.saturating_sub(bytes.len());
+                        let copied = count.min(remaining);
+                        bytes.extend_from_slice(&buffer[..copied]);
+                        if copied != count { truncated = true; }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok((bytes, truncated))
+        }))
+    } else {
+        None
+    };
+
+    let timeout = WaitForSingleObject(process_info.hProcess, request.limits.timeout_ms.min(u32::MAX as u64) as u32);
+    let timed_out = timeout == WAIT_TIMEOUT;
+    if timed_out {
+        TerminateJobObject(job, 124);
+        let _ = WaitForSingleObject(process_info.hProcess, 10_000);
+    } else if timeout != WAIT_OBJECT_0 {
+        TerminateJobObject(job, 125);
+        CloseHandle(process_info.hProcess);
+        CloseHandle(job);
+        return Err(io::Error::last_os_error());
+    }
+    let mut exit_code = 125u32;
+    if GetExitCodeProcess(process_info.hProcess, &mut exit_code) == 0 {
+        CloseHandle(process_info.hProcess);
+        CloseHandle(job);
+        return Err(io::Error::last_os_error());
+    }
+    CloseHandle(process_info.hProcess);
+    CloseHandle(job);
+
+    let (stdout, truncated) = match output_reader {
+        Some(reader) => {
+            let (bytes, truncated) = reader.join()
+                .map_err(|_| io::Error::other("Windows sandbox output reader panicked"))??;
+            (String::from_utf8_lossy(&bytes).into_owned(), truncated)
+        }
+        None => (String::new(), false),
+    };
+    Ok(SandboxExecResult {
+        exit_code: Some(exit_code as i32),
+        signal: None,
+        timed_out,
+        duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+        stdout,
+        stderr: String::new(),
+        output_truncated: truncated,
+    })
+}
+
+#[cfg(windows)]
+fn wide(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    value.as_ref().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+fn quote_windows_command_line(executable: &Path, arguments: &[String]) -> String {
+    fn quote(value: &str) -> String {
+        if !value.is_empty() && !value.chars().any(|ch| ch.is_whitespace() || ch == '"') {
+            return value.to_owned();
+        }
+        let mut output = String::from("\"");
+        let mut slashes = 0usize;
+        for character in value.chars() {
+            if character == '\\' {
+                slashes += 1;
+            } else if character == '"' {
+                output.push_str(&"\\".repeat(slashes * 2 + 1));
+                output.push('"');
+                slashes = 0;
+            } else {
+                output.push_str(&"\\".repeat(slashes));
+                output.push(character);
+                slashes = 0;
+            }
+        }
+        output.push_str(&"\\".repeat(slashes * 2));
+        output.push('"');
+        output
+    }
+    let mut parts = vec![quote(&executable.to_string_lossy())];
+    parts.extend(arguments.iter().map(|argument| quote(argument)));
+    parts.join(" ")
+}
+
+#[cfg(windows)]
+fn windows_environment(request: &SandboxExecRequest) -> io::Result<Vec<u16>> {
+    let mut values = BTreeMap::<String, String>::new();
+    for key in ["SYSTEMROOT", "WINDIR"] {
+        if let Some(value) = std::env::var_os(key) {
+            values.insert(key.to_owned(), value.to_string_lossy().into_owned());
+        }
+    }
+    for (key, value) in &request.environment {
+        values.insert(key.to_ascii_uppercase(), value.clone());
+    }
+    let workspace = request.workspace.to_string_lossy().into_owned();
+    values.insert("PATH".to_owned(), r"C:\Windows\System32;C:\Windows".to_owned());
+    values.insert("TEMP".to_owned(), format!("{workspace}\\.unfold-tmp"));
+    values.insert("TMP".to_owned(), format!("{workspace}\\.unfold-tmp"));
+    values.insert("HOME".to_owned(), format!("{workspace}\\.unfold-home"));
+    values.insert("USERPROFILE".to_owned(), format!("{workspace}\\.unfold-home"));
+    values.insert("APPDATA".to_owned(), format!("{workspace}\\.unfold-home\\AppData\\Roaming"));
+    values.insert("LOCALAPPDATA".to_owned(), format!("{workspace}\\.unfold-home\\AppData\\Local"));
+    values.insert("UNFOLD_WORKSPACE".to_owned(), workspace);
+    let mut output = Vec::new();
+    for (key, value) in values {
+        output.extend(key.encode_utf16());
+        output.push('=' as u16);
+        output.extend(value.encode_utf16());
+        output.push(0);
+    }
+    output.push(0);
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_validation_rejects_relative_executables_and_invalid_limits() {
+        let mut request = SandboxExecRequest {
+            workspace: std::env::current_dir().expect("cwd"),
+            executable: PathBuf::from("echo"),
+            arguments: Vec::new(),
+            environment: BTreeMap::new(),
+            limits: ResourceLimits::default(),
+        };
+        assert!(validate_request(&request).is_err());
+        request.executable = std::env::current_exe().expect("current executable");
+        request.limits.timeout_ms = 0;
+        assert!(validate_request(&request).is_err());
+    }
+
+    #[test]
+    fn environment_allowlist_rejects_loader_injection() {
+        assert!(valid_environment_key("PATH"));
+        assert!(valid_environment_key("CARGO_NET_OFFLINE"));
+        assert!(!valid_environment_key("LD_PRELOAD"));
+        assert!(!valid_environment_key("DYLD_INSERT_LIBRARIES"));
+        assert!(!valid_environment_key("HTTP_PROXY"));
+    }
+
+    #[test]
+    fn resource_limits_have_bounded_defaults() {
+        let limits = ResourceLimits::default();
+        assert!(limits.timeout_ms > 0 && limits.timeout_ms <= MAX_TIMEOUT_MS);
+        assert!(limits.memory_bytes >= 16 * 1024 * 1024);
+        assert!(limits.max_output_bytes <= 64 * 1024 * 1024);
+    }
+}
