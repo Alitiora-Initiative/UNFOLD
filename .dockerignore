@@ -17,3 +17,4 @@ scripts/*
 !scripts/build_runner.py
 docs
 node_modules
+!scripts/unfl_terminal_entrypoint.sh
