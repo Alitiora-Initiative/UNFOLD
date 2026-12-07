@@ -29,6 +29,7 @@ upgrade/uninstall tests and signed auto-updates remain release gates.
 - **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
 - **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
 - **Offline polyglot Build & Verify:** trusted Ubuntu containers support Python/JavaScript, C/C++, Go, .NET, Rust, TypeScript and Solidity profiles. The Rust profile covers approved SHA-2, Keccak/SHA-3, Ed25519 verification and zeroization crates; TypeScript exposes Node Web Crypto; Solidity uses a pinned compiler and Foundry local-EVM tests. Jobs run without network access, wallet secrets, RPC endpoints or transaction broadcasting.
+- **UNFL Terminal prototype:** the installed Tauri desktop app can start a local Ubuntu shell in a separate Docker container. It requires Docker Desktop/Engine and a manually built terminal image; it is not exposed as a host shell in the browser. The terminal is still an optional prototype with volume-quota, offline asset and cross-platform release gates.
   See [the cryptography development guide](docs/CRYPTO_DEVELOPMENT.md) for supported primitives and security boundaries.
 
 Generated code is not executed by the FastAPI service. The application fails closed when a model is unavailable; it does not fabricate a saved result.
