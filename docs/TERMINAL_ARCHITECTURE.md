@@ -24,7 +24,7 @@ user's terminal commands.
 - A named Docker volume, `unfl-terminal-workspace`, is mounted at
   `/workspace`; files there survive a terminal session stop/restart.
 - The terminal session is stopped when the user stops it or the desktop app
-  exits.
+  exits. The PTY reader stops sessions that exceed the 16 MiB output ceiling.
 
 The terminal is a local desktop feature. A browser-only deployment displays
 that the desktop runtime is required and does not pretend it can open a shell.
@@ -75,9 +75,19 @@ restricted container.
 - The named workspace volume is currently shared by this local UNFL Terminal
   image on the same Docker daemon; per-OS-user volume separation is required
   before multi-user desktop deployments.
-- The xterm.js 5.5.0 renderer is currently loaded from jsDelivr, so the first
-  view needs network access to fetch that UI asset. Vendor it into the
-  application before claiming a fully offline installer.
+- The xterm.js 5.5.0 renderer is currently loaded from the pinned jsDelivr
+  release, so the first view needs network access to fetch that UI asset.
+  Vendor it into the application before claiming a fully offline installer.
+- The PTY stream stops a session after 16 MiB of emitted output. This protects
+  the desktop event channel from unbounded output, but it is not a complete
+  terminal disk quota or session-lifetime policy.
+- The persistent Docker workspace volume has no enforced disk quota or
+  automated cleanup/backup policy. An owner must manage its disk usage. Add a
+  quota-aware workspace store before broad or multi-user release.
+- The terminal image runs without internet/package downloads. Although it
+  includes the Anchor CLI, the Anchor example's full dependency set is not
+  guaranteed to be pre-cached, so Anchor builds are not certified by this
+  terminal prototype yet.
 - The initial terminal is local to the desktop host. There is no remote
   terminal broker, browser-to-cloud PTY service, multi-user session broker or
   agent raw-shell API.
