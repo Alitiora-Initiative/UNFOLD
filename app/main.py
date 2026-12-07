@@ -1,6 +1,7 @@
 """FastAPI application and HTTP API for UNFOLD."""
 import asyncio
 import base64
+import hashlib
 import io
 import os
 import re
@@ -263,7 +264,7 @@ async def materialize(
                 source_provenance = {
                     "filename": source_name,
                     "source_type": "image",
-                    "sha256": __import__("hashlib").sha256(content).hexdigest(),
+                    "sha256": hashlib.sha256(content).hexdigest(),
                     "byte_length": len(content),
                     "extracted_characters": 0,
                     "truncated": False,
