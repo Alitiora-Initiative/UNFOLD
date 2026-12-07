@@ -84,3 +84,16 @@ The credential is not exposed as a window property, but a compromised same-origi
 script can still issue authenticated requests through the bridge. This does not
 yet encrypt the SQLite database or protect against malware running as the same OS user. Those remain
 explicit hardening requirements before public distribution.
+
+## Phase 7 — native Ubuntu terminal
+
+The desktop now contains a native PTY bridge to the isolated
+`unfl-terminal:1` Ubuntu image. It provides an interactive shell backed by
+Docker, separate from the Python/FastAPI sidecar. Docker Engine/Desktop is a
+host prerequisite; the image is built and smoke-tested with
+`bash scripts/build_unfl_terminal_image.sh`. The session container has no
+network, uses a read-only root and non-root UID, drops capabilities, applies
+resource limits and retains a persistent workspace volume. Host folders and
+Code Studio project snapshots are not yet mounted or synchronized. Details:
+[UNFL Terminal](UNFL_TERMINAL.md).
+
