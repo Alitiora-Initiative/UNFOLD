@@ -8,7 +8,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/sandbox-tmp \
     TMPDIR=/build-tmp
 
-RUN apt-get update \
+RUN mkdir -p /build-tmp /sandbox-tmp \
+    && chmod 1777 /build-tmp /sandbox-tmp \
+    && apt-get update \
     && apt-get install -y --no-install-recommends python3 ca-certificates \
     && npm install --global --ignore-scripts --no-audit --no-fund typescript@7.0.2 \
     && node --version \

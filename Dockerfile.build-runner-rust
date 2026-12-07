@@ -14,7 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/sandbox-tmp \
     TMPDIR=/build-tmp
 
-RUN apt-get update \
+RUN mkdir -p /build-tmp /sandbox-tmp \
+    && chmod 1777 /build-tmp /sandbox-tmp \
+    && apt-get update \
     && apt-get install -y --no-install-recommends python3 ca-certificates \
     && rustup component add rustfmt clippy \
     && rm -rf /var/lib/apt/lists/*
