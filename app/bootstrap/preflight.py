@@ -5,6 +5,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from app.core.result import Result, failure, success
 _ALLOWED = {"development", "dev", "test", "testing", "staging", "production", "prod"}
+_DESKTOP_TRUE = {"1", "true", "yes"}
+
+
+def _environment_is_allowed(environment: str) -> bool:
+    if environment in _ALLOWED:
+        return True
+    if environment != "desktop":
+        return False
+    if os.getenv("UNFOLD_DESKTOP_MODE", "").strip().lower() not in _DESKTOP_TRUE:
+        return False
+    try:
+        port = int(os.getenv("UNFOLD_DESKTOP_PORT", ""))
+    except ValueError:
+        return False
+    return 1024 <= port <= 65535
 _INTEGER_SETTINGS = {"PORT": (1, 65535), "DB_POOL_MAX_SIZE": (2, 40), "UNFOLD_MONTHLY_MAX_REQUESTS": (0, 1000000), "UNFOLD_MONTHLY_MAX_TOKENS": (0, 10000000000), "UNFOLD_BUILD_TIMEOUT_SECONDS": (1, 3600)}
 @dataclass(frozen=True, slots=True)
 class PreflightCheck:
@@ -20,7 +35,8 @@ class PreflightReport:
 def run_startup_preflight(data_directory: str | Path | None = None, *, minimum_free_bytes: int = 16 * 1024 * 1024) -> Result[PreflightReport]:
     checks: list[PreflightCheck] = []
     environment = os.getenv("APP_ENV", "development").strip().lower()
-    checks.append(PreflightCheck("APP_ENV", environment in _ALLOWED, "Runtime environment is recognized." if environment in _ALLOWED else "APP_ENV is not recognized."))
+    environment_valid = _environment_is_allowed(environment)
+    checks.append(PreflightCheck("APP_ENV", environment_valid, "Runtime environment is recognized." if environment_valid else "APP_ENV is not recognized or desktop mode is not configured."))
     for name, (minimum, maximum) in _INTEGER_SETTINGS.items():
         raw = os.getenv(name)
         if raw is None or not raw.strip(): continue
