@@ -58,7 +58,7 @@ pub fn canonicalizeWithin(
     {
         return error.InvalidPath;
     }
-    var components: std.ArrayList([]const u8) = .empty;
+    var components: std.ArrayList([]const u8) = .{};
     defer components.deinit(allocator);
     var iterator = std.mem.splitScalar(u8, candidate, '/');
     while (iterator.next()) |component| {
@@ -101,7 +101,7 @@ pub fn openExistingWithin(
     if (current_fd < 0) return error.InvalidRoot;
     errdefer _ = close(current_fd);
     var iterator = std.mem.splitScalar(u8, candidate, '/');
-    var components: std.ArrayList([]const u8) = .empty;
+    var components: std.ArrayList([]const u8) = .{};
     defer components.deinit(allocator);
     while (iterator.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".")) continue;
