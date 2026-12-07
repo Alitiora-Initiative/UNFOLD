@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "unfold_seccomp_filter.h"
+#include "unfold_elf_validator.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -73,6 +74,19 @@ static int valid_executable(const char *path) {
     }
     return 1;
 }
+static int validate_bootstrap_library(const char *rootfs) {
+    char path[PATH_MAX];
+    const int length = snprintf(path, sizeof(path), "%s/lib/libunfold-seccomp.so", rootfs);
+    if (length < 0 || (size_t)length >= sizeof(path)) return -1;
+    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return -1;
+    struct stat status;
+    const int valid = fstat(fd, &status) == 0 && S_ISREG(status.st_mode)
+        && (status.st_mode & (S_ISUID | S_ISGID)) == 0;
+    close(fd);
+    return valid ? 0 : -1;
+}
+
 static int prepare_readonly_rootfs(const char *rootfs) {
     char temporary_path[PATH_MAX];
     struct stat status;
@@ -102,6 +116,11 @@ static int run_isolated(const char *rootfs, char **command) {
         fprintf(stderr, "sandbox executable must be an absolute path without parent traversal\n");
         return 64;
     }
+    if (unfold_validate_dynamic_elf(resolved, command[0]) != 0
+        || validate_bootstrap_library(resolved) != 0) {
+        fprintf(stderr, "rootfs must contain a validated dynamic ELF and /lib/libunfold-seccomp.so\\n");
+        return 64;
+    }
     if (enter_user_namespace() != 0) {
         perror("unprivileged user namespace setup failed");
         return 70;
@@ -118,9 +137,10 @@ static int run_isolated(const char *rootfs, char **command) {
         if (chroot(resolved) != 0 || chdir("/") != 0) _exit(71);
         if (set_limits() != 0 || prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) _exit(71);
         umask(077);
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(71);
         if (clearenv() != 0 || setenv("PATH", "/usr/bin:/bin", 1) != 0
-            || setenv("HOME", "/", 1) != 0 || setenv("LANG", "C", 1) != 0) _exit(71);
-        if (unfold_install_job_filter() != 0) _exit(72);
+            || setenv("HOME", "/", 1) != 0 || setenv("LANG", "C", 1) != 0
+            || setenv("LD_PRELOAD", "/lib/libunfold-seccomp.so", 1) != 0) _exit(71);
         execv(command[0], command);
         _exit(errno == ENOENT ? 127 : 126);
     }
