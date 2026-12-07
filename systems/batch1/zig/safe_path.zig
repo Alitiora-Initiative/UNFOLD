@@ -101,7 +101,7 @@ pub fn openExistingWithin(
     if (current_fd < 0) return error.InvalidRoot;
     errdefer _ = close(current_fd);
     var iterator = std.mem.splitScalar(u8, candidate, '/');
-    var components: std.ArrayList([]const u8) = .{};
+    var components = std.ArrayList([]const u8).init(allocator);
     defer components.deinit();
     while (iterator.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".")) continue;
