@@ -22,6 +22,14 @@ MAX_OUTPUT = 16_000
 MAX_SECONDS_PER_CHECK = 25
 MAX_SECONDS_PER_HEAVY_CHECK = 60
 MAX_PROGRAM_SECONDS = 8
+GENERATED_CACHE_PARTS = {"__pycache__", ".pytest_cache"}
+
+
+def _is_generated_cache_artifact(path: Path) -> bool:
+    """Ignore interpreter/test-runner caches, never actual project source."""
+    return path.suffix.lower() == ".pyc" or any(
+        part in GENERATED_CACHE_PARTS for part in path.parts
+    )
 
 DEFAULT_ALLOWED_SUFFIXES = {
     ".py", ".js", ".html", ".css", ".json", ".toml", ".sh",
@@ -42,7 +50,7 @@ def _safe_source(root: Path) -> list[Path]:
     for path in root.rglob("*"):
         if path.is_symlink():
             raise ValueError("Symlinks are not allowed in a build snapshot.")
-        if not path.is_file():
+        if not path.is_file() or _is_generated_cache_artifact(path):
             continue
         resolved = path.resolve(strict=True)
         if root not in resolved.parents:
@@ -155,6 +163,7 @@ def _reject_unverified_sources(work: Path) -> None:
         path.relative_to(work).as_posix()
         for path in work.rglob("*")
         if path.is_file()
+        and not _is_generated_cache_artifact(path)
         and (
             path.suffix.lower() not in reviewed_default | reviewed_profiles
             and path.name.lower() not in reviewed_names
@@ -677,7 +686,11 @@ def verify(source: Path) -> int:
     work = Path(tempfile.gettempdir()) / "unfold-project"
     if work.exists():
         shutil.rmtree(work)
-    shutil.copytree(root, work)
+    shutil.copytree(
+        root,
+        work,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
+    )
     _reject_unverified_sources(work)
     profile = _detect_profile(work)
     emit("UNFOLD runner profile: " + profile)
