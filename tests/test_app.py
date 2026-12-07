@@ -111,6 +111,10 @@ def test_csv_upload_passes_real_source_values_to_model(tmp_path, monkeypatch):
     assert "Jan,12" in captured["source_text"]
     assert "Feb,18" in captured["source_text"]
     assert captured["source_type"] == "csv"
+    assert captured["source_provenance"]["filename"] == "sales.csv"
+    assert captured["source_provenance"]["source_type"] == "csv"
+    assert captured["source_provenance"]["sha256"]
+    assert any("CSV row 2" in segment["locator"] for segment in captured["source_provenance"]["segments"])
 
 
 def test_image_upload_checks_file_signature(tmp_path, monkeypatch):
