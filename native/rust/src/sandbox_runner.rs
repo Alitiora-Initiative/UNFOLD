@@ -263,7 +263,7 @@ fn finish_result(
 
 #[cfg(target_os = "linux")]
 fn run_linux(policy: &SandboxPolicy, request: SandboxExecRequest, output_mode: OutputMode) -> io::Result<SandboxExecResult> {
-    use std::os::unix::process::CommandExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     let start = Instant::now();
     let rootfs = match (&policy.rootfs, policy.require_rootfs) {
         (Some(path), _) => Some(validate_rootfs(path, &request.workspace, &request.executable)?),
@@ -512,7 +512,7 @@ impl Cgroup {
         let id = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let path = root.join(format!("job-{}-{id}", std::process::id()));
         fs::create_dir(&path)?;
-        let setup = (|| {
+        let setup: io::Result<()> = (|| {
             write_control(&path.join("memory.max"), limits.memory_bytes.to_string().as_bytes())?;
             write_control(&path.join("pids.max"), limits.max_processes.to_string().as_bytes())?;
             write_control(&path.join("cpu.max"), b"100000 100000")?;
@@ -805,7 +805,7 @@ fn run_windows(request: SandboxExecRequest, output_mode: OutputMode) -> io::Resu
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
         Security::{
-            CreateRestrictedToken, FreeSid, OpenProcessToken, SECURITY_ATTRIBUTES,
+            CreateRestrictedToken, FreeSid, SECURITY_ATTRIBUTES,
             SECURITY_CAPABILITIES, DISABLE_MAX_PRIVILEGE, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
             TOKEN_QUERY, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, CONTAINER_INHERIT_ACE,
         },
@@ -827,7 +827,7 @@ fn run_windows(request: SandboxExecRequest, output_mode: OutputMode) -> io::Resu
             },
             Threading::{
                 CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess,
-                GetExitCodeProcess, InitializeProcThreadAttributeList, ResumeThread,
+                GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread,
                 TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
                 CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
                 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
@@ -864,7 +864,7 @@ fn run_windows(request: SandboxExecRequest, output_mode: OutputMode) -> io::Resu
 
     let acl_result = unsafe { update_appcontainer_workspace_acl(&workspace, app_sid, true) };
     let execution = match acl_result {
-        Ok(()) => windows_create_process(&request, &workspace, app_sid, started, output_mode),
+        Ok(()) => unsafe { windows_create_process(&request, &workspace, app_sid, started, output_mode) },
         Err(error) => Err(error),
     };
     let revoke_result = unsafe { update_appcontainer_workspace_acl(&workspace, app_sid, false) };
@@ -979,7 +979,7 @@ unsafe fn windows_create_process(
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
         Security::{
-            CreateRestrictedToken, OpenProcessToken, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
+            CreateRestrictedToken, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
             DISABLE_MAX_PRIVILEGE, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
         },
         System::JobObjects::{
@@ -991,7 +991,7 @@ unsafe fn windows_create_process(
         },
         System::Pipes::CreatePipe,
         System::Threading::{
-            CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess,
+            CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
             InitializeProcThreadAttributeList, DeleteProcThreadAttributeList, ResumeThread,
             TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
             CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,

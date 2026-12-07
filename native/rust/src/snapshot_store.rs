@@ -234,13 +234,14 @@ fn canonical_directory(path: &Path) -> io::Result<PathBuf> {
 fn collect_files(root: &Path, current: &Path, output: &mut Vec<FileRecord>) -> io::Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
-        let metadata = fs::symlink_metadata(entry.path())?;
+        let entry_path = entry.path();
+        let metadata = fs::symlink_metadata(&entry_path)?;
         let file_type = metadata.file_type();
         if file_type.is_symlink() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot refuses symbolic links"));
         }
         if file_type.is_dir() {
-            collect_files(root, &entry.path(), output)?;
+            collect_files(root, &entry_path, output)?;
             continue;
         }
         if !file_type.is_file() {
@@ -249,17 +250,17 @@ fn collect_files(root: &Path, current: &Path, output: &mut Vec<FileRecord>) -> i
         if metadata.len() > MAX_FILE_BYTES {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot file exceeds the 64 MiB per-file limit"));
         }
-        let relative = entry.path().strip_prefix(root)
+        let relative = entry_path.strip_prefix(root)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "file escaped the snapshot root"))?;
         validate_relative_path(relative)?;
         let path = relative.to_str()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "snapshot path is not valid UTF-8"))?
             .replace(std::path::MAIN_SEPARATOR, "/");
-        let mut file = File::open(entry.path())?;
+        let mut file = File::open(&entry_path)?;
         let before = file.metadata()?;
         let mut bytes = Vec::with_capacity(before.len() as usize);
         file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-        let after = fs::metadata(entry.path())?;
+        let after = fs::metadata(&entry_path)?;
         if before.len() != after.len() || before.modified().ok() != after.modified().ok() || bytes.len() as u64 != after.len() {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "file changed during snapshot capture; retry after writes stop"));
         }
