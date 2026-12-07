@@ -84,3 +84,21 @@ The credential is not exposed as a window property, but a compromised same-origi
 script can still issue authenticated requests through the bridge. This does not
 yet encrypt the SQLite database or protect against malware running as the same OS user. Those remain
 explicit hardening requirements before public distribution.
+
+## Phase 7 — crypto and smart-contract development
+
+The trusted Build & Verify profile registry includes Rust 1.100.1, TypeScript
+7.0.2 on Node.js 26 LTS, and Solidity 0.8.39 with Foundry 1.10.1. These run as
+isolated worker containers, not as arbitrary commands in the desktop process.
+Their initial dependency policies are intentionally offline and restrictive.
+
+This gives UNFOLD an initial compiler/test foundation for systems code,
+TypeScript web3 clients and EVM contracts. It does not certify cryptographic
+algorithms, audit contracts, create wallets, hold keys, sign transactions,
+connect to public RPC endpoints or deploy contracts. See
+docs/PHASE_7_CRYPTO_TOOLCHAINS.md.
+
+The native desktop still needs OS keychain integration, SQLite encryption,
+signed/notarized platform installers, clean-machine install tests and an
+authenticated interactive Ubuntu terminal before production distribution.
+
