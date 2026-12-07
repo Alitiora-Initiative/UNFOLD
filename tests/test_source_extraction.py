@@ -3,7 +3,7 @@ import zipfile
 
 import pytest
 
-from app.extract import extract_source_with_provenance
+from app.extract import extract_source_with_provenance, safe_source_filename
 
 
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -91,3 +91,10 @@ def test_legacy_excel_and_macro_enabled_workbooks_are_not_claimed_as_xlsx():
         extract_source_with_provenance("legacy.xls", b"binary")
     with pytest.raises(ValueError, match="Unsupported file type"):
         extract_source_with_provenance("macro.xlsm", b"binary")
+
+
+def test_uploaded_filename_is_normalized_before_provenance_storage():
+    assert safe_source_filename("../../private/report.docx") == "report.docx"
+    assert safe_source_filename(r"C:\\Users\\Alice\\source.xlsx") == "source.xlsx"
+    assert safe_source_filename("unsafe\\x00name.pdf") == "unsafex00name.pdf"
+    assert safe_source_filename("") == "source"
