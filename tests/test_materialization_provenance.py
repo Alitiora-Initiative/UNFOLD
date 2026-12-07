@@ -41,6 +41,7 @@ def test_model_cannot_forge_or_remove_server_extraction_provenance(monkeypatch):
     assert result.source_provenance.model_dump(mode="json") == authoritative
     system_prompt = seen["messages"][0]["content"]
     assert "source_provenance" not in system_prompt
+    assert "source_provenance" not in seen["response_schema"].get("properties", {})
 
 
 def test_refinement_preserves_immutable_source_provenance(monkeypatch):
@@ -113,4 +114,19 @@ def test_legacy_empty_provenance_is_normalized_to_no_source():
         "blocks": [{"kind": "paragraph", "text": "Existing content."}],
         "source_provenance": {},
     })
+    assert document.source_provenance is None
+
+
+def test_prompt_only_materialization_has_no_source_provenance(monkeypatch):
+    monkeypatch.setattr(engine.llm_client, "is_configured", lambda: True)
+
+    async def fake_chat_completion(**_kwargs):
+        return json.dumps({
+            "title": "Prompt only",
+            "summary": "No external source was uploaded.",
+            "blocks": [{"kind": "paragraph", "text": "Created from the prompt."}],
+        })
+
+    monkeypatch.setattr(engine.llm_client, "chat_completion", fake_chat_completion)
+    document = asyncio.run(engine.materialize(prompt="Create a simple checklist"))
     assert document.source_provenance is None
