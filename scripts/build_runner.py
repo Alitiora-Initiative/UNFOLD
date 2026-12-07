@@ -100,6 +100,8 @@ def _run(args: list[str], cwd: Path, *, timeout: int = MAX_SECONDS_PER_CHECK) ->
             "CARGO_TARGET_DIR": "/build-tmp/cargo-target",
             "NPM_CONFIG_OFFLINE": "true",
             "FOUNDRY_OFFLINE": "true",
+            "ZIG_CACHE_DIR": "/build-tmp/zig-cache",
+            "ZIG_GLOBAL_CACHE_DIR": "/build-tmp/zig-global-cache",
         },
     )
     output = (result.stdout or "")[-MAX_OUTPUT:]
