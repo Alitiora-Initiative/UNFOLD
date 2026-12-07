@@ -76,7 +76,7 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "TRUNCATE agent_proposals, event_outbox, domain_events, extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",
@@ -134,6 +134,9 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         project=source_record,
     )
     assert queued["status"] == "queued"
+    assert queued["contract_version"] == 1
+    assert len(queued["snapshot_digest"]) == 64
+    assert queued["runner_profile"] == "default"
     assert build_jobs.get_job(queued["id"], "bob") is None
     claimed = build_jobs.claim_next_job("postgres-ci-worker")
     assert claimed["id"] == queued["id"]
@@ -151,6 +154,7 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     assert completed["status"] == "succeeded"
     assert completed["logs"] == "PASS: source checks"
     assert completed["exit_code"] == 0
+    assert len(completed["result_digest"]) == 64
     assert build_jobs.get_job(queued["id"], "bob") is None
     assert storage.delete_code_project(saved_project["id"], owner_id="alice") is True
     assert build_jobs.get_job(queued["id"], "alice") is None
