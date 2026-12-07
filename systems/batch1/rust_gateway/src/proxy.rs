@@ -223,8 +223,8 @@ pub fn run(
     loop {
         let count = unsafe { epoll_wait(epoll_fd, events.as_mut_ptr(), events.len() as i32, 1000) };
         if count < 0 { unsafe { close(epoll_fd); } return Err("epoll_wait failed".into()); }
-        for index in 0..count as usize {
-            let event_data = unsafe { std::ptr::addr_of!(events[index].data).read_unaligned() };
+        for event in events.iter().take(count as usize) {
+            let event_data = unsafe { std::ptr::addr_of!(event.data).read_unaligned() };
             if event_data != 1 { continue; }
             loop {
                 match listener.accept() {
