@@ -6,7 +6,7 @@ BINDIR ?= $(if $(TMPDIR),$(TMPDIR),/tmp)
 .PHONY: all test clean
 all: $(BINDIR)/sandbox-seccomp-runner $(BINDIR)/unfold-ipc-test
 
-$(BINDIR)/sandbox-seccomp-runner: sandbox_seccomp_runner.c
+$(BINDIR)/sandbox-seccomp-runner: sandbox_seccomp_runner.c unfold_seccomp_filter.h
 	mkdir -p $(BINDIR)
 	$(CC) $(CFLAGS) sandbox_seccomp_runner.c -o $@
 
