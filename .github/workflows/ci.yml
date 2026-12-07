@@ -80,6 +80,8 @@ jobs:
         run: |
           bash -n scripts/start-qwen4.sh
           bash -n scripts/install_agent_skills.sh
+          bash -n scripts/unfl_terminal_entrypoint.sh
+          bash -n scripts/build_unfl_terminal_image.sh
       - name: Build and run isolated Build & Verify profiles
         run: |
           docker build -f Dockerfile.build-runner -t unfold-build-runner-ci .
@@ -171,6 +173,47 @@ jobs:
           npm run typecheck
           anchor build
           anchor test
+
+  unfl-terminal-image:
+    name: UNFL Terminal Ubuntu image smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the first-party Ubuntu terminal image
+        run: docker build --pull -f Dockerfile.unfl-terminal -t unfl-terminal-ci .
+      - name: Verify pinned toolchains and offline Anchor client packages
+        run: |
+          docker run --rm --pull=never --network=none --read-only \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=128 --memory=2g --memory-swap=2g --cpus=2 \
+            --ulimit nofile=512:512 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m \
+            --tmpfs /home/unfl:rw,nosuid,nodev,size=512m,uid=1000,gid=1000 \
+            unfl-terminal-ci -lc '
+              set -e
+              bash --version >/dev/null
+              python3 --version
+              node --version
+              tsc --version
+              go version
+              rustc --version
+              cargo --version
+              dotnet --version
+              gcc --version
+              g++ --version
+              forge --version
+              solc --version
+              anchor --version
+              solana --version
+              mkdir -p /workspace/.unfl-anchor-smoke
+              cat > /workspace/.unfl-anchor-smoke/package.json <<EOF
+              {"private":true,"dependencies":{"@anchor-lang/core":"1.2.2","@solana/web3.js":"1.99.0","tsx":"4.23.15","typescript":"7.0.2","@types/node":"26.0.0"}}
+              EOF
+              npm install --prefix /workspace/.unfl-anchor-smoke --offline --ignore-scripts --no-audit --no-fund
+              test -d /workspace/.unfl-anchor-smoke/node_modules/@anchor-lang/core
+              test -d /workspace/.unfl-anchor-smoke/node_modules/@solana/web3.js
+              echo "PASS: UNFL Terminal toolchains and offline Anchor client cache."
+            '
 
   desktop-host:
     name: Desktop host compile
