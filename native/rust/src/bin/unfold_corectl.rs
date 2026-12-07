@@ -3,11 +3,12 @@ use std::{collections::BTreeMap, env, io, path::PathBuf, process::ExitCode};
 use unfold_core::{
     core_service::{PingRequest, ShellExecuteRequest, SnapshotCreateRequest, SnapshotRestoreRequest},
     ipc_protocol::{
-        connect_named_pipe, connect_unix, decode_message, encode_message, read_frame,
-        write_frame, Frame, MessageType,
+        connect_unix, decode_message, encode_message, read_frame, write_frame, Frame, MessageType,
     },
     sandbox_runner::{ResourceLimits, SandboxExecRequest},
 };
+#[cfg(windows)]
+use unfold_core::ipc_protocol::connect_named_pipe;
 
 async fn exchange<S>(stream: &mut S, request: Frame) -> io::Result<(MessageType, Value)>
 where
