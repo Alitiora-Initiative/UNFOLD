@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import socket
 import struct
+import tempfile
 import zlib
 from typing import Any
 
@@ -92,7 +93,7 @@ def request(
 ) -> dict[str, Any]:
     if os.name != "posix":
         raise OSError("The Python Build & Verify IPC client currently requires a Unix-domain socket worker host.")
-    path = socket_path or os.getenv("UNFOLD_CORE_SOCKET", "/tmp/unfold.sock")
+    path = socket_path or os.getenv("UNFOLD_CORE_SOCKET") or os.path.join(tempfile.gettempdir(), "unfold.sock")
     outbound = encode_frame(message_type, payload)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(timeout)
