@@ -469,18 +469,13 @@ def _verify_rust(work: Path) -> int:
             expected = _RUST_CRYPTO_DEPENDENCIES.get(name)
             if expected is None:
                 raise ValueError(f"Rust dependency '{name}' is not in UNFOLD's reviewed offline crypto allowlist.")
-            if isinstance(spec, str):
-                version = spec
-                options = {}
-            elif isinstance(spec, dict):
-                version = spec.get("version")
-                options = spec
-            else:
-                raise ValueError(f"Invalid Rust dependency declaration for '{name}'.")
-            if version != "=" + expected:
+            if not isinstance(spec, str):
+                raise ValueError(
+                    f"Rust dependency '{name}' must use a plain exact-version string; "
+                    "custom features and dependency overrides are disabled."
+                )
+            if spec != "=" + expected:
                 raise ValueError(f"Rust dependency '{name}' must be pinned to exactly {expected}.")
-            if set(options) - {"version", "features", "default-features", "optional"}:
-                raise ValueError(f"Rust dependency '{name}' contains unsupported source or override options.")
 
     package_settings = data.get("package", {})
     if not isinstance(package_settings, dict):
