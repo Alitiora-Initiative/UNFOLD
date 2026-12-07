@@ -3,7 +3,9 @@ import os
 from PyInstaller.utils.hooks import collect_submodules
 
 project_root = os.path.abspath(os.path.join(SPECPATH, "../.."))
-hidden = collect_submodules("app") + collect_submodules("mcp")
+hidden = collect_submodules("app") + collect_submodules(
+    "mcp", filter=lambda module: not module.startswith("mcp.cli")
+)
 hidden += collect_submodules("uvicorn") + collect_submodules("jwt")
 analysis = Analysis(
     [project_root + "/scripts/desktop_server.py"],
