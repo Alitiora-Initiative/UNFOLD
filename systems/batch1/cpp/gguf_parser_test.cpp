@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <fstream>
+#include <cstring>
 #include <vector>
 
 static void append_u32(std::vector<std::byte> &data, std::uint32_t value) {
@@ -36,7 +38,8 @@ static std::vector<std::byte> valid_model() {
     return data;
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc > 2) return 64;
     const std::uint8_t payload[] = {0x10, 0x20, 0x30};
     std::uint8_t frame[UNFOLD_IPC_HEADER_SIZE + sizeof(payload)]{};
     std::size_t written = 0;
@@ -47,6 +50,14 @@ int main() {
     assert(std::memcmp(view.payload, payload, sizeof(payload)) == 0);
 
     auto bytes = valid_model();
+    if (argc == 2) {
+        std::ofstream output(argv[1], std::ios::binary | std::ios::trunc);
+        if (!output) return 65;
+        output.write(reinterpret_cast<const char *>(bytes.data()),
+                     static_cast<std::streamsize>(bytes.size()));
+        output.close();
+        if (!output) return 65;
+    }
     const auto model = unfold::gguf::parse(bytes);
     assert(model.version == 3);
     assert(model.metadata_count == 1);
