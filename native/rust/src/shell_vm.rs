@@ -85,6 +85,8 @@ impl ShellVm {
 
         let (executable, arguments) = native_invocation(&pipeline, source)?;
         let request = SandboxExecRequest {
+            request_id: None,
+            runner_profile: None,
             workspace: workspace.as_ref().to_path_buf(),
             executable,
             arguments,

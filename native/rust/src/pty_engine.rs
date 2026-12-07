@@ -148,6 +148,8 @@ pub fn launcher_request_from_cli(
     arguments: Vec<String>,
     limits: ResourceLimits,
 ) -> SandboxExecRequest {
+            request_id: None,
+            runner_profile: None,
     SandboxExecRequest { workspace, executable, arguments, environment: Default::default(), limits }
 }
 

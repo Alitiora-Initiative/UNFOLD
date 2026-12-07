@@ -28,12 +28,13 @@ CRC-32 uses reflected polynomial `0xEDB88320`, initial value `0xFFFFFFFF`, final
 | 10 | PtyOutput | Bytes emitted by the PTY |
 | 11 | PtyExit | PTY process completion status |
 | 12 | Error | Structured request or execution error |
+| 13 | CancelExecution | Set cancellation flag for an active sandbox execution by request ID |
 
 ## Receiver requirements
 
 A receiver reads the complete fixed header before reading a payload, validates magic/version/message type/length, then reads exactly `payload_len` bytes and compares CRC. A short read, EOF mid-frame, unregistered type, invalid field or checksum failure closes the connection; receivers must not attempt stream resynchronization. Zero-length payloads are valid and carry CRC `0`.
 
-Writers must encode the header in the order above and write the header and payload completely, handling partial writes. A byte-mode connection carries consecutive frames with no padding. The initial daemon connection accepts one request and emits one response; a PTY connection remains open until PtyClose or peer disconnect. A protocol version change requires negotiation outside version 1; version 1 receivers reject every other version.
+Writers must encode the header in the order above and write the header and payload completely, handling partial writes. A byte-mode connection carries consecutive frames with no padding. The initial daemon connection accepts one request and emits one response; SandboxExecute requests include a unique request_id, and a separate CancelExecution connection may set that request's cancellation flag while the execution connection remains open; a PTY connection remains open until PtyClose or peer disconnect. A protocol version change requires negotiation outside version 1; version 1 receivers reject every other version.
 
 ## Endpoints and permissions
 

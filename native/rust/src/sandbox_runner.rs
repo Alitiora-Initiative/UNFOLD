@@ -5,7 +5,10 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -42,6 +45,10 @@ impl Default for ResourceLimits {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SandboxExecRequest {
+    #[serde(default)]
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub runner_profile: Option<String>,
     pub workspace: PathBuf,
     pub executable: PathBuf,
     #[serde(default)]
@@ -69,6 +76,7 @@ pub struct SandboxPolicy {
     pub cgroup_root: Option<PathBuf>,
     pub require_rootfs: bool,
     pub rootfs: Option<PathBuf>,
+    pub rootfs_profiles: BTreeMap<String, PathBuf>,
     pub sandbox_uid: u32,
     pub sandbox_gid: u32,
 }
@@ -88,6 +96,7 @@ impl Default for SandboxPolicy {
                 cgroup_root: Some(PathBuf::from("/sys/fs/cgroup/unfold-core")),
                 require_rootfs: true,
                 rootfs: std::env::var_os("UNFOLD_SANDBOX_ROOTFS").map(PathBuf::from),
+                rootfs_profiles: configured_rootfs_profiles(),
                 sandbox_uid: uid,
                 sandbox_gid: gid,
             }
@@ -99,11 +108,21 @@ impl Default for SandboxPolicy {
                 cgroup_root: None,
                 require_rootfs: false,
                 rootfs: None,
+                rootfs_profiles: BTreeMap::new(),
                 sandbox_uid: 0,
                 sandbox_gid: 0,
             }
         }
     }
+}
+
+const ALLOWED_RUNNER_PROFILES: [&str; 7] = ["default", "native", "go", "dotnet", "rust", "typescript", "solidity"];
+
+fn configured_rootfs_profiles() -> BTreeMap<String, PathBuf> {
+    ALLOWED_RUNNER_PROFILES.iter().filter_map(|profile| {
+        let variable = format!("UNFOLD_SANDBOX_ROOTFS_{}", profile.to_ascii_uppercase());
+        std::env::var_os(variable).map(|path| ((*profile).to_owned(), PathBuf::from(path)))
+    }).collect()
 }
 
 #[derive(Clone)]
@@ -117,34 +136,45 @@ impl SandboxRunner {
     }
 
     pub fn execute(&self, request: SandboxExecRequest) -> io::Result<SandboxExecResult> {
+        self.execute_with_cancellation(request, Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn execute_with_cancellation(
+        &self,
+        request: SandboxExecRequest,
+        cancellation: Arc<AtomicBool>,
+    ) -> io::Result<SandboxExecResult> {
         validate_request(&request)?;
         #[cfg(target_os = "linux")]
-        { run_linux(&self.policy, request, OutputMode::Capture) }
+        { run_linux(&self.policy, request, OutputMode::Capture, cancellation) }
         #[cfg(target_os = "macos")]
-        { run_macos(request, OutputMode::Capture) }
+        { run_macos(request, OutputMode::Capture, cancellation) }
         #[cfg(windows)]
-        { run_windows(request, OutputMode::Capture) }
+        { run_windows(request, OutputMode::Capture, cancellation) }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         { Err(io::Error::new(io::ErrorKind::Unsupported, "UNFOLD sandbox runner does not support this operating system")) }
     }
 
     pub fn execute_inherited(&self, request: SandboxExecRequest) -> io::Result<i32> {
+        let result = self.execute_inherited_with_cancellation(
+            request,
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        Ok(result.exit_code.unwrap_or(125))
+    }
+
+    pub fn execute_inherited_with_cancellation(
+        &self,
+        request: SandboxExecRequest,
+        cancellation: Arc<AtomicBool>,
+    ) -> io::Result<SandboxExecResult> {
         validate_request(&request)?;
         #[cfg(target_os = "linux")]
-        {
-            let result = run_linux(&self.policy, request, OutputMode::Inherit)?;
-            Ok(result.exit_code.unwrap_or(125))
-        }
+        { run_linux(&self.policy, request, OutputMode::Inherit, cancellation) }
         #[cfg(target_os = "macos")]
-        {
-            let result = run_macos(request, OutputMode::Inherit)?;
-            Ok(result.exit_code.unwrap_or(125))
-        }
+        { run_macos(request, OutputMode::Inherit, cancellation) }
         #[cfg(windows)]
-        {
-            let result = run_windows(request, OutputMode::Inherit)?;
-            Ok(result.exit_code.unwrap_or(125))
-        }
+        { run_windows(request, OutputMode::Inherit, cancellation) }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         { Err(io::Error::new(io::ErrorKind::Unsupported, "UNFOLD sandbox runner does not support this operating system")) }
     }
@@ -173,6 +203,18 @@ fn validate_request(request: &SandboxExecRequest) -> io::Result<()> {
     if !request.executable.is_absolute() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox executable must be an absolute path"));
     }
+    if let Some(request_id) = request.request_id.as_deref() {
+        if request_id.is_empty() || request_id.len() > 128
+            || !request_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox request ID is invalid"));
+        }
+    }
+    if let Some(profile) = request.runner_profile.as_deref() {
+        if !ALLOWED_RUNNER_PROFILES.contains(&profile) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox runner profile is not registered"));
+        }
+    }
     if request.limits.timeout_ms == 0 || request.limits.timeout_ms > MAX_TIMEOUT_MS
         || request.limits.cpu_seconds == 0
         || request.limits.memory_bytes < 16 * 1024 * 1024
@@ -196,9 +238,12 @@ fn validate_request(request: &SandboxExecRequest) -> io::Result<()> {
     if canonical_workspace != request.workspace.canonicalize()? {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox workspace canonicalization changed"));
     }
-    let executable = fs::metadata(&request.executable)?;
-    if !executable.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox executable is not a regular file"));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let executable = fs::metadata(&request.executable)?;
+        if !executable.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox executable is not a regular file"));
+        }
     }
     Ok(())
 }
@@ -213,6 +258,7 @@ fn valid_environment_key(key: &str) -> bool {
             | "DOTNET_CLI_HOME" | "DOTNET_NOLOGO" | "DOTNET_CLI_TELEMETRY_OPTOUT"
             | "DOTNET_SKIP_FIRST_TIME_EXPERIENCE" | "NUGET_PACKAGES" | "NUGET_XMLDOC_MODE"
             | "PYTHONDONTWRITEBYTECODE" | "PYTHONUNBUFFERED" | "NODE_OPTIONS"
+            | "UNFOLD_RUNNER_PROFILE" | "FOUNDRY_SOLC"
     )
 }
 
@@ -262,12 +308,20 @@ fn finish_result(
 }
 
 #[cfg(target_os = "linux")]
-fn run_linux(policy: &SandboxPolicy, request: SandboxExecRequest, output_mode: OutputMode) -> io::Result<SandboxExecResult> {
+fn run_linux(
+    policy: &SandboxPolicy,
+    request: SandboxExecRequest,
+    output_mode: OutputMode,
+    cancellation: Arc<AtomicBool>,
+) -> io::Result<SandboxExecResult> {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     let start = Instant::now();
-    let rootfs = match (&policy.rootfs, policy.require_rootfs) {
+    let configured_rootfs = request.runner_profile.as_deref()
+        .and_then(|profile| policy.rootfs_profiles.get(profile))
+        .or(policy.rootfs.as_ref());
+    let rootfs = match (configured_rootfs, policy.require_rootfs) {
         (Some(path), _) => Some(validate_rootfs(path, &request.workspace, &request.executable)?),
-        (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UNFOLD_SANDBOX_ROOTFS is required for filesystem-isolated Linux execution")),
+        (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a registered UNFOLD runner rootfs must be configured for filesystem-isolated Linux execution")),
         (None, false) => None,
     };
     let cgroup = match (&policy.cgroup_root, policy.require_cgroup_v2) {
@@ -290,6 +344,7 @@ fn run_linux(policy: &SandboxPolicy, request: SandboxExecRequest, output_mode: O
         command.pre_exec(move || {
             libc::close(release_write);
             if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
             let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
             if libc::unshare(namespaces) != 0 { return Err(io::Error::last_os_error()); }
             if libc::mount(
@@ -344,17 +399,12 @@ fn run_linux(policy: &SandboxPolicy, request: SandboxExecRequest, output_mode: O
     }
 
     if matches!(output_mode, OutputMode::Inherit) {
-        let status = child.wait_timeout(Duration::from_millis(request.limits.timeout_ms))?;
-        let timed_out = status.is_none();
-        let status = match status {
-            Some(status) => status,
-            None => {
-                if let Some(group) = &cgroup { group.kill_all(); }
-                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-                let _ = child.kill();
-                child.wait()?
-            }
-        };
+        let (status, timed_out, _cancelled) = wait_linux_child(
+            &mut child,
+            cgroup.as_ref(),
+            &cancellation,
+            request.limits.timeout_ms,
+        )?;
         if let Some(group) = &cgroup { group.kill_all(); }
         drop(cgroup);
         return Ok(SandboxExecResult {
@@ -372,17 +422,12 @@ fn run_linux(policy: &SandboxPolicy, request: SandboxExecRequest, output_mode: O
     let stderr = child.stderr.take().ok_or_else(|| io::Error::other("stderr pipe was not created"))?;
     let out_reader = bounded_reader(stdout, request.limits.max_output_bytes);
     let err_reader = bounded_reader(stderr, request.limits.max_output_bytes);
-    let status = child.wait_timeout(Duration::from_millis(request.limits.timeout_ms))?;
-    let timed_out = status.is_none();
-    let status = match status {
-        Some(status) => status,
-        None => {
-            if let Some(group) = &cgroup { group.kill_all(); }
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-            let _ = child.kill();
-            child.wait()?
-        }
-    };
+    let (status, timed_out, _cancelled) = wait_linux_child(
+        &mut child,
+        cgroup.as_ref(),
+        &cancellation,
+        request.limits.timeout_ms,
+    )?;
     if let Some(group) = &cgroup { group.kill_all(); }
     let (stdout_bytes, stdout_truncated) = join_reader(out_reader)?;
     let (stderr_bytes, stderr_truncated) = join_reader(err_reader)?;
@@ -390,6 +435,37 @@ fn run_linux(policy: &SandboxPolicy, request: SandboxExecRequest, output_mode: O
     Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, stdout_truncated || stderr_truncated))
 }
 
+
+
+#[cfg(target_os = "linux")]
+fn wait_linux_child(
+    child: &mut std::process::Child,
+    cgroup: Option<&Cgroup>,
+    cancellation: &AtomicBool,
+    timeout_ms: u64,
+) -> io::Result<(ExitStatus, bool, bool)> {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        if cancellation.load(Ordering::Acquire) {
+            if let Some(group) = cgroup { group.kill_all(); }
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            let _ = child.kill();
+            return Ok((child.wait()?, false, true));
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            if let Some(group) = cgroup { group.kill_all(); }
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            let _ = child.kill();
+            return Ok((child.wait()?, true, false));
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        let interval = remaining.min(Duration::from_millis(100));
+        if let Some(status) = child.wait_timeout(interval)? {
+            return Ok((status, false, false));
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 fn validate_rootfs(rootfs: &Path, workspace: &Path, executable: &Path) -> io::Result<PathBuf> {
@@ -405,7 +481,7 @@ fn validate_rootfs(rootfs: &Path, workspace: &Path, executable: &Path) -> io::Re
     if canonical_workspace.starts_with(&canonical_rootfs) || canonical_rootfs.starts_with(&canonical_workspace) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox rootfs and workspace must not contain one another"));
     }
-    for mountpoint in ["workspace", "tmp", ".oldroot"] {
+    for mountpoint in ["workspace", "tmp", "build-tmp", "sandbox-tmp", ".oldroot", "dev"] {
         let path = canonical_rootfs.join(mountpoint);
         let metadata = fs::symlink_metadata(&path).map_err(|error| {
             io::Error::new(error.kind(), format!("sandbox rootfs is missing /{mountpoint} mountpoint: {error}"))
@@ -435,9 +511,21 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path) -> io::Result<()> {
     let workspace_source = path_string(workspace)?;
     let workspace_target = path_string(&rootfs.join("workspace"))?;
     let tmp_target = path_string(&rootfs.join("tmp"))?;
+    let build_tmp_target = path_string(&rootfs.join("build-tmp"))?;
+    let sandbox_tmp_target = path_string(&rootfs.join("sandbox-tmp"))?;
+    let dev_null_target = path_string(&rootfs.join("dev/null"))?;
+    let dev_zero_target = path_string(&rootfs.join("dev/zero"))?;
+    let dev_random_target = path_string(&rootfs.join("dev/random"))?;
+    let dev_urandom_target = path_string(&rootfs.join("dev/urandom"))?;
+    let dev_null_source = CString::new("/dev/null").expect("static device path");
+    let dev_zero_source = CString::new("/dev/zero").expect("static device path");
+    let dev_random_source = CString::new("/dev/random").expect("static device path");
+    let dev_urandom_source = CString::new("/dev/urandom").expect("static device path");
     let old_root = path_string(&rootfs.join(".oldroot"))?;
     let filesystem = CString::new("tmpfs").expect("static string");
-    let mount_options = CString::new("size=134217728,nosuid,nodev,mode=1777").expect("static string");
+    let tmp_options = CString::new("size=134217728,nosuid,nodev,mode=1777").expect("static string");
+    let build_tmp_options = CString::new("size=536870912,nosuid,nodev,mode=1777").expect("static string");
+    let sandbox_tmp_options = CString::new("size=67108864,nosuid,nodev,noexec,mode=1777").expect("static string");
 
     if unsafe { libc::mount(root.as_ptr(), root.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
         return Err(io::Error::last_os_error());
@@ -445,13 +533,29 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path) -> io::Result<()> {
     if unsafe { libc::mount(std::ptr::null(), root.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    for (source, target) in [
+        (&dev_null_source, &dev_null_target),
+        (&dev_zero_source, &dev_zero_target),
+        (&dev_random_source, &dev_random_target),
+        (&dev_urandom_source, &dev_urandom_target),
+    ] {
+        if unsafe { libc::mount(source.as_ptr(), target.as_ptr(), std::ptr::null(), libc::MS_BIND as libc::c_ulong, std::ptr::null()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
     if unsafe { libc::mount(workspace_source.as_ptr(), workspace_target.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
         return Err(io::Error::last_os_error());
     }
     if unsafe { libc::mount(std::ptr::null(), workspace_target.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REMOUNT | libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, std::ptr::null()) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    if unsafe { libc::mount(std::ptr::null(), tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, mount_options.as_ptr() as *const libc::c_void) } != 0 {
+    if unsafe { libc::mount(std::ptr::null(), tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, tmp_options.as_ptr() as *const libc::c_void) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::mount(std::ptr::null(), build_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, build_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::mount(std::ptr::null(), sandbox_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC) as libc::c_ulong, sandbox_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
         return Err(io::Error::last_os_error());
     }
     if unsafe { libc::syscall(libc::SYS_pivot_root, root.as_ptr(), old_root.as_ptr()) } != 0 {
@@ -503,6 +607,12 @@ impl Cgroup {
         if !controllers.is_file() {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "host does not expose cgroup v2"));
         }
+        let available = fs::read_to_string(controllers)?;
+        for required in ["cpu", "memory", "pids"] {
+            if !available.split_whitespace().any(|controller| controller == required) {
+                return Err(io::Error::new(io::ErrorKind::Unsupported, format!("cgroup v2 controller {required} is unavailable")));
+            }
+        }
         fs::create_dir_all(root)?;
         let root_metadata = fs::symlink_metadata(root)?;
         if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
@@ -512,6 +622,9 @@ impl Cgroup {
         let path = root.join(format!("job-{}-{id}", std::process::id()));
         fs::create_dir(&path)?;
         let setup: io::Result<()> = (|| {
+            if !path.join("cgroup.kill").is_file() {
+                return Err(io::Error::new(io::ErrorKind::Unsupported, "kernel cgroup v2 cgroup.kill support is required for process-tree cancellation"));
+            }
             write_control(&path.join("memory.max"), limits.memory_bytes.to_string().as_bytes())?;
             write_control(&path.join("pids.max"), limits.max_processes.to_string().as_bytes())?;
             write_control(&path.join("cpu.max"), b"100000 100000")?;
@@ -641,7 +754,11 @@ fn install_network_seccomp() -> i32 {
 }
 
 #[cfg(target_os = "macos")]
-fn run_macos(request: SandboxExecRequest, output_mode: OutputMode) -> io::Result<SandboxExecResult> {
+fn run_macos(
+    request: SandboxExecRequest,
+    output_mode: OutputMode,
+    cancellation: Arc<AtomicBool>,
+) -> io::Result<SandboxExecResult> {
     use std::os::unix::process::CommandExt;
     let start = Instant::now();
     let workspace = fs::canonicalize(&request.workspace)?;
@@ -673,7 +790,7 @@ fn run_macos(request: SandboxExecRequest, output_mode: OutputMode) -> io::Result
             set_posix_limits(&posix_limits)
         });
     }
-    let result = run_child_with_timeout(command, request.limits.clone(), output_mode, start);
+    let result = run_child_with_timeout(command, request.limits.clone(), output_mode, start, cancellation);
     let _ = fs::remove_file(&profile_path);
     result
 }
@@ -709,18 +826,30 @@ fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
 
 fn base_command(request: &SandboxExecRequest) -> Command {
     let mut command = Command::new(&request.executable);
-    command.args(&request.arguments).current_dir(&request.workspace);
+    command.args(&request.arguments);
+    #[cfg(target_os = "linux")]
+    command.current_dir("/");
+    #[cfg(not(target_os = "linux"))]
+    command.current_dir(&request.workspace);
     apply_environment(&mut command, request, &request.workspace.join(".unfold-tmp"));
     command
+}
+
+fn trusted_runner_path(profile: Option<&str>) -> &'static str {
+    match profile {
+        Some("go") => "/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        Some("rust") => "/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        _ => "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    }
 }
 
 fn apply_environment(command: &mut Command, request: &SandboxExecRequest, temp: &Path) {
     command.env_clear();
     command.env("PATH", if cfg!(windows) { "C:\\Windows\\System32;C:\\Windows" } else { "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" });
     if cfg!(target_os = "linux") {
-        command.env("HOME", "/workspace");
-        command.env("TMPDIR", "/tmp");
-        command.env("TEMP", "/tmp");
+        command.env("HOME", "/sandbox-tmp");
+        command.env("TMPDIR", "/build-tmp");
+        command.env("TEMP", "/build-tmp");
     } else {
         command.env("HOME", request.workspace.join(".unfold-home"));
         command.env("TMPDIR", temp);
@@ -737,20 +866,43 @@ fn join_reader(
     reader.join().map_err(|_| io::Error::other("sandbox output reader panicked"))?
 }
 
+
+#[cfg(target_os = "macos")]
+fn wait_unix_child(
+    child: &mut std::process::Child,
+    cancellation: &AtomicBool,
+    timeout_ms: u64,
+) -> io::Result<(ExitStatus, bool, bool)> {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        if cancellation.load(Ordering::Acquire) {
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            let _ = child.kill();
+            return Ok((child.wait()?, false, true));
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            let _ = child.kill();
+            return Ok((child.wait()?, true, false));
+        }
+        if let Some(status) = child.wait_timeout(deadline.saturating_duration_since(now).min(Duration::from_millis(100)))? {
+            return Ok((status, false, false));
+        }
+    }
+}
+
 fn run_child_with_timeout(
     mut command: Command,
     limits: ResourceLimits,
     output_mode: OutputMode,
     start: Instant,
+    cancellation: Arc<AtomicBool>,
 ) -> io::Result<SandboxExecResult> {
     let mut child = command.spawn()?;
     if matches!(output_mode, OutputMode::Inherit) {
-        let status = child.wait_timeout(Duration::from_millis(limits.timeout_ms))?;
-        let timed_out = status.is_none();
-        let status = match status {
-            Some(status) => status,
-            None => { let _ = child.kill(); child.wait()? }
-        };
+        let (status, timed_out, _cancelled) = wait_unix_child(&mut child, &cancellation, limits.timeout_ms)?;
+        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
         return Ok(SandboxExecResult {
             exit_code: status.code(),
             signal: None,
@@ -765,20 +917,7 @@ fn run_child_with_timeout(
     let stderr = child.stderr.take().ok_or_else(|| io::Error::other("stderr pipe was not created"))?;
     let out_reader = bounded_reader(stdout, limits.max_output_bytes);
     let err_reader = bounded_reader(stderr, limits.max_output_bytes);
-    let status = child.wait_timeout(Duration::from_millis(limits.timeout_ms))?;
-    let timed_out = status.is_none();
-    let status = match status {
-        Some(status) => status,
-        None => {
-            #[cfg(unix)]
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-            let _ = child.kill();
-            child.wait()?
-        }
-    };
-    #[cfg(unix)]
-    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-    #[cfg(unix)]
+    let (status, timed_out, _cancelled) = wait_unix_child(&mut child, &cancellation, limits.timeout_ms)?;
     unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
     let (stdout_bytes, stdout_truncated) = join_reader(out_reader)?;
     let (stderr_bytes, stderr_truncated) = join_reader(err_reader)?;
@@ -799,7 +938,11 @@ fn run_child_with_timeout(
 }
 
 #[cfg(windows)]
-fn run_windows(request: SandboxExecRequest, output_mode: OutputMode) -> io::Result<SandboxExecResult> {
+fn run_windows(
+    request: SandboxExecRequest,
+    output_mode: OutputMode,
+    cancellation: Arc<AtomicBool>,
+) -> io::Result<SandboxExecResult> {
     use std::ptr;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -1177,16 +1320,40 @@ unsafe fn windows_create_process(
         None
     };
 
-    let timeout = WaitForSingleObject(process_info.hProcess, request.limits.timeout_ms.min(u32::MAX as u64) as u32);
-    let timed_out = timeout == WAIT_TIMEOUT;
-    if timed_out {
-        TerminateJobObject(job, 124);
-        let _ = WaitForSingleObject(process_info.hProcess, 10_000);
-    } else if timeout != WAIT_OBJECT_0 {
-        TerminateJobObject(job, 125);
-        CloseHandle(process_info.hProcess);
-        CloseHandle(job);
-        return Err(io::Error::last_os_error());
+    let deadline = Instant::now() + Duration::from_millis(request.limits.timeout_ms);
+    let mut timed_out = false;
+    let mut cancelled = false;
+    loop {
+        if cancellation.load(Ordering::Acquire) {
+            cancelled = true;
+            TerminateJobObject(job, 125);
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            timed_out = true;
+            TerminateJobObject(job, 124);
+            break;
+        }
+        let wait_ms = remaining.as_millis().clamp(1, 100) as u32;
+        let wait = WaitForSingleObject(process_info.hProcess, wait_ms);
+        if wait == WAIT_OBJECT_0 {
+            break;
+        }
+        if wait != WAIT_TIMEOUT {
+            TerminateJobObject(job, 125);
+            let _ = WaitForSingleObject(process_info.hProcess, 10_000);
+            CloseHandle(process_info.hProcess);
+            CloseHandle(job);
+            return Err(io::Error::last_os_error());
+        }
+    }
+    if timed_out || cancelled {
+        let wait = WaitForSingleObject(process_info.hProcess, 10_000);
+        if wait != WAIT_OBJECT_0 {
+            TerminateJobObject(job, 125);
+            let _ = WaitForSingleObject(process_info.hProcess, 5_000);
+        }
     }
     let mut exit_code = 125u32;
     if GetExitCodeProcess(process_info.hProcess, &mut exit_code) == 0 {
@@ -1290,6 +1457,8 @@ mod tests {
     #[test]
     fn request_validation_rejects_relative_executables_and_invalid_limits() {
         let mut request = SandboxExecRequest {
+            request_id: None,
+            runner_profile: None,
             workspace: std::env::current_dir().expect("cwd"),
             executable: PathBuf::from("echo"),
             arguments: Vec::new(),
@@ -1309,6 +1478,28 @@ mod tests {
         assert!(!valid_environment_key("LD_PRELOAD"));
         assert!(!valid_environment_key("DYLD_INSERT_LIBRARIES"));
         assert!(!valid_environment_key("HTTP_PROXY"));
+    }
+
+    #[test]
+    fn request_ids_and_runner_profiles_are_allow_listed() {
+        let mut request = SandboxExecRequest {
+            request_id: Some("build-01-attempt-1".into()),
+            runner_profile: Some("rust".into()),
+            workspace: std::env::current_dir().expect("cwd"),
+            executable: std::env::current_exe().expect("current executable"),
+            arguments: Vec::new(),
+            environment: BTreeMap::new(),
+            limits: ResourceLimits::default(),
+        };
+        assert!(validate_request(&request).is_ok());
+        request.request_id = Some("../outside".into());
+        assert!(validate_request(&request).is_err());
+        request.request_id = Some("build-01".into());
+        request.runner_profile = Some("unregistered".into());
+        assert!(validate_request(&request).is_err());
+        assert!(valid_environment_key("FOUNDRY_SOLC"));
+        assert!(valid_environment_key("UNFOLD_RUNNER_PROFILE"));
+        assert!(!valid_environment_key("LD_PRELOAD"));
     }
 
     #[test]

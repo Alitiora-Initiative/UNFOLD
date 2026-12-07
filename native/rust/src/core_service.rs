@@ -7,9 +7,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     io,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -25,6 +29,7 @@ pub struct CoreState {
     pub runner: SandboxRunner,
     pub snapshots: Arc<SnapshotStore>,
     pub sandbox_launcher: PathBuf,
+    active_executions: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 impl CoreState {
@@ -51,7 +56,12 @@ impl CoreState {
         if !sandbox_launcher.is_absolute() || !sandbox_launcher.is_file() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "UNFOLD sandbox launcher must exist beside the daemon or be configured with UNFOLD_SANDBOX_EXEC"));
         }
-        Ok(Self { runner, snapshots: Arc::new(snapshots), sandbox_launcher })
+        Ok(Self {
+            runner,
+            snapshots: Arc::new(snapshots),
+            sandbox_launcher,
+            active_executions: Arc::new(Mutex::new(HashMap::new())),
+        })
     }
 }
 
@@ -89,6 +99,11 @@ pub struct PingResponse {
     pub nonce: String,
     pub protocol_version: u8,
     pub daemon: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CancelExecutionRequest {
+    pub request_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -193,12 +208,71 @@ async fn dispatch(frame: Frame, state: Arc<CoreState>) -> Result<CoreResponse, E
             }))
         }
         MessageType::SandboxExecute => {
-            let request: SandboxExecRequest = decode_message(&frame).map_err(protocol_error)?;
+            let mut request: SandboxExecRequest = decode_message(&frame).map_err(protocol_error)?;
+            let request_id = request.request_id.take().ok_or_else(|| ErrorResponse {
+                code: "request_id_required".into(),
+                message: "SandboxExecute requires a stable request_id so the execution can be cancelled.".into(),
+            })?;
+            if request_id.is_empty() || request_id.len() > 128 {
+                return Err(ErrorResponse {
+                    code: "invalid_request_id".into(),
+                    message: "SandboxExecute request_id must contain 1 to 128 characters.".into(),
+                });
+            }
+            let cancellation = Arc::new(AtomicBool::new(false));
+            {
+                let mut active = state.active_executions.lock().map_err(|_| internal_error("execution registry lock is poisoned".into()))?;
+                if active.len() >= 256 {
+                    return Err(ErrorResponse {
+                        code: "execution_capacity".into(),
+                        message: "The daemon has reached its concurrent execution limit.".into(),
+                    });
+                }
+                if active.contains_key(&request_id) {
+                    return Err(ErrorResponse {
+                        code: "duplicate_request_id".into(),
+                        message: "An execution with this request_id is already active.".into(),
+                    });
+                }
+                active.insert(request_id.clone(), Arc::clone(&cancellation));
+            }
+            request.request_id = Some(request_id.clone());
             let runner = state.runner.clone();
-            let result = tokio::task::spawn_blocking(move || runner.execute(request))
-                .await.map_err(|error| internal_error(format!("sandbox worker task failed: {error}")))?
+            let cancel_for_worker = Arc::clone(&cancellation);
+            let joined = tokio::task::spawn_blocking(move || {
+                runner.execute_with_cancellation(request, cancel_for_worker)
+            }).await;
+            if let Ok(mut active) = state.active_executions.lock() {
+                active.remove(&request_id);
+            }
+            let result = joined
+                .map_err(|error| internal_error(format!("sandbox worker task failed: {error}")))?
                 .map_err(|error| execution_error(error.to_string()))?;
             Ok(CoreResponse::SandboxExecution(result))
+        }
+        MessageType::CancelExecution => {
+            let request: CancelExecutionRequest = decode_message(&frame).map_err(protocol_error)?;
+            if request.request_id.is_empty() || request.request_id.len() > 128 {
+                return Err(ErrorResponse {
+                    code: "invalid_request_id".into(),
+                    message: "CancelExecution request_id must contain 1 to 128 characters.".into(),
+                });
+            }
+            let cancellation = {
+                let active = state.active_executions.lock()
+                    .map_err(|_| internal_error("execution registry lock is poisoned".into()))?;
+                active.get(&request.request_id).cloned()
+            };
+            match cancellation {
+                Some(token) => {
+                    token.store(true, Ordering::Release);
+                    Ok(CoreResponse::Acknowledged)
+                }
+                None => Err(ErrorResponse {
+                    code: "execution_not_found".into(),
+                    message: "No active execution matches this request_id.".into(),
+                }),
+            }
         }
         MessageType::ShellExecute => {
             let request: ShellExecuteRequest = decode_message(&frame).map_err(protocol_error)?;

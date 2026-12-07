@@ -31,6 +31,8 @@ fn parse_arguments() -> Result<SandboxExecRequest, String> {
         return Err("sandbox executable must be absolute".into());
     }
     Ok(SandboxExecRequest {
+            request_id: None,
+            runner_profile: None,
         workspace,
         executable,
         arguments: command_arguments,

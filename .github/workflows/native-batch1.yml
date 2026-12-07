@@ -38,6 +38,8 @@ jobs:
         run: make -C native/cpp clean test
       - name: Assemble and execute AVX2 cosine tests
         run: make -C native/x86_64 clean all
+      - name: Check the Linux rootfs provisioning script
+        run: bash -n scripts/provision_core_rootfs.sh
 
   macos-core:
     name: macOS shared core compile
