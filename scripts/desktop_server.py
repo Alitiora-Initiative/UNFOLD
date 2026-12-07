@@ -24,7 +24,10 @@ def main() -> int:
     port = _port()
     try:
         import uvicorn
-        uvicorn.run("app.main:app", host="127.0.0.1", port=port,
+        # Import the ASGI object directly so PyInstaller can discover the
+        # application module instead of relying on a string-based import path.
+        from app.main import app
+        uvicorn.run(app, host="127.0.0.1", port=port,
                     log_level="warning", access_log=False, workers=1)
     except Exception as exc:
         print(f"UNFOLD local service failed: {type(exc).__name__}: {exc}", file=sys.stderr)
