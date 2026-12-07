@@ -4,7 +4,7 @@ FROM node:26.14.0-bookworm-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     NODE_OPTIONS=--max-old-space-size=256 \
-    npm_config_offline=true \
+    npm_config_offline=false \
     HOME=/sandbox-tmp \
     TMPDIR=/build-tmp
 
@@ -13,6 +13,7 @@ RUN apt-get update \
     && npm install --global --ignore-scripts --no-audit --no-fund typescript@7.0.2 \
     && node --version \
     && tsc --version \
+    && npm config set offline true --global \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
