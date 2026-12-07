@@ -76,6 +76,13 @@ def _run(args: list[str], cwd: Path, *, timeout: int = MAX_SECONDS_PER_CHECK) ->
             "GOFLAGS": "-mod=readonly",
             "GOCACHE": "/build-tmp/go-cache",
             "GOMODCACHE": "/build-tmp/go-mod",
+            "CARGO_NET_OFFLINE": "true",
+            "CARGO_HOME": os.environ.get("CARGO_HOME", "/build-tmp/cargo"),
+            "CARGO_TARGET_DIR": os.environ.get("CARGO_TARGET_DIR", "/build-tmp/cargo-target"),
+            "CARGO_TERM_COLOR": "never",
+            "FOUNDRY_OFFLINE": "true",
+            "FOUNDRY_DISABLE_NIGHTLY_WARNING": "1",
+            "XDG_CACHE_HOME": os.environ.get("XDG_CACHE_HOME", "/build-tmp/cache"),
         },
     )
     output = (result.stdout or "")[-MAX_OUTPUT:]
@@ -455,7 +462,6 @@ def _verify_rust(work: Path) -> int:
     _run(["cargo", "build", *cargo_args, "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
     if (work / "src" / "main.rs").is_file():
         executable = Path(os.environ.get("TMPDIR", "/build-tmp")) / package["name"]
-        _run(["cargo", "build", *cargo_args, "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
         built = Path(os.environ.get("CARGO_TARGET_DIR", "/build-tmp/cargo-target")) / "release" / package["name"]
         if built.is_file():
             _run([str(built)], work, timeout=MAX_PROGRAM_SECONDS)
