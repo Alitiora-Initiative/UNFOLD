@@ -89,28 +89,34 @@ Source: `c/`
 - Makes the operator-supplied root filesystem a read-only bind mount and overlays a
   bounded writable tmpfs at `/tmp`.
 - Applies CPU, address-space, file-descriptor and core-dump limits; clears the child
-  environment; and installs an architecture-checked seccomp-BPF filter.
-- The filter allows only the reviewed runtime syscall set. Network socket operations,
-  process creation, mount manipulation, ptrace, BPF, io_uring setup and other unlisted
-  syscalls are killed. The parent enforces a 35-second wall-clock limit.
+  environment; and validates the dynamic ELF, interpreter and required bootstrap before
+  launching the target.
+- Installs the default-kill seccomp-BPF filter from a trusted `LD_PRELOAD` constructor
+  before the program's ordinary constructors and `main`. The filter allows only a
+  reviewed runtime syscall set; sockets, fork/clone, execve, mount, ptrace and unlisted
+  syscalls are killed. The launcher rejects ELF pre-initializers and IFUNC symbols so
+  target-provided early code cannot run before the bootstrap constructor.
+- The parent enforces a 35-second wall-clock limit.
 
-Run the codec and seccomp tests:
+Build the bootstrap library and install it into an operator-built root filesystem:
 
 ```sh
+make -C systems/batch1/c all
+make -C systems/batch1/c install-rootfs ROOTFS=/srv/unfold/rootfs
 make -C systems/batch1/c test
 ```
 
-Run an isolated executable with an operator-built root filesystem:
+Run an isolated dynamic executable:
 
 ```sh
 sandbox-seccomp-runner --rootfs /srv/unfold/rootfs -- /usr/bin/program --version
 ```
 
-The root filesystem must contain the executable, its dynamic loader and required shared
-libraries. This launcher requires Linux user namespaces and mount-namespace support; it
-fails closed when the host kernel or container policy does not permit them. It is a
-standalone primitive and has not yet replaced the current Docker-based Build & Verify
-worker.
+The root filesystem must contain the executable, its ELF interpreter, required shared
+libraries and `/lib/libunfold-seccomp.so`. The launcher requires Linux `openat2`,
+unprivileged user namespaces and mount-namespace support; it fails closed when these
+kernel facilities are unavailable. The bootstrap is a backend primitive and has not yet
+replaced the current Docker-based Build & Verify worker.
 
 ### Zig — path canonicalizer and credential scanner
 
