@@ -135,11 +135,31 @@ def _check_manifest(root: Path) -> None:
 
 
 def _reject_unverified_sources(work: Path) -> None:
-    """Reject structured source formats until their reviewed analyzers are provisioned."""
+    """Fail closed for source-like files that have no reviewed analyzer."""
+    reviewed_default = {
+        ".py", ".json", ".toml", ".js", ".sh", ".html", ".css",
+        ".md", ".txt", ".csv", ".example",
+    }
+    reviewed_profiles = {
+        ".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx",
+        ".cs", ".csproj", ".sln", ".slnx", ".props", ".targets",
+        ".go", ".mod", ".sum", ".rs", ".sol", ".ts", ".cmake", ".mk",
+    }
+    reviewed_names = {
+        ".gitignore", "dockerfile", "makefile", "gnumakefile",
+        "cmakelists.txt", "cargo.toml", "cargo.lock", "go.mod", "go.sum",
+        "foundry.toml", "tsconfig.json", "directory.build.props",
+        "directory.build.targets",
+    }
     unsupported = sorted(
         path.relative_to(work).as_posix()
         for path in work.rglob("*")
-        if path.is_file() and path.suffix.lower() in {".sql", ".yaml", ".yml"}
+        if path.is_file()
+        and (
+            path.suffix.lower() not in reviewed_default | reviewed_profiles
+            and path.name.lower() not in reviewed_names
+            and path.name.lower() not in {".", ".."}
+        )
     )
     if unsupported:
         names = ", ".join(unsupported[:8])
@@ -148,44 +168,6 @@ def _reject_unverified_sources(work: Path) -> None:
             "No reviewed Build & Verify analyzer is provisioned for these source/config files: "
             + names + more + ". The job was not reported as successful."
         )
-
-
-def _detect_profile(root: Path) -> str:
-    """Select one fixed profile and reject ambiguous mixed-language snapshots."""
-    forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
-    allowed = {"auto", "default", "native", "dotnet", "go", "rust", "typescript", "solidity"}
-    if forced not in allowed:
-        raise ValueError("Unsupported runner profile configuration.")
-
-    files = [path for path in root.rglob("*") if path.is_file()]
-    names = {path.name.lower() for path in files}
-    suffixes = {path.suffix.lower() for path in files}
-    candidates = set()
-    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx", ".props", ".targets"}):
-        candidates.add("dotnet")
-    if "foundry.toml" in names or ".sol" in suffixes:
-        candidates.add("solidity")
-    if names.intersection({"cargo.toml", "cargo.lock"}) or ".rs" in suffixes:
-        candidates.add("rust")
-    if "tsconfig.json" in names or ".ts" in suffixes:
-        candidates.add("typescript")
-    if names.intersection({"go.mod", "go.sum"}) or ".go" in suffixes:
-        candidates.add("go")
-    if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
-        {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
-    ):
-        candidates.add("native")
-    if len(candidates) > 1:
-        raise ValueError(
-            "This build snapshot contains multiple language toolchain families. "
-            "Run one isolated Build & Verify job per language family."
-        )
-    detected = next(iter(candidates), "default")
-    if forced != "auto" and forced != detected:
-        raise ValueError(
-            "The requested trusted runner profile does not match the source snapshot."
-        )
-    return detected
 
 
 def _verify_default(work: Path) -> int:
