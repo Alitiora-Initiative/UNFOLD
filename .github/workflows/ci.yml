@@ -181,6 +181,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the first-party Ubuntu terminal image
         run: docker build --pull -f Dockerfile.unfl-terminal -t unfl-terminal-ci .
+      - name: Prepare a writable terminal smoke workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/unfl-terminal-workspace"
+          cp ci/unfl_terminal_anchor_npm_fixture/package.json "$RUNNER_TEMP/unfl-terminal-workspace/package.json"
+          chmod 0777 "$RUNNER_TEMP/unfl-terminal-workspace"
       - name: Verify pinned toolchains and offline Anchor client packages
         run: |
           docker run --rm --pull=never --network=none --read-only \
@@ -189,7 +194,7 @@ jobs:
             --ulimit nofile=512:512 \
             --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m \
             --tmpfs /home/unfl:rw,nosuid,nodev,size=512m,uid=1000,gid=1000 \
-            --mount type=bind,source="$PWD/ci/unfl_terminal_anchor_npm_fixture",target=/workspace \
+            --mount type=bind,source="$RUNNER_TEMP/unfl-terminal-workspace",target=/workspace \
             unfl-terminal-ci -lc '
               set -e
               bash --version >/dev/null
