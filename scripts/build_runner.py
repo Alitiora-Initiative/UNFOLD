@@ -23,6 +23,13 @@ MAX_SECONDS_PER_CHECK = 25
 MAX_SECONDS_PER_HEAVY_CHECK = 60
 MAX_PROGRAM_SECONDS = 8
 
+DEFAULT_ALLOWED_SUFFIXES = {
+    ".py", ".js", ".html", ".css", ".json", ".toml", ".sh",
+    ".md", ".txt", ".example",
+}
+DEFAULT_ALLOWED_NAMES = {"dockerfile", ".gitignore"}
+
+
 
 def emit(message: str) -> None:
     print(message, flush=True)
@@ -138,15 +145,15 @@ def _detect_profile(root: Path) -> str:
     names = {path.name.lower() for path in files}
     suffixes = {path.suffix.lower() for path in files}
     candidates = set()
-    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
+    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx", ".props", ".targets"}):
         candidates.add("dotnet")
     if "foundry.toml" in names or ".sol" in suffixes:
         candidates.add("solidity")
-    if "cargo.toml" in names or ".rs" in suffixes:
+    if names.intersection({"cargo.toml", "cargo.lock"}) or ".rs" in suffixes:
         candidates.add("rust")
     if "tsconfig.json" in names or ".ts" in suffixes:
         candidates.add("typescript")
-    if "go.mod" in names or ".go" in suffixes:
+    if names.intersection({"go.mod", "go.sum"}) or ".go" in suffixes:
         candidates.add("go")
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
         {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
@@ -167,6 +174,20 @@ def _detect_profile(root: Path) -> str:
 
 def _verify_default(work: Path) -> int:
     _check_manifest(work)
+    unsupported = sorted(
+        path.relative_to(work).as_posix()
+        for path in work.rglob("*")
+        if path.is_file()
+        and path.suffix.lower() not in DEFAULT_ALLOWED_SUFFIXES
+        and path.name.lower() not in DEFAULT_ALLOWED_NAMES
+    )
+    if unsupported:
+        names = ", ".join(unsupported[:8])
+        more = " (and additional files)" if len(unsupported) > 8 else ""
+        raise ValueError(
+            "No reviewed Build & Verify analyzer is registered for these source files: "
+            + names + more + ". The job was not reported as successful."
+        )
     checked = 0
 
     unsupported = sorted(
