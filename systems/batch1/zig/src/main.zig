@@ -1,6 +1,6 @@
 const std = @import("std");
-const path = @import("../safe_path.zig");
-const scanner = @import("../path_secret_scanner.zig");
+const path = @import("safe_path");
+const scanner = @import("path_secret_scanner");
 
 extern "c" fn read(fd: c_int, buffer: [*]u8, count: usize) isize;
 extern "c" fn __errno_location() *c_int;
