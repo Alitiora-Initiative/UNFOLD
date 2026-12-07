@@ -189,8 +189,8 @@ pub fn run(
     verifier: JwtVerifier,
     limiter: TokenBucketLimiter,
 ) -> Result<(), String> {
-    if !upstream.ip().is_loopback() {
-        return Err("Rust gateway upstream must be loopback; terminate TLS before the gateway".into());
+    if !listen.ip().is_loopback() || !upstream.ip().is_loopback() {
+        return Err("Rust gateway listener and upstream must be loopback; terminate TLS before the gateway".into());
     }
     let listener = TcpListener::bind(listen).map_err(|error| format!("listen failed: {error}"))?;
     listener.set_nonblocking(true).map_err(|error| format!("nonblocking listener failed: {error}"))?;
