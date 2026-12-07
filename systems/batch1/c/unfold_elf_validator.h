@@ -19,6 +19,7 @@ static int unfold_validate_dynamic_elf(const char *rootfs, const char *relative_
     if (fd < 0) return -1;
     struct stat status;
     if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)
+        || (status.st_mode & (S_ISUID | S_ISGID)) != 0
         || status.st_size < (off_t)sizeof(Elf64_Ehdr)) {
         close(fd);
         return -1;
@@ -37,6 +38,7 @@ static int unfold_validate_dynamic_elf(const char *rootfs, const char *relative_
         || header.e_ident[EI_CLASS] != ELFCLASS64
         || header.e_ident[EI_DATA] != ELFDATA2LSB
         || header.e_machine != expected_machine
+        || (header.e_type != ET_EXEC && header.e_type != ET_DYN)
         || header.e_phentsize != sizeof(Elf64_Phdr)
         || header.e_phnum == 0 || header.e_phnum > 128) {
         close(fd);
