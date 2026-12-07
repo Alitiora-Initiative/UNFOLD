@@ -1,0 +1,31 @@
+# Zig 0.14.1 pinned by the official binary archive SHA-256.
+FROM ubuntu:24.04
+
+ARG ZIG_VERSION=0.14.1
+ARG ZIG_LINUX_AMD64_SHA256=24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/sandbox-tmp \
+    TMPDIR=/build-tmp
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils python3 libc6-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl --fail --location --proto '=https' --tlsv1.2 \
+       "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
+       --output /tmp/zig.tar.xz \
+    && echo "${ZIG_LINUX_AMD64_SHA256}  /tmp/zig.tar.xz" | sha256sum --check --status \
+    && mkdir -p /opt/zig \
+    && tar -xJf /tmp/zig.tar.xz --strip-components=1 -C /opt/zig \
+    && rm -f /tmp/zig.tar.xz
+
+ENV PATH="/opt/zig:${PATH}"
+
+WORKDIR /workspace
+COPY scripts/build_runner.py /opt/unfold-runner.py
+RUN chmod 0555 /opt/unfold-runner.py
+
+USER 65534:65534
+ENTRYPOINT ["python3", "/opt/unfold-runner.py"]
