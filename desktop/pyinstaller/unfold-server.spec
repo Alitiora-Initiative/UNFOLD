@@ -3,7 +3,12 @@ import os
 from PyInstaller.utils.hooks import collect_submodules
 
 project_root = os.path.abspath(os.path.join(SPECPATH, "../.."))
-hidden = collect_submodules("app") + collect_submodules("mcp")
+hidden = collect_submodules("app")
+# The app only embeds the MCP server. Do not scan the SDK-wide optional CLI,
+# which is a separate entry point and intentionally not a desktop dependency.
+hidden += collect_submodules("mcp.server")
+hidden += collect_submodules("mcp.shared")
+hidden += ["mcp.types"]
 hidden += collect_submodules("uvicorn") + collect_submodules("jwt")
 analysis = Analysis(
     [project_root + "/scripts/desktop_server.py"],
