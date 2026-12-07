@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from app import capabilities
 
 
@@ -59,3 +61,15 @@ def test_project_stack_registry_marks_only_ready_profiles_as_build_ready():
     assert stacks["Ubuntu / Linux Bash CLI tool"]["build_ready"] is True
     assert stacks["React and Vite"]["build_ready"] is False
     assert stacks["Python and FastAPI"]["build_ready"] is False
+
+
+def test_tauri_desktop_webview_has_a_nonempty_restrictive_csp():
+    config_path = Path(__file__).resolve().parents[1] / "desktop/src-tauri/tauri.conf.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    csp = config["app"]["security"]["csp"]
+    assert isinstance(csp, str) and csp.strip()
+    assert "script-src 'self'" in csp
+    assert "connect-src 'self' ipc: http://ipc.localhost" in csp
+    assert "object-src 'none'" in csp
+    assert "'unsafe-eval'" not in csp
+    assert "https://cdn.jsdelivr.net" in csp
