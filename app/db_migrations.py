@@ -127,6 +127,11 @@ def split_sql_statements(script: str) -> list[str]:
         current.append(char)
         index += 1
 
+    if block_depth:
+        raise ValueError("PostgreSQL migration contains an unterminated block comment.")
+    if in_single_quote or in_double_quote or dollar_tag is not None:
+        raise ValueError("PostgreSQL migration contains an unterminated quoted value or dollar block.")
+
     tail = "".join(current).strip()
     if tail:
         statements.append(tail)
