@@ -73,3 +73,11 @@ def test_tauri_desktop_webview_has_a_nonempty_restrictive_csp():
     assert "object-src 'none'" in csp
     assert "'unsafe-eval'" not in csp
     assert "https://cdn.jsdelivr.net" in csp
+
+
+def test_public_capabilities_expose_governed_polyglot_catalogue():
+    public = capabilities.public_capabilities()
+    catalogue = public["polyglot_catalogue"]
+    assert catalogue["total_languages"] == 100
+    assert catalogue["stage_counts"] == {"active": 7, "ci_pending": 3, "planned": 90}
+    assert len({entry["component"] for entry in catalogue["languages"]}) == 100
