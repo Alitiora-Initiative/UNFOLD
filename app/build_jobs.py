@@ -308,7 +308,7 @@ def finish_job(
     with database.connect_postgres() as connection:
         row = connection.execute(
             """
-            SELECT contract_version, snapshot_digest, runner_profile
+            SELECT contract_version, snapshot_digest, runner_profile, cancel_requested
             FROM build_jobs
             WHERE id = ? AND worker_id = ? AND status = 'running'
             """,
@@ -316,11 +316,12 @@ def finish_job(
         ).fetchone()
         if row is None:
             return False
+        terminal_status = "cancelled" if bool(row["cancel_requested"]) else status
         result_record = {
             "contract_version": int(row["contract_version"]),
             "snapshot_digest": row["snapshot_digest"],
             "runner_profile": row["runner_profile"],
-            "status": status,
+            "status": terminal_status,
             "exit_code": exit_code,
             "duration_ms": max(0, min(int(duration_ms), 3_600_000)),
             "logs": safe_logs,
