@@ -46,7 +46,6 @@ def _ensure_embedding_cache_schema(connection: sqlite3.Connection) -> None:
             )
         )
         if "owner_id" not in columns or primary_key != ("owner_id", "content_hash"):
-            owner_expression = "owner_id" if "owner_id" in columns else "'local'"
             connection.execute("ALTER TABLE embedding_cache RENAME TO embedding_cache_legacy")
             connection.execute(
                 """
@@ -59,14 +58,24 @@ def _ensure_embedding_cache_schema(connection: sqlite3.Connection) -> None:
                 )
                 """
             )
-            connection.execute(
-                f"""
-                INSERT OR IGNORE INTO embedding_cache
-                    (owner_id, content_hash, vector_json, updated_at)
-                SELECT {owner_expression}, content_hash, vector_json, updated_at
-                FROM embedding_cache_legacy
-                """
-            )
+            if "owner_id" in columns:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO embedding_cache
+                        (owner_id, content_hash, vector_json, updated_at)
+                    SELECT owner_id, content_hash, vector_json, updated_at
+                    FROM embedding_cache_legacy
+                    """
+                )
+            else:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO embedding_cache
+                        (owner_id, content_hash, vector_json, updated_at)
+                    SELECT 'local', content_hash, vector_json, updated_at
+                    FROM embedding_cache_legacy
+                    """
+                )
             connection.execute("DROP TABLE embedding_cache_legacy")
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_embedding_cache_owner_updated "
