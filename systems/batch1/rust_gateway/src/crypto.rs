@@ -137,8 +137,8 @@ mod tests {
         assert_eq!(der[0], 0x30);
         assert_eq!(der[2], 0x02);
         assert_eq!(der[4], 0);
-        assert_eq!(der[38], 0x02);
-        assert_eq!(der[40], 0);
+        assert_eq!(der[37], 0x02);
+        assert_eq!(der[39], 0);
     }
 
     #[test]
