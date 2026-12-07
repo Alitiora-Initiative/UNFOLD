@@ -67,3 +67,22 @@ The hosted MCP HTTP gateway is deliberately disabled when
 UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration
 will use a separately authenticated local bridge; it must not expose the hosted
 remote-agent transport on the loopback desktop service.
+
+## Phase 7 — cryptography development toolchains
+
+The hosted Build & Verify worker has dedicated offline profiles for Rust,
+TypeScript and Solidity. These profiles run in separate, unprivileged
+containers; they are not installed into the desktop host process.
+
+- Rust 1.100.1 / Cargo: standard-library crates only, committed Cargo.lock,
+  offline and locked builds.
+- TypeScript 7.0.2 / Node.js 26 LTS: strict type-checking without third-party
+  npm packages or JSX execution.
+- Solidity 0.8.39 / Foundry 1.10.1: offline local Forge tests; no RPC endpoint,
+  remote deployment, wallet signing or private keys.
+
+The worker images are built using the command: bash scripts/build_runner_images.sh.
+This is a remote worker-host setup step; the downloadable desktop app does not
+yet include the interactive Ubuntu terminal or local toolchain installer.
+See the Phase 7 toolchain details in docs/PHASE_7_CRYPTO_TOOLCHAINS.md.
+
