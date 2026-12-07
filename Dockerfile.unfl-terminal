@@ -57,7 +57,7 @@ RUN mkdir -p /usr/local/bin \
 
 # Install the pinned Solana CLI and Anchor CLI into the trusted image at build time.
 # Interactive containers themselves have no network and receive no wallet secret.
-RUN sh -c "$(curl --fail --silent --show-error --location https://release.anza.xyz/v${SOLANA_VERSION}/install)" \
+RUN sh -c "$(curl --fail --silent --show-error --location https://release.anza.xyz/${SOLANA_VERSION}/install)" \
     && cargo install --git https://github.com/otter-sec/anchor \
        --tag v${ANCHOR_VERSION} anchor-cli --locked --root /usr/local/anchor \
     && anchor --version \
