@@ -1,6 +1,6 @@
 CC ?= gcc
 CFLAGS ?= -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror -fstack-protector-strong
-INCLUDES = -I../include
+INCLUDES = -I.
 
 .PHONY: all test clean
 all: sandbox-seccomp-runner unfold-ipc-test
