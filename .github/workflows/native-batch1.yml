@@ -1,0 +1,40 @@
+name: UNFOLD native Batch 1
+
+on:
+  push:
+    branches: [main, "feature/**"]
+    paths: ["native/**", ".github/workflows/native-batch1.yml"]
+  pull_request:
+    branches: [main, "feature/**"]
+    paths: ["native/**", ".github/workflows/native-batch1.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-native:
+    name: Rust, C, C++, Zig and AVX2 verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Compile and test Rust gateway
+        run: cargo test --manifest-path native/rust/Cargo.toml
+      - name: Install Zig 0.13
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+      - name: Compile and test Zig scanner
+        run: |
+          zig build-exe -O ReleaseSafe -femit-bin=/tmp/path-secret-scanner native/zig/path_secret_scanner.zig
+          zig test native/zig/path_secret_scanner.zig
+      - name: Compile C seccomp launcher
+        run: make -C native c
+      - name: Compile and test C++ GGUF parser
+        run: make -C native/cpp clean test
+      - name: Assemble and execute AVX2 cosine tests
+        run: make -C native/x86_64 clean all
