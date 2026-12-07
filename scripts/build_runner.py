@@ -535,9 +535,28 @@ def _verify_solidity(work: Path) -> int:
         "evm_version", "bytecode_hash", "cbor_metadata", "ffi",
         "fs_permissions", "via_ir", "gas_reports",
     }
+    profiles = data.get("profile", {})
+    if not isinstance(profiles, dict) or set(profiles) - {"default"}:
+        raise ValueError("Only the default Foundry profile is supported in isolated builds.")
+    if set(data) - {"profile"}:
+        raise ValueError("Only the [profile.default] Foundry configuration section is permitted.")
     unknown = set(profile) - allowed
     if unknown:
         raise ValueError("Unsupported Foundry settings: " + ", ".join(sorted(unknown)))
+    for key in ("src", "test", "script", "out", "cache_path"):
+        configured_path = profile.get(key)
+        if configured_path is None:
+            continue
+        if (
+            not isinstance(configured_path, str)
+            or not configured_path
+            or Path(configured_path).is_absolute()
+            or ".." in Path(configured_path).parts
+        ):
+            raise ValueError(f"Foundry {key} path must stay inside the project workspace.")
+        resolved_path = (work / configured_path).resolve()
+        if work.resolve() not in resolved_path.parents and resolved_path != work.resolve():
+            raise ValueError(f"Foundry {key} path escaped the project workspace.")
     if profile.get("ffi", False) or profile.get("fs_permissions", []) not in ([], None):
         raise ValueError("Foundry FFI and filesystem permissions are disabled in isolated jobs.")
     if profile.get("libs", []) not in ([], None) or profile.get("remappings", []) not in ([], None):
