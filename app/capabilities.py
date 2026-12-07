@@ -120,21 +120,21 @@ PROJECT_STACKS = [
         "description": "Package-free .NET 10 console projects. NuGet package downloads are currently disabled.",
     },
     {
-        "value": "Rust crypto project",
+        "value": "Rust 1.100.1 systems / cryptography library",
         "label": "Rust — cryptography and systems",
         "runner_profile": "rust",
         "build_ready": True,
         "description": "Rust 1.100 with offline SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize crates; cargo test, build, format and Clippy run in Ubuntu.",
     },
     {
-        "value": "TypeScript cryptography project",
+        "value": "TypeScript 7.0.2 application",
         "label": "TypeScript — Web Crypto",
         "runner_profile": "typescript",
         "build_ready": True,
         "description": "Strict TypeScript compilation on Node.js 26 with built-in Web Crypto hash and signature tests; npm package downloads are disabled.",
     },
     {
-        "value": "Solidity smart contract project",
+        "value": "Solidity 0.8.39 smart contract",
         "label": "Solidity — smart contracts and Foundry",
         "runner_profile": "solidity",
         "build_ready": True,
@@ -232,7 +232,7 @@ def public_capabilities() -> dict:
             "endpoint": "/mcp/",
             "enabled_when": ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "UNFOLD_MCP_RESOURCE_URL"],
             "write_policy": "agent source writes are proposals; owner approval creates a new immutable project version",
-            "terminal": "interactive Ubuntu terminal is not yet available; use isolated Build & Verify jobs",
+            "terminal": "UNFL Terminal is available in desktop builds when Docker is installed and the trusted Ubuntu image is built; browser deployments use isolated Build & Verify jobs",
         },
         "orchestration": {
             "build": "validate snapshot -> choose trusted profile -> run isolated checks -> record owner-scoped result",
