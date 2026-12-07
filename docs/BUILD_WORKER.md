@@ -8,7 +8,7 @@ The FastAPI server never executes project source. The worker invokes a fixed Doc
 
 ## Current verification profile
 
-The runner is intentionally offline and does not install dependencies. It currently checks:
+The runner is intentionally offline. It uses separately pinned toolchain images and does not install packages inside project jobs. It currently supports:
 
 - Python syntax using the AST parser
 - JSON and TOML validity
@@ -18,7 +18,7 @@ The runner is intentionally offline and does not install dependencies. It curren
 - Dependency-free Node.js `node --test` suites in `tests/*.test.js` or `tests/*.spec.js`
 - Explicit Bash test scripts under `tests/**/*.sh`, run in the disposable Linux container with a bounded timeout
 
-A non-empty Python requirements file, Python package dependencies in pyproject.toml, external dependencies in package.json, TypeScript and JSX files are rejected by the default profile. Native C/C++ and .NET are handled by separate prebuilt offline profiles, described below. This is an explicit limitation, not a passing build with skipped package installation.
+A non-empty Python requirements file, Python package dependencies in pyproject.toml and external dependencies in package.json are rejected. TypeScript, Rust and Solidity have separate prebuilt offline profiles. React/JSX, arbitrary npm packages, arbitrary Cargo crates, external Solidity libraries and remote imports remain disabled. Unsupported dependencies fail explicitly; they are never silently skipped.
 
 ## Required infrastructure
 
@@ -37,6 +37,9 @@ docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
 docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
 docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
 docker build -f Dockerfile.build-runner-go -t unfold-build-runner-go:1 .
+docker build -f Dockerfile.build-runner-rust -t unfold-build-runner-rust:1 .
+docker build -f Dockerfile.build-runner-typescript -t unfold-build-runner-typescript:1 .
+docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
 ```
 
 The CI pipeline runs a harmless fixture through the same image with the same core isolation flags.
@@ -52,6 +55,10 @@ export DATABASE_URL='YOUR_SERVER_SIDE_POSTGRES_CONNECTION'
 export UNFOLD_BUILD_RUNNER_IMAGE=unfold-build-runner:1
 export UNFOLD_BUILD_RUNNER_NATIVE_IMAGE=unfold-build-runner-native:1
 export UNFOLD_BUILD_RUNNER_DOTNET_IMAGE=unfold-build-runner-dotnet:1
+export UNFOLD_BUILD_RUNNER_GO_IMAGE=unfold-build-runner-go:1
+export UNFOLD_BUILD_RUNNER_RUST_IMAGE=unfold-build-runner-rust:1
+export UNFOLD_BUILD_RUNNER_TYPESCRIPT_IMAGE=unfold-build-runner-typescript:1
+export UNFOLD_BUILD_RUNNER_SOLIDITY_IMAGE=unfold-build-runner-solidity:1
 python -m app.build_worker
 ```
 
@@ -67,13 +74,13 @@ The worker only claims a job if a PostgreSQL connection and Docker daemon are av
 
 ## Container boundary
 
-The worker uses a fixed argument array; it does not interpolate user strings into a shell command. The project container is started with:
+The worker uses a fixed argument array; it does not interpolate user strings into a shell command. The project container is started with profile-specific but bounded memory/process/tmpfs budgets, and always with:
 
 - `--network=none`
 - read-only root filesystem and read-only source mount
 - `--cap-drop=ALL` and `no-new-privileges`
 - a non-root UID
-- 512 MB memory, one CPU, 64 processes and 64 open files
+- one CPU; default profiles use 512 MB/64 processes, TypeScript uses 768 MB/96 processes, and Rust/Solidity/.NET use at most 1 GiB/128 processes
 - a 64 MB home tmpfs owned by the unprivileged container UID and mounted `noexec,nosuid,nodev`
 - a separate 128 MB build tmpfs owned by the same UID and mounted `exec,nosuid,nodev` so compilers can create and run temporary test binaries without changing the read-only source mount
 - bounded wall-clock time and captured output
@@ -142,17 +149,21 @@ The worker process controls the Docker daemon and therefore has host-level autho
 
 The generated project container uses Docker's default seccomp profile unless the host daemon policy overrides it. Keep the default profile enabled; do not set seccomp=unconfined. Retain --network=none, --cap-drop=ALL, no-new-privileges, unprivileged UID, read-only source/root, bounded tmpfs and resource limits.
 
-## Three image deployment checklist
+## Runner image deployment checklist
 
-Build all three trusted images on the same worker VM as the code version:
+Build all seven trusted images on the same worker VM as the code version:
 
 ```bash
 docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
 docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
-docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1
+docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
+docker build -f Dockerfile.build-runner-go -t unfold-build-runner-go:1 .
+docker build -f Dockerfile.build-runner-rust -t unfold-build-runner-rust:1 .
+docker build -f Dockerfile.build-runner-typescript -t unfold-build-runner-typescript:1 .
+docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
 ```
 
-Set all three image variables in the worker's private environment file. The default example file lists the exact names. Run `python -m scripts.production_preflight --role worker` after the API has applied database migrations; this checks Docker and the configured runner images. Preflight does not run an actual customer build.
+Set all seven image variables in the worker's private environment file. The worker example lists the exact names. Run `python -m scripts.production_preflight --role worker` after the API has applied database migrations; this checks Docker and the configured runner images. Preflight does not run an actual customer build.
 
 
 Runnable shell and JavaScript tests must live under the project `tests/` directory. The default profile runs up to eight dependency-free Node test files (`*.test.js`, `*.spec.js`) and up to eight Bash scripts under `tests/`; it does not run arbitrary root-level shell scripts. These commands execute inside the disposable no-network container, not on the worker host.
@@ -160,4 +171,16 @@ Runnable shell and JavaScript tests must live under the project `tests/` directo
 
 The Go profile uses the official Go 1.27 Bookworm image, requires a root go.mod file, and disables GOPROXY, GOSUMDB, toolchain downloads and workspace mode. It rejects third-party module directives, vendor folders and non-empty go.sum files. It runs standard-library tests and builds offline.
 
-The .NET 10 profile receives a bounded 1 GiB memory limit, 128 PID limit and 1024 open-file limit because the SDK has a larger process footprint than the small Python/Node and native compile profiles. The other two profiles remain at 512 MB, 64 PIDs and 64 open files. All profiles retain one CPU and the same no-network, non-root, read-only-root, dropped-capabilities boundary.
+The Rust, Solidity and .NET profiles receive a bounded 1 GiB memory limit, 128 PID limit and 1024 open-file limit. TypeScript receives 768 MB and 96 PIDs. Smaller profiles remain at 512 MB and 64 PIDs. All profiles retain one CPU and the same no-network, non-root, read-only-root, dropped-capabilities boundary.
+
+## Rust, TypeScript and Solidity profiles
+
+- **Rust 1.100:** Cargo.toml projects are checked with cargo fmt, cargo test, cargo build and cargo clippy. The image contains an offline vendor directory for the exact approved versions of sha2, sha3, ed25519-dalek and zeroize. Direct dependencies must be pinned exactly. Git dependencies, alternate registries, custom Cargo configuration, workspaces, custom build scripts and other crates are rejected. The job can generate a lockfile from the local vendor source when none is supplied.
+
+- **TypeScript 7.0.2 / Node 26 LTS:** .ts files are compiled in strict mode. Runnable *.test.ts and *.spec.ts files are emitted into the build tmpfs and executed using Node. Web Crypto is built into the runtime for hashing and ECDSA tests. No npm installation is allowed; .tsx and React/Vite are not part of this profile yet.
+
+- **Solidity 0.8.39 / Foundry 1.10.1:** Solidity projects require foundry.toml. forge build and forge test use the compiler binary already in the image with offline mode enabled. Local relative imports and local EVM tests are supported. External libraries, remappings, Foundry FFI, filesystem permissions, RPC endpoints, chain forks, deployment and transaction broadcasts are disabled.
+
+The toolchain image build may download pinned upstream compiler/runtime artifacts and verifies the Foundry archive SHA-256. This happens while trusted images are built in CI or by the operator. The per-project container itself has no network and does not download compilers, crates, npm packages, Solidity libraries or other dependencies.
+
+The profiles are development/test environments, not wallet custody or production transaction systems. Never put a seed phrase, private key, wallet file, RPC credential or signing secret in a project file. This runner does not expose user secrets to project containers. Real key storage, transaction signing, RPC access and deployment require separate security review, OS-backed secret storage and explicit owner authorization.
