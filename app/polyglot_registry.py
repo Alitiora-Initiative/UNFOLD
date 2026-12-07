@@ -10,7 +10,7 @@ EXPECTED_TIER_COUNTS = {1: 20, 2: 15, 3: 15, 4: 18, 5: 12, 6: 12, 7: 8}
 VALID_STAGES = {"active", "ci_pending", "planned"}
 VALID_RUNNERS = {
     "default", "native", "go", "dotnet", "rust", "typescript",
-    "solidity", "postgres",
+    "solidity", "postgres", "zig",
 }
 
 
