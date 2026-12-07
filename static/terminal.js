@@ -12,6 +12,7 @@
   let running = false;
   let unlistenOutput = null;
   let unlistenExit = null;
+  let unlistenOutputLimit = null;
   let resizeObserver = null;
   let inputQueue = Promise.resolve();
 
@@ -123,7 +124,7 @@
         updateState("stopped");
         showNotice("Shell exited", "The Ubuntu shell session has closed. Start a new session to continue.", "ready");
       });
-      await listen("unfl-terminal-output-limit", (event) => {
+      unlistenOutputLimit = await listen("unfl-terminal-output-limit", (event) => {
         updateState("stopped");
         showNotice(
           "Terminal output limit reached",
@@ -181,6 +182,7 @@
     if (running && invoke) invoke("unfl_terminal_stop").catch(() => {});
     if (unlistenOutput) unlistenOutput();
     if (unlistenExit) unlistenExit();
+    if (unlistenOutputLimit) unlistenOutputLimit();
     if (resizeObserver) resizeObserver.disconnect();
   });
 
