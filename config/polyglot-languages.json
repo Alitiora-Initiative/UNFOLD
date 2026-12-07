@@ -43,9 +43,9 @@
       "subsystem": "Input security",
       "assignment": "Zero-overhead file-path sanitizer and credential-pattern scanner",
       "component": "security_filter",
-      "stage": "planned",
-      "runner_profile": null,
-      "subsystem_status": "planned"
+      "stage": "active",
+      "runner_profile": "zig",
+      "subsystem_status": "integrated"
     },
     {
       "id": "assembly",
