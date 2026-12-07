@@ -134,6 +134,22 @@ def _check_manifest(root: Path) -> None:
             raise ValueError("Python project dependencies require a reviewed, prebuilt runner image.")
 
 
+def _reject_unverified_sources(work: Path) -> None:
+    """Reject structured source formats until their reviewed analyzers are provisioned."""
+    unsupported = sorted(
+        path.relative_to(work).as_posix()
+        for path in work.rglob("*")
+        if path.is_file() and path.suffix.lower() in {".sql", ".yaml", ".yml"}
+    )
+    if unsupported:
+        names = ", ".join(unsupported[:8])
+        more = " (and additional files)" if len(unsupported) > 8 else ""
+        raise ValueError(
+            "No reviewed Build & Verify analyzer is provisioned for these source/config files: "
+            + names + more + ". The job was not reported as successful."
+        )
+
+
 def _detect_profile(root: Path) -> str:
     """Select one fixed profile and reject ambiguous mixed-language snapshots."""
     forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
