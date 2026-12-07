@@ -39,7 +39,7 @@ def test_runner_images_are_operator_configured_and_option_safe(monkeypatch):
 def test_public_capability_registry_does_not_disclose_private_image_names(monkeypatch):
     monkeypatch.setenv("UNFOLD_BUILD_RUNNER_NATIVE_IMAGE", "internal-build-image")
     public = capabilities.public_capabilities()
-    assert [item["id"] for item in public["runners"]] == ["default", "native", "go", "dotnet", "rust", "typescript", "solidity", "zig"]
+    assert [item["id"] for item in public["runners"]] == ["default", "native", "go", "dotnet", "rust", "zig", "typescript", "solidity"]
     assert "project.run_checks" in str(public)
     assert "internal-build-image" not in str(public)
 
@@ -69,7 +69,7 @@ def test_public_capabilities_expose_governed_polyglot_catalogue():
     catalogue = public["polyglot_catalogue"]
     assert catalogue["total_languages"] == 100
     assert catalogue["stage_counts"] == {"active": 7, "ci_pending": 3, "planned": 90}
-    assert catalogue["subsystem_counts"] == {"integrated": 4, "planned": 96}
+    assert catalogue["subsystem_counts"] == {"integrated": 3, "planned": 97}
     assert len({entry["component"] for entry in catalogue["languages"]}) == 100
 
 
