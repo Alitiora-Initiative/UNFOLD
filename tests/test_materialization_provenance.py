@@ -42,6 +42,8 @@ def test_model_cannot_forge_or_remove_server_extraction_provenance(monkeypatch):
     system_prompt = seen["messages"][0]["content"]
     assert "source_provenance" not in system_prompt
     assert "source_provenance" not in seen["response_schema"].get("properties", {})
+    assert "SourceProvenance" not in seen["response_schema"].get("$defs", {})
+    assert "SourceSegment" not in seen["response_schema"].get("$defs", {})
 
 
 def test_refinement_preserves_immutable_source_provenance(monkeypatch):
