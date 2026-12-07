@@ -71,7 +71,8 @@ static int unfold_reject_early_elf_code(int fd, const Elf64_Ehdr *header,
     }
     if (preinit_address != 0 || preinit_size != 0) return -1;
 
-    if (header->e_shnum != 0) {
+    if (header->e_shoff == 0 || header->e_shnum == 0) return -1;
+    {
         if (header->e_shentsize != sizeof(Elf64_Shdr) || header->e_shnum > 4096) return -1;
         const uint64_t section_table_size = (uint64_t)header->e_shnum * sizeof(Elf64_Shdr);
         if (header->e_shoff > (uint64_t)status->st_size
