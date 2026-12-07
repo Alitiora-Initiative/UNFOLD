@@ -71,6 +71,11 @@ mod tests {
     }
 
     #[test]
+    fn uses_standard_crc32_iso_hdlc_known_answer() {
+        assert_eq!(super::crc32_iso_hdlc(&[b"123456789"]), 0xCBF43926);
+    }
+
+    #[test]
     fn rejects_corruption_and_partial_frames() {
         let mut frame = encode(1, b"owner-9").unwrap();
         assert!(decode(&frame[..10]).is_err());
