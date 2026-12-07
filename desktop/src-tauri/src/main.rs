@@ -10,6 +10,8 @@ use std::{
 };
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
+mod terminal_runtime;
+
 struct BackendProcess(Mutex<Child>);
 
 impl Drop for BackendProcess {
@@ -164,6 +166,13 @@ fn stop_backend(handle: &tauri::AppHandle) {
 
 fn main() {
     let app = tauri::Builder::default()
+        .manage(terminal_runtime::TerminalState::default())
+        .invoke_handler(tauri::generate_handler![
+            terminal_runtime::unfl_terminal_start,
+            terminal_runtime::unfl_terminal_input,
+            terminal_runtime::unfl_terminal_resize,
+            terminal_runtime::unfl_terminal_stop,
+        ])
         .setup(|app| {
             start_backend(app)?;
             Ok(())
@@ -173,6 +182,7 @@ fn main() {
 
     app.run(|handle, event| {
         if matches!(event, RunEvent::Exit) {
+            terminal_runtime::stop_on_exit(handle);
             stop_backend(handle);
         }
     });
