@@ -1,6 +1,7 @@
 """Semantic search over saved UNFOLD apps using Hugging Face embeddings."""
 import asyncio
 import hashlib
+import logging
 import math
 import os
 import time
@@ -172,5 +173,7 @@ async def search_apps(query: str, owner_id: str = 'local') -> dict:
                     error_code="embedding_provider_failed",
                 )
             except Exception:
-                pass
+                logging.getLogger(__name__).warning(
+                    "Could not settle the failed embedding usage reservation."
+                )
         return {"mode": "keyword-fallback", "items": _keyword_results(query, records)}
