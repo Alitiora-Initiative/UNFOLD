@@ -57,6 +57,15 @@ RUNNER_PROFILES = {
             "Custom build scripts are disabled in this first reviewed profile",
         ],
     },
+    "zig": {
+        "image_env": "UNFOLD_BUILD_RUNNER_ZIG_IMAGE",
+        "default_image": "unfold-build-runner-zig:1",
+        "label": "Zig 0.14.1 native systems profile",
+        "limitations": [
+            "Dependency-free Zig source only; build.zig and package manifests are disabled",
+            "Compilation and unit tests run offline inside the disposable worker container",
+        ],
+    },
     "typescript": {
         "image_env": "UNFOLD_BUILD_RUNNER_TYPESCRIPT_IMAGE",
         "default_image": "unfold-build-runner-typescript:1",
@@ -129,6 +138,13 @@ PROJECT_STACKS = [
         "description": "Rust 1.100 with offline SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize crates; cargo test, build, format and Clippy run in Ubuntu.",
     },
     {
+        "value": "Zig systems utility",
+        "label": "Zig — secure path and secret scanner",
+        "runner_profile": "zig",
+        "build_ready": True,
+        "description": "Zig 0.14.1 compiles dependency-free systems utilities, runs unit tests and executes a deterministic self-test in a network-disabled container.",
+    },
+    {
         "value": "TypeScript cryptography project",
         "label": "TypeScript — Web Crypto",
         "runner_profile": "typescript",
@@ -193,12 +209,14 @@ def detect_runner_profile(source_paths: list[str]) -> str:
         candidates.add("solidity")
     if names.intersection({"cargo.toml", "cargo.lock"}) or ".rs" in suffixes:
         candidates.add("rust")
+    if ".zig" in suffixes:
+        candidates.add("zig")
     if "tsconfig.json" in names or ".ts" in suffixes:
         candidates.add("typescript")
     if names.intersection({"go.mod", "go.sum"}) or ".go" in suffixes:
         candidates.add("go")
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
-        {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
+        {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx", ".s", ".asm"}
     ):
         candidates.add("native")
     if len(candidates) > 1:
