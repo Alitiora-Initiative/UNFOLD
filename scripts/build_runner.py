@@ -502,12 +502,15 @@ def _verify_zig(work: Path) -> int:
     if any(path.name in {"build.zig", "build.zig.zon"} for path in work.rglob("*") if path.is_file()):
         raise ValueError("User-defined Zig build scripts and package manifests are disabled.")
     entry = work / "src" / "main.zig"
-    if not entry.is_file():
-        entry = work / "path_secret_scanner.zig"
-    if not entry.is_file():
-        if len(sources) != 1:
-            raise ValueError("Multi-file Zig utilities must provide src/main.zig.")
-        entry = sources[0]
+    required_modules = [
+        work / "safe_path.zig",
+        work / "path_secret_scanner.zig",
+    ]
+    if not entry.is_file() or not all(path.is_file() for path in required_modules):
+        raise ValueError(
+            "The UNFOLD Zig security component requires src/main.zig, safe_path.zig "
+            "and path_secret_scanner.zig."
+        )
     output = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-zig-utility"
     emit("Running Zig unit tests with the pinned offline toolchain...")
     zig_modules = [
