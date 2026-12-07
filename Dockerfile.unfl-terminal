@@ -5,6 +5,16 @@ FROM rust:1.100.1-slim-bookworm AS rust-tools
 FROM golang:1.27-bookworm AS go-tools
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-tools
 
+# Pre-cache the exact Anchor TypeScript client toolchain used by the included
+# UNFL Identity example. Interactive shells copy this cache into their own
+# persistent workspace and run npm in offline mode.
+RUN mkdir -p /opt/unfl-npm-cache /opt/unfl-anchor-deps \
+    && npm_config_cache=/opt/unfl-npm-cache npm_config_offline=false \
+       npm install --prefix /opt/unfl-anchor-deps --ignore-scripts --no-audit --no-fund --package-lock=false \
+       @anchor-lang/core@1.2.2 @solana/web3.js@1.99.0 \
+       tsx@4.23.15 typescript@7.0.2 @types/node@26.0.0 \
+    && npm_config_cache=/opt/unfl-npm-cache npm cache verify
+
 FROM ubuntu:24.04
 
 ARG ANCHOR_VERSION=1.2.2
@@ -30,6 +40,7 @@ COPY --from=rust-tools /usr/local/cargo /usr/local/cargo
 COPY --from=rust-tools /usr/local/rustup /usr/local/rustup
 COPY --from=go-tools /usr/local/go /usr/local/go
 COPY --from=dotnet-tools /usr/share/dotnet /usr/share/dotnet
+COPY --from=node-tools /opt/unfl-npm-cache /opt/unfl-npm-cache
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -61,6 +72,7 @@ RUN sh -c "$(curl --fail --silent --show-error --location https://release.anza.x
     && install -d -m 0755 /usr/local/solana \
     && cp -aL /root/.local/share/solana/install/active_release/. /usr/local/solana/ \
     && chmod -R a+rX /usr/local/solana \
+    && install -m 0755 scripts/unfl_terminal_entrypoint.sh /usr/local/bin/unfl-terminal-entrypoint \
     && cargo install --git https://github.com/otter-sec/anchor \
        --tag v${ANCHOR_VERSION} anchor-cli --locked --root /usr/local/anchor \
     && export PATH="/usr/local/solana/bin:$PATH" \
@@ -82,4 +94,5 @@ ENV HOME=/home/unfl \
 VOLUME ["/workspace"]
 WORKDIR /workspace
 USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/unfl-terminal-entrypoint"]
 CMD ["/usr/bin/bash", "--login"]
