@@ -1,5 +1,5 @@
 use crate::sandbox_runner::{ResourceLimits, SandboxExecRequest};
-use portable_pty::{native_pty_system, CommandBuilder, Child, MasterPty, PtySize, PtySystem};
+use portable_pty::{native_pty_system, CommandBuilder, Child, MasterPty, PtySize};
 use std::{
     io::{self, Read, Write},
     path::PathBuf,

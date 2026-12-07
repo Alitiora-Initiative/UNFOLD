@@ -1151,8 +1151,10 @@ unsafe fn windows_create_process(
 
     let output_reader = if capture_pipe {
         let maximum_output_bytes = request.limits.max_output_bytes;
+        let read_pipe_handle = read_pipe as usize;
         Some(std::thread::spawn(move || {
-            let mut file = std::fs::File::from_raw_handle(read_pipe as *mut _);
+            let owned_handle = read_pipe_handle as *mut std::ffi::c_void;
+            let mut file = unsafe { std::fs::File::from_raw_handle(owned_handle) };
             let mut bytes = Vec::new();
             let mut truncated = false;
             let mut buffer = [0u8; 16 * 1024];
