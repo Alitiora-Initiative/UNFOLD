@@ -2,11 +2,11 @@ use serde_json::Value;
 use std::{collections::BTreeMap, env, io, path::PathBuf, process::ExitCode};
 use unfold_core::{
     core_service::{PingRequest, ShellExecuteRequest, SnapshotCreateRequest, SnapshotRestoreRequest},
-    ipc_protocol::{
-        connect_unix, decode_message, encode_message, read_frame, write_frame, Frame, MessageType,
-    },
+    ipc_protocol::{decode_message, encode_message, read_frame, write_frame, Frame, MessageType},
     sandbox_runner::{ResourceLimits, SandboxExecRequest},
 };
+#[cfg(unix)]
+use unfold_core::ipc_protocol::connect_unix;
 #[cfg(windows)]
 use unfold_core::ipc_protocol::connect_named_pipe;
 
