@@ -14,7 +14,7 @@ RUNNER_PROFILES = {
         "label": "Python, JavaScript, HTML/CSS and Bash checks",
         "limitations": [
             "No arbitrary Python or JavaScript package installation",
-            "TypeScript and JSX require another approved profile",
+            "React/JSX requires a separately reviewed frontend profile",
             "Bash is syntax-checked, not launched as a background service",
         ],
     },
@@ -43,6 +43,35 @@ RUNNER_PROFILES = {
         "limitations": [
             "NuGet package downloads and unreviewed PackageReference entries are disabled",
             "The first profile targets package-free .NET console projects",
+        ],
+    },
+    "rust": {
+        "image_env": "UNFOLD_BUILD_RUNNER_RUST_IMAGE",
+        "default_image": "unfold-build-runner-rust:1",
+        "label": "Rust 1.100 with offline RustCrypto primitives",
+        "limitations": [
+            "Only the pinned sha2, sha3, ed25519-dalek and zeroize crates are pre-vendored",
+            "Cargo runs offline; Git, alternate registries, custom Cargo configuration and workspaces are disabled",
+            "Custom build scripts are disabled in this first reviewed profile",
+        ],
+    },
+    "typescript": {
+        "image_env": "UNFOLD_BUILD_RUNNER_TYPESCRIPT_IMAGE",
+        "default_image": "unfold-build-runner-typescript:1",
+        "label": "TypeScript 7.0.2 on Node.js 26 LTS",
+        "limitations": [
+            "Dependency-free .ts projects only; npm packages and React/JSX are not installed",
+            "The browser-compatible Web Crypto API is available for hashing and signing tests",
+        ],
+    },
+    "solidity": {
+        "image_env": "UNFOLD_BUILD_RUNNER_SOLIDITY_IMAGE",
+        "default_image": "unfold-build-runner-solidity:1",
+        "label": "Solidity 0.8.39 with Foundry 1.10.1",
+        "limitations": [
+            "Forge builds and local EVM tests are offline; external Solidity libraries are disabled",
+            "No RPC, chain fork, deployment, wallet signing or transaction broadcasting",
+            "Foundry FFI and project filesystem permissions are disabled",
         ],
     },
 }
@@ -91,6 +120,27 @@ PROJECT_STACKS = [
         "description": "Package-free .NET 10 console projects. NuGet package downloads are currently disabled.",
     },
     {
+        "value": "Rust crypto project",
+        "label": "Rust — cryptography and systems",
+        "runner_profile": "rust",
+        "build_ready": True,
+        "description": "Rust 1.100 with offline SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize crates; cargo test, build, format and Clippy run in Ubuntu.",
+    },
+    {
+        "value": "TypeScript cryptography project",
+        "label": "TypeScript — Web Crypto",
+        "runner_profile": "typescript",
+        "build_ready": True,
+        "description": "Strict TypeScript compilation on Node.js 26 with built-in Web Crypto hash and signature tests; npm package downloads are disabled.",
+    },
+    {
+        "value": "Solidity smart contract project",
+        "label": "Solidity — smart contracts and Foundry",
+        "runner_profile": "solidity",
+        "build_ready": True,
+        "description": "Solidity 0.8.39 contracts compiled and tested with Foundry 1.10.1 in a local EVM; no RPC, deployment or broadcasts.",
+    },
+    {
         "value": "Ubuntu / Linux Bash CLI tool",
         "label": "Ubuntu — Linux Bash CLI tool",
         "runner_profile": "default",
@@ -135,6 +185,12 @@ def detect_runner_profile(source_paths: list[str]) -> str:
     suffixes = {Path(value).suffix.lower() for value in source_paths}
     if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
         return "dotnet"
+    if "foundry.toml" in names or ".sol" in suffixes:
+        return "solidity"
+    if "cargo.toml" in names or ".rs" in suffixes:
+        return "rust"
+    if "tsconfig.json" in names or ".ts" in suffixes:
+        return "typescript"
     if "go.mod" in names or ".go" in suffixes:
         return "go"
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(

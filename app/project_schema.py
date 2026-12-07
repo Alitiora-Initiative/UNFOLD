@@ -10,11 +10,11 @@ ALLOWED_SUFFIXES = {
     ".md", ".toml", ".yaml", ".yml", ".sql", ".txt", ".sh",
     ".gitignore", ".example", ".c", ".h", ".hpp", ".hh", ".hxx",
     ".cpp", ".cc", ".cxx", ".cmake", ".cs", ".csproj", ".sln",
-    ".slnx", ".props", ".targets", ".mk", ".go", ".mod", ".sum",
+    ".slnx", ".props", ".targets", ".mk", ".go", ".mod", ".sum", ".rs", ".sol",
 }
 BLOCKED_PARTS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv",
-    ".idea", ".vscode", ".ssh", ".aws",
+    ".idea", ".vscode", ".ssh", ".aws", ".cargo",
 }
 WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(1, 10)
@@ -24,6 +24,7 @@ SECRET_PATTERNS = (
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
 )
 
 
@@ -54,7 +55,7 @@ class ProjectFile(BaseModel):
             raise ValueError("Generated project cannot contain environment secret files.")
         if any(part.split(".")[0].upper() in WINDOWS_RESERVED for part in path.parts):
             raise ValueError("Generated project contains a reserved file name.")
-        if path.suffix.lower() not in ALLOWED_SUFFIXES and path.name not in {"Dockerfile", ".gitignore", "Makefile", "makefile", "GNUmakefile"}:
+        if path.suffix.lower() not in ALLOWED_SUFFIXES and path.name not in {"Dockerfile", ".gitignore", "Makefile", "makefile", "GNUmakefile", "Cargo.lock"}:
             raise ValueError("Unsupported generated file type.")
         if path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}:
             raise ValueError("Generated project cannot contain private-key files.")

@@ -30,7 +30,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 
 ## M2 — Code Studio iteration
 
-**Status: source generation, versioning, static preview, durable queue and three offline runner profiles implemented; production worker activation pending**
+**Status: source generation, versioning, static preview, durable queue and seven offline runner profiles implemented; production worker activation pending**
 
 - Source generation with path, size and secret checks.
 - Non-executing Python AST, JSON and TOML checks.
@@ -38,11 +38,14 @@ This roadmap distinguishes shipped code from work that still depends on external
 - AI refinement and immutable project versions.
 - Owner-scoped version listing and restore-as-new-version.
 - Restricted browser preview for static HTML projects with classic local JS/CSS.
-- Separate default, native C/C++ and .NET 10 SDK runner images with source-driven profile selection.
+- Separate default, native C/C++, Go 1.27, .NET 10, Rust, TypeScript and Solidity runner images with source-driven profile selection.
+- Rust offline tests/build/format/Clippy using a pinned, vendored cryptography allowlist (SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize).
+- Strict TypeScript compilation and Web Crypto hashing/signature tests on Node.js.
+- Solidity 0.8.39 compilation and Foundry local-EVM tests with RPC, FFI, deployment and broadcasts disabled.
 - Bash syntax validation and isolated execution of small C/C++ and package-free .NET console programs.
 - Offline CMake/Ninja/Make and .NET build paths, including CTest/Make test targets where declared.
 
-**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, Node/React and NuGet packages; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
+**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, general npm/React and NuGet packages; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
 
 **Acceptance:** a real deployed API queues a saved project, a dedicated worker claims it, checks execute under the isolation profile, logs/status return to the owning user, and cancelled or failed jobs stop safely.
 
@@ -220,3 +223,19 @@ macOS / Linux security testing.
 **Acceptance:** local API access is unavailable to unrelated local browser
 origins and processes without the launch credential; persistent sensitive data
 is protected at rest; all supported OS builds pass security tests.
+
+
+## M14 — Cryptography and smart-contract development workspace
+
+**Status: offline Rust, TypeScript and Solidity runner implementation and CI fixtures added; image builds and profile tests pending**
+
+- Rust 1.100 offline Cargo profile with exact allowlisted, vendored RustCrypto crates: SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize.
+- TypeScript 7 on Node.js 26 with strict compilation, built-in Web Crypto and offline test execution.
+- Solidity 0.8.39 and Foundry 1.10.1 with local compilation and local-EVM tests.
+- Source-driven profiles registered in the trusted capability catalogue; users cannot select arbitrary container images.
+- Per-profile CPU, memory, process, file-descriptor and temporary-build storage ceilings.
+- Project build containers retain network isolation, read-only source mounts, non-root identity, dropped capabilities and no access to application credentials.
+
+**Remaining:** complete CI build/known-answer tests on all three images; add vetted and signed dependency manifests/SBOMs; support reviewed third-party packages and safe dependency updates; add Windows/macOS desktop toolchain parity; implement a separate OS-backed key-management/signing permission layer before any real wallet or chain interaction.
+
+**Security boundary:** this phase supports source development, cryptographic primitives, contract compilation and local tests only. It does not create or custody wallet keys, connect to RPC endpoints, deploy contracts, sign transactions or broadcast to a blockchain. Those operations need explicit owner approval, OS credential-manager storage, a separately reviewed signing process and network-enabled policy distinct from this offline runner.

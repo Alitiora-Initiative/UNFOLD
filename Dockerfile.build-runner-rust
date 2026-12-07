@@ -1,0 +1,35 @@
+# Pinned Rust toolchain with a curated, pre-vendored cryptography crate set.
+# Project containers never fetch crates: Cargo runs in offline mode only.
+FROM rust:1.100.1-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    CARGO_NET_OFFLINE=false \
+    CARGO_INCREMENTAL=0 \
+    CARGO_TARGET_DIR=/build-tmp/cargo-target \
+    HOME=/sandbox-tmp \
+    TMPDIR=/build-tmp
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 ca-certificates \
+    && rustup component add rustfmt clippy \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY ci/build_runner_rust_template /opt/unfold-rust-template
+WORKDIR /opt/unfold-rust-template
+RUN cargo generate-lockfile \
+    && cargo vendor /opt/unfold-rust-vendor > /tmp/unfold-cargo-config.toml \
+    && mkdir -p /opt/unfold-cargo-home \
+    && cp /tmp/unfold-cargo-config.toml /opt/unfold-cargo-home/config.toml \
+    && mkdir -p /opt/unfold-cargo-home/registry \
+    && cp -a /usr/local/cargo/registry/index /opt/unfold-cargo-home/registry/ \
+    && CARGO_HOME=/opt/unfold-cargo-home CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=/tmp/rust-template-target cargo test --locked --offline
+
+ENV CARGO_NET_OFFLINE=true
+
+WORKDIR /workspace
+COPY scripts/build_runner.py /opt/unfold-runner.py
+RUN chmod 0555 /opt/unfold-runner.py
+
+USER 65534:65534
+ENTRYPOINT ["python3", "/opt/unfold-runner.py"]

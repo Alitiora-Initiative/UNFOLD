@@ -28,6 +28,8 @@ upgrade/uninstall tests and signed auto-updates remain release gates.
 - **Request and AI budgets:** configurable per-minute limits, optional shared Redis sliding windows, and per-owner monthly request/token reservations for all four model generation/refinement routes. The authenticated usage endpoint and sidebar show allowance and whether token totals are provider-reported or include estimates.
 - **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
 - **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
+- **Offline polyglot Build & Verify:** trusted Ubuntu containers support Python/JavaScript, C/C++, Go, .NET, Rust, TypeScript and Solidity profiles. The Rust profile covers approved SHA-2, Keccak/SHA-3, Ed25519 verification and zeroization crates; TypeScript exposes Node Web Crypto; Solidity uses a pinned compiler and Foundry local-EVM tests. Jobs run without network access, wallet secrets, RPC endpoints or transaction broadcasting.
+  See [the cryptography development guide](docs/CRYPTO_DEVELOPMENT.md) for supported primitives and security boundaries.
 
 Generated code is not executed by the FastAPI service. The application fails closed when a model is unavailable; it does not fabricate a saved result.
 
