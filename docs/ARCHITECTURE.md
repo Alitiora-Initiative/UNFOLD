@@ -99,3 +99,8 @@ Migration 004 adds a direct index on `build_jobs(project_id)` to support project
 ## Public database access boundary
 
 The application schema is private to the trusted FastAPI/worker database connection. Migration 005 revokes table, sequence, function and schema privileges from `anon`, `authenticated` and `PUBLIC`, and revokes default object grants for future migrations under the application database role. RLS is enabled as defence in depth. The browser uses Supabase Auth only and does not query application tables through PostgREST. Preflight and PostgreSQL CI verify that untrusted roles have no table grants.
+
+
+## Unified polyglot backend architecture
+
+The complete language-to-subsystem mapping, toolchain readiness states, common worker contracts, integration boundaries and merge gates are maintained in [POLYGLOT_BACKEND_ARCHITECTURE.md](POLYGLOT_BACKEND_ARCHITECTURE.md). The canonical machine-readable catalogue is `config/polyglot-languages.json`; it is validated by `app/polyglot_registry.py` and exposed through the trusted capability registry. Toolchain availability is tracked separately from delivery of each assigned subsystem.
