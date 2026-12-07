@@ -16,15 +16,20 @@ separate:
   `integrated` or `planned`.
 
 At this revision, 7 language toolchain/runtime capabilities from the 100-language
-catalogue are available, 2 (Rust and Solidity) are awaiting complete CI, and 91 are
-planned. Only Python (FastAPI orchestration), SQL/PLpgSQL (PostgreSQL persistence, RLS
-and transaction procedures), and Bash (operator automation) are marked as integrated
-for their exact subsystem assignments. UNFOLD also has a separate TypeScript runner
-profile from the earlier Phase 7 work; TypeScript is additional to, and not counted
-among, the 100 languages in this catalogue. C/C++, Go and C# have isolated Build & Verify language profiles; this does
-not mean the requested C sandbox daemon, C++ inference bridge, Go queue coordinator or
-Roslyn analyzer have already been implemented. Rust, TypeScript and Solidity profiles
-must pass the current image/fixture pipeline before they are treated as ready.
+catalogue are available, 3 (Rust, Solidity and Zig) are awaiting their current
+image/fixture CI, and 90 are planned. Only Python (FastAPI orchestration), SQL/PLpgSQL
+(PostgreSQL persistence, RLS and transaction procedures), and Bash (operator automation)
+are marked as integrated for their exact catalogue subsystem assignments. UNFOLD also
+has a separate TypeScript runner profile from the earlier Phase 7 work; TypeScript is
+additional to, and not counted among, the 100 languages in this catalogue. C/C++, Go
+and C# have isolated Build & Verify language profiles; this does not mean the requested
+C sandbox daemon, C++ inference bridge, Go queue coordinator or Roslyn analyzer have
+already been integrated into the live API data paths. Batch 1 now has executable source
+packages for Rust, C++, C, Zig and x86-64 Assembly under `systems/batch1/`. The Rust
+gateway, mmap parser, namespace launcher and SIMD kernel remain optional/standalone
+components until each is connected to its assigned UNFOLD service and passes owner-
+scoped end-to-end tests. The Zig runner is registered as CI-pending; its subsystem
+remains planned until the scanner is wired into ingestion/materialization.
 
 ## One control plane, multiple worker families
 
