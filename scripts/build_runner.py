@@ -461,7 +461,6 @@ def _verify_rust(work: Path) -> int:
     _run(["cargo", "test", *cargo_args], work, timeout=MAX_SECONDS_PER_CHECK)
     _run(["cargo", "build", *cargo_args, "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
     if (work / "src" / "main.rs").is_file():
-        executable = Path(os.environ.get("TMPDIR", "/build-tmp")) / package["name"]
         built = Path(os.environ.get("CARGO_TARGET_DIR", "/build-tmp/cargo-target")) / "release" / package["name"]
         if built.is_file():
             _run([str(built)], work, timeout=MAX_PROGRAM_SECONDS)
@@ -498,9 +497,10 @@ def _verify_solidity(work: Path) -> int:
     emit("PASS: Solidity contracts compiled and local Forge tests completed offline. No wallet or RPC was used.")
     return 0
 
+
 def verify(source: Path) -> int:
     root = source.resolve(strict=True)
-    source_files = _safe_source(root)
+    _safe_source(root)
     work = Path(tempfile.gettempdir()) / "unfold-project"
     if work.exists():
         shutil.rmtree(work)
