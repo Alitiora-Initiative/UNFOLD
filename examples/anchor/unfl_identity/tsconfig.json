@@ -8,7 +8,14 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "outDir": "dist",
-    "types": ["node"]
+    "types": [
+      "node",
+      "mocha"
+    ]
   },
-  "include": ["client/**/*.ts", "target/types/**/*.ts"]
+  "include": [
+    "client/**/*.ts",
+    "tests/**/*.ts",
+    "target/types/**/*.ts"
+  ]
 }
