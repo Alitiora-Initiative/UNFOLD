@@ -1051,12 +1051,31 @@ fn run_windows(
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("AppContainer profile creation failed: HRESULT 0x{:08X}", profile_status as u32)));
     }
 
-    let acl_result = unsafe { update_appcontainer_workspace_acl(&workspace, app_sid, true) };
-    let execution = match acl_result {
-        Ok(()) => unsafe { windows_create_process(&request, &workspace, app_sid, started, output_mode, &cancellation) },
-        Err(error) => Err(error),
+    let acl_paths = [workspace.clone(), private_home.clone(), private_temp.clone()];
+    let mut granted_paths = Vec::with_capacity(acl_paths.len());
+    let mut grant_error = None;
+    for path in &acl_paths {
+        match unsafe { update_appcontainer_workspace_acl(path, app_sid, true) } {
+            Ok(()) => granted_paths.push(path.clone()),
+            Err(error) => {
+                grant_error = Some(error);
+                break;
+            }
+        }
+    }
+    let execution = match grant_error {
+        Some(error) => Err(error),
+        None => unsafe { windows_create_process(&request, &workspace, app_sid, started, output_mode, &cancellation) },
     };
-    let revoke_result = unsafe { update_appcontainer_workspace_acl(&workspace, app_sid, false) };
+    let mut revoke_error = None;
+    for path in granted_paths.iter().rev() {
+        if let Err(error) = unsafe { update_appcontainer_workspace_acl(path, app_sid, false) } {
+            if revoke_error.is_none() {
+                revoke_error = Some(error);
+            }
+        }
+    }
+    let revoke_result = revoke_error.map_or(Ok(()), Err);
     let deletion = unsafe {
         windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile(profile_name.as_ptr())
     };

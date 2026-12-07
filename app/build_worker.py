@@ -278,9 +278,9 @@ def run_core_daemon_isolated(
         workspace = Path(temp).resolve()
         try:
             _stage_snapshot(job["source_json"], workspace)
-            workspace.chmod(0o755)
+            workspace.chmod(0o777)
             for staged_path in workspace.rglob("*"):
-                staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
+                staged_path.chmod(0o777 if staged_path.is_dir() else 0o666)
             request = {
                 "request_id": request_id,
                 "runner_profile": profile,
