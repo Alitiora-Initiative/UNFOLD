@@ -132,3 +132,11 @@ def test_solidity_profile_rejects_rpc_and_extra_foundry_sections(tmp_path):
     with pytest.raises(ValueError, match="configuration section"):
         _verify_solidity(tmp_path)
 
+
+
+def test_project_schema_rejects_pem_private_keys_inside_text_files():
+    with pytest.raises(ValueError, match="credential"):
+        ProjectFile(
+            path="notes.txt",
+            content="-----BEGIN PRIVATE KEY-----\\nnot-a-real-key\\n-----END PRIVATE KEY-----",
+        )
