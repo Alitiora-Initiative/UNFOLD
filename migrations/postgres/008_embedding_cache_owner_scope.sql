@@ -1,6 +1,6 @@
 -- Embedding vectors are private derived data and must be scoped by owner.
 -- Existing cache rows predate authenticated tenant partitioning and are preserved
--- under the legacy local owner; they are never re-used by authenticated owners.
+-- under the legacy local owner. They are not re-used by authenticated owners.
 ALTER TABLE embedding_cache
     ADD COLUMN IF NOT EXISTS owner_id TEXT NOT NULL DEFAULT 'local';
 
