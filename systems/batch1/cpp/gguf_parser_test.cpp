@@ -1,4 +1,5 @@
 #include "gguf_parser.hpp"
+#include "../include/unfold_ipc.h"
 
 #include <cassert>
 #include <cstddef>
@@ -36,6 +37,15 @@ static std::vector<std::byte> valid_model() {
 }
 
 int main() {
+    const std::uint8_t payload[] = {0x10, 0x20, 0x30};
+    std::uint8_t frame[UNFOLD_IPC_HEADER_SIZE + sizeof(payload)]{};
+    std::size_t written = 0;
+    struct unfold_ipc_view view{};
+    assert(unfold_ipc_encode(frame, sizeof(frame), 3, payload, sizeof(payload), &written) == 0);
+    assert(unfold_ipc_decode(frame, written, &view) == 0);
+    assert(view.service_id == 3 && view.payload_len == sizeof(payload));
+    assert(std::memcmp(view.payload, payload, sizeof(payload)) == 0);
+
     auto bytes = valid_model();
     const auto model = unfold::gguf::parse(bytes);
     assert(model.version == 3);
