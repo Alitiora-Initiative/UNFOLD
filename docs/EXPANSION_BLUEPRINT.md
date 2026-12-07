@@ -468,3 +468,14 @@ error until a dedicated, resource-limited OCR worker is provisioned. OCR must no
 unbounded command in the FastAPI process. Safe public-web ingestion is also not enabled;
 it requires a separate egress-controlled fetch service with DNS/IP validation and an SSRF
 test suite. Audio transcription remains outside the current extraction worker scope.
+
+
+## 35. Implementation update — language source materialization boundary
+
+The Code Studio source-path allowlist now accepts file extensions for all 100 language
+families in the polyglot catalogue. This enables code generation, immutable storage,
+version history and export for those formats. It does not enable execution. The isolated
+Build & Verify worker uses a separate, narrower reviewed-toolchain allowlist and rejects
+unsupported formats or mixed toolchain families. Only an image with a pinned compiler,
+security review, offline dependency policy, regression fixture and passing sandbox checks
+can be treated as executable. The FastAPI API remains a non-executing control plane.
