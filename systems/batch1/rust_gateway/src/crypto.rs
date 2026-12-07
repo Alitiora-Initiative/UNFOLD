@@ -1,4 +1,4 @@
-use std::ffi::{c_int, c_void};
+use std::ffi::{c_int, c_char, c_void, CStr};
 use std::ptr;
 
 #[repr(C)]
@@ -21,6 +21,12 @@ unsafe extern "C" {
         password_cb: *mut c_void, user_data: *mut c_void,
     ) -> *mut EvpPkey;
     fn EVP_PKEY_free(key: *mut EvpPkey);
+    fn EVP_PKEY_is_a(key: *const EvpPkey, key_type: *const c_char) -> c_int;
+    fn EVP_PKEY_get_bits(key: *const EvpPkey) -> c_int;
+    fn EVP_PKEY_get_utf8_string_param(
+        key: *const EvpPkey, name: *const c_char,
+        value: *mut c_char, value_size: usize, return_size: *mut usize,
+    ) -> c_int;
     fn EVP_MD_CTX_new() -> *mut EvpMdCtx;
     fn EVP_MD_CTX_free(context: *mut EvpMdCtx);
     fn EVP_sha256() -> *const EvpMd;
@@ -105,6 +111,34 @@ pub fn verify_signature(
     };
     if key_ptr.is_null() { return Err("public key PEM is invalid".into()); }
     let key = OpenSslKey(key_ptr);
+    let key_is_valid = if algorithm == "RS256" {
+        unsafe {
+            EVP_PKEY_is_a(key.0, b"RSA\\0".as_ptr().cast()) == 1
+                && EVP_PKEY_get_bits(key.0) >= 2048
+        }
+    } else {
+        let is_p256 = unsafe {
+            EVP_PKEY_is_a(key.0, b"EC\\0".as_ptr().cast()) == 1
+                && EVP_PKEY_get_bits(key.0) == 256
+        };
+        if !is_p256 { false } else {
+            let mut group = [0 as c_char; 64];
+            let mut written = 0usize;
+            let read_group = unsafe {
+                EVP_PKEY_get_utf8_string_param(
+                    key.0, b"group\\0".as_ptr().cast(),
+                    group.as_mut_ptr(), group.len(), &mut written,
+                )
+            };
+            if read_group != 1 { false } else {
+                let name = unsafe { CStr::from_ptr(group.as_ptr()) }.to_bytes();
+                name == b"prime256v1" || name == b"P-256"
+            }
+        }
+    };
+    if !key_is_valid {
+        return Err("JWT public key type or curve does not match the selected algorithm".into());
+    }
     let context_ptr = unsafe { EVP_MD_CTX_new() };
     if context_ptr.is_null() { return Err("OpenSSL could not allocate a verifier".into()); }
     let context = OpenSslContext(context_ptr);
