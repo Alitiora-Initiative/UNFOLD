@@ -75,6 +75,7 @@ jobs:
         run: |
           node --check static/app.js
           node --check static/extensions.js
+          node --check static/terminal.js
       - name: Check shell launcher and agent-skill installer syntax
         run: |
           bash -n scripts/start-qwen4.sh
