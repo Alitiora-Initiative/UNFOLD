@@ -12,6 +12,7 @@ pub enum LimitDecision {
 
 struct Bucket {
     available_microtokens: u128,
+    refill_remainder: u128,
     last_refill: Instant,
     last_seen: Instant,
 }
@@ -55,15 +56,26 @@ impl TokenBucketLimiter {
             }
             buckets.insert(identity.to_string(), Bucket {
                 available_microtokens: self.capacity as u128 * MICROTOKENS,
+                refill_remainder: 0,
                 last_refill: now,
                 last_seen: now,
             });
         }
         let bucket = buckets.get_mut(identity).ok_or("token-bucket allocation failed")?;
         let elapsed = now.duration_since(bucket.last_refill).as_nanos();
-        let refill = elapsed.saturating_mul(self.refill_per_second as u128) / 1_000_000_000;
+        let refill_numerator = elapsed
+            .saturating_mul(self.refill_per_second as u128)
+            .saturating_add(bucket.refill_remainder);
+        let refill = refill_numerator / 1_000_000_000;
+        bucket.refill_remainder = refill_numerator % 1_000_000_000;
         let maximum = self.capacity as u128 * MICROTOKENS;
-        bucket.available_microtokens = bucket.available_microtokens.saturating_add(refill).min(maximum);
+        let refilled = bucket.available_microtokens.saturating_add(refill);
+        if refilled >= maximum {
+            bucket.available_microtokens = maximum;
+            bucket.refill_remainder = 0;
+        } else {
+            bucket.available_microtokens = refilled;
+        }
         bucket.last_refill = now;
         bucket.last_seen = now;
 
