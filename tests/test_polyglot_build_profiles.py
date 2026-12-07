@@ -73,12 +73,12 @@ def test_crypto_toolchain_snapshots_stage_safely(tmp_path):
         "summary": "Rust, TypeScript and Solidity offline fixtures",
         "stack": "Crypto toolchains",
         "files": [
-            {"path": "Cargo.toml", "content": '[package]\\nname = "crypto-core-demo"\\nversion = "0.1.0"\\nedition = "2021"\\n'},
-            {"path": "Cargo.lock", "content": 'version = 4\\n\\n[[package]]\\nname = "crypto-core-demo"\\nversion = "0.1.0"\\n'},
-            {"path": "src/lib.rs", "content": 'pub fn add(a: u64, b: u64) -> u64 { a + b }\\n'},
-            {"path": "src/index.ts", "content": 'export const chainId: bigint = 1n;\\n'},
-            {"path": "foundry.toml", "content": '[profile.default]\\nsolc_version = "0.8.39"\\n'},
-            {"path": "src/Counter.sol", "content": 'pragma solidity 0.8.39; contract Counter {}\\n'},
+            {"path": "Cargo.toml", "content": '[package]\nname = "crypto-core-demo"\nversion = "0.1.0"\nedition = "2021"\n'},
+            {"path": "Cargo.lock", "content": 'version = 4\n\n[[package]]\nname = "crypto-core-demo"\nversion = "0.1.0"\n'},
+            {"path": "src/lib.rs", "content": 'pub fn add(a: u64, b: u64) -> u64 { a + b }\n'},
+            {"path": "src/index.ts", "content": 'export const chainId: bigint = 1n;\n'},
+            {"path": "foundry.toml", "content": '[profile.default]\nsolc_version = "0.8.39"\n'},
+            {"path": "src/Counter.sol", "content": 'pragma solidity 0.8.39; contract Counter {}\n'},
         ],
     }
     target = tmp_path / "crypto-workspace"
