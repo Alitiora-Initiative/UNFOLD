@@ -5,6 +5,8 @@ def test_runner_selection_uses_source_manifest_paths():
     assert capabilities.detect_runner_profile(["Program.cs", "Sample.csproj"]) == "dotnet"
     assert capabilities.detect_runner_profile(["src/main.cpp", "CMakeLists.txt"]) == "native"
     assert capabilities.detect_runner_profile(["main.c"]) == "native"
+    assert capabilities.detect_runner_profile(["path_secret_scanner.zig"]) == "zig"
+    assert capabilities.detect_runner_profile(["cosine.S", "harness.c"]) == "native"
     assert capabilities.detect_runner_profile(["go.mod", "main.go"]) == "go"
     assert capabilities.detect_runner_profile(["Cargo.toml", "src/lib.rs"]) == "rust"
     assert capabilities.detect_runner_profile(["tsconfig.json", "src/crypto.ts"]) == "typescript"
@@ -18,6 +20,7 @@ def test_runner_images_are_operator_configured_and_option_safe(monkeypatch):
     assert capabilities.runner_image("dotnet") == "unfold-build-runner-dotnet:1"
     assert capabilities.runner_image("go") == "unfold-build-runner-go:1"
     assert capabilities.runner_image("rust") == "unfold-build-runner-rust:1"
+    assert capabilities.runner_image("zig") == "unfold-build-runner-zig:1"
     assert capabilities.runner_image("typescript") == "unfold-build-runner-typescript:1"
     assert capabilities.runner_image("solidity") == "unfold-build-runner-solidity:1"
     monkeypatch.setenv("UNFOLD_BUILD_RUNNER_NATIVE_IMAGE", "--privileged")
@@ -36,7 +39,7 @@ def test_runner_images_are_operator_configured_and_option_safe(monkeypatch):
 def test_public_capability_registry_does_not_disclose_private_image_names(monkeypatch):
     monkeypatch.setenv("UNFOLD_BUILD_RUNNER_NATIVE_IMAGE", "internal-build-image")
     public = capabilities.public_capabilities()
-    assert [item["id"] for item in public["runners"]] == ["default", "native", "go", "dotnet", "rust", "typescript", "solidity"]
+    assert [item["id"] for item in public["runners"]] == ["default", "native", "go", "dotnet", "rust", "typescript", "solidity", "zig"]
     assert "project.run_checks" in str(public)
     assert "internal-build-image" not in str(public)
 
@@ -65,8 +68,8 @@ def test_public_capabilities_expose_governed_polyglot_catalogue():
     public = capabilities.public_capabilities()
     catalogue = public["polyglot_catalogue"]
     assert catalogue["total_languages"] == 100
-    assert catalogue["stage_counts"] == {"active": 7, "ci_pending": 2, "planned": 91}
-    assert catalogue["subsystem_counts"] == {"integrated": 3, "planned": 97}
+    assert catalogue["stage_counts"] == {"active": 8, "ci_pending": 2, "planned": 90}
+    assert catalogue["subsystem_counts"] == {"integrated": 4, "planned": 96}
     assert len({entry["component"] for entry in catalogue["languages"]}) == 100
 
 
