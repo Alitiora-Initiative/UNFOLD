@@ -59,3 +59,12 @@ def test_project_stack_registry_marks_only_ready_profiles_as_build_ready():
     assert stacks["Ubuntu / Linux Bash CLI tool"]["build_ready"] is True
     assert stacks["React and Vite"]["build_ready"] is False
     assert stacks["Python and FastAPI"]["build_ready"] is False
+
+
+def test_public_capabilities_expose_governed_polyglot_catalogue():
+    public = capabilities.public_capabilities()
+    catalogue = public["polyglot_catalogue"]
+    assert catalogue["total_languages"] == 100
+    assert catalogue["stage_counts"] == {"active": 7, "ci_pending": 2, "planned": 91}
+    assert catalogue["subsystem_counts"] == {"integrated": 3, "planned": 97}
+    assert len({entry["component"] for entry in catalogue["languages"]}) == 100
