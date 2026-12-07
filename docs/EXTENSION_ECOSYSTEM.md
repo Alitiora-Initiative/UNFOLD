@@ -129,3 +129,18 @@ Future extension releases need package provenance, a publisher identity, compati
 The API environment variable `UNFOLD_EXTENSION_REVIEWER_IDS` is a comma- or semicolon-separated list of trusted authenticated user UUIDs. If it is blank, contributors can still create and submit drafts, but no account can publish packages. This is deliberate fail-closed behaviour.
 
 For local testing, use a private development database and a test account ID; never configure an arbitrary public account as a reviewer on production.
+
+## Code Studio toolchain profiles
+
+The trusted server capability registry also exposes pinned offline project
+build profiles. Phase 7 adds Rust 1.100.1, TypeScript 7.0.2 and Solidity
+0.8.39/Foundry 1.10.1 alongside the existing Python, C/C++, Go and .NET
+profiles.
+
+A project type being listed as build-ready means its approved isolated runner
+can perform the documented checks. It does not mean arbitrary dependencies
+can be installed. Rust third-party crates and npm packages remain blocked in
+this first iteration; Solidity external libraries, FFI, filesystem access and
+remote RPC are also disabled. The extension catalog cannot add new Docker
+images or shell commands by publishing a manifest.
+
