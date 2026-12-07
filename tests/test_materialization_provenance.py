@@ -24,6 +24,9 @@ def test_model_cannot_forge_or_remove_server_extraction_provenance(monkeypatch):
         "filename": "source.docx",
         "source_type": "docx",
         "sha256": "a" * 64,
+        "byte_length": 1024,
+        "extracted_characters": 17,
+        "truncated": False,
         "segments": [{"locator": "paragraph 1", "start": 0, "end": 12}],
     }
 
@@ -35,7 +38,7 @@ def test_model_cannot_forge_or_remove_server_extraction_provenance(monkeypatch):
         source_provenance=authoritative,
     ))
 
-    assert result.source_provenance == authoritative
+    assert result.source_provenance.model_dump(mode="json") == authoritative
     system_prompt = seen["messages"][0]["content"]
     assert "source_provenance" not in system_prompt
 
@@ -48,6 +51,9 @@ def test_refinement_preserves_immutable_source_provenance(monkeypatch):
         "filename": "research.xlsx",
         "source_type": "xlsx",
         "sha256": "b" * 64,
+        "byte_length": 2048,
+        "extracted_characters": 10,
+        "truncated": False,
         "segments": [{"locator": "sheet 'Sales' row 2", "start": 0, "end": 10}],
     }
 
@@ -69,4 +75,30 @@ def test_refinement_preserves_immutable_source_provenance(monkeypatch):
 
     refined = asyncio.run(engine.refine(original, "Improve the wording"))
 
-    assert refined.source_provenance == provenance
+    assert refined.source_provenance.model_dump(mode="json") == provenance
+
+
+def test_source_provenance_rejects_invalid_hash_paths_and_offsets():
+    import pytest
+    from app.schema import SourceProvenance
+
+    base = {
+        "filename": "source.docx",
+        "source_type": "docx",
+        "sha256": "a" * 64,
+        "byte_length": 100,
+        "extracted_characters": 12,
+        "segments": [{"locator": "paragraph 1", "start": 0, "end": 12}],
+    }
+    SourceProvenance.model_validate(base)
+
+    for changes in (
+        {"sha256": "not-a-digest"},
+        {"filename": "../private.docx"},
+        {"segments": [{"locator": "paragraph", "start": 12, "end": 11}]},
+        {"segments": [{"locator": "paragraph", "start": 0, "end": 13}]},
+        {"source_type": "xlsm"},
+    ):
+        invalid = {**base, **changes}
+        with pytest.raises(ValueError):
+            SourceProvenance.model_validate(invalid)
