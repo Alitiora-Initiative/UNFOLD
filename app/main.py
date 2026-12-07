@@ -246,7 +246,7 @@ async def materialize(
     source_type = ""
     source_name = ""
     image_data_uri = None
-    source_provenance = {}
+    source_provenance = None
 
     if file is not None and file.filename:
         source_name = Path(file.filename.replace("\\", "/")).name[:180]
