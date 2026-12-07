@@ -44,9 +44,15 @@ The app-data directory contains private local workspace/project data and must
 inherit operating-system user permissions. The native host owns the backend
 process and terminates it on application exit. Remote MCP is not required.
 
-The first desktop build does not yet provide a PTY terminal, sandboxed arbitrary
-project execution, auto-updates, code signing or notarization. These are
-separate release gates, not assumed capabilities.
+UNFL Terminal is implemented as a first-party Tauri/PTY screen backed by the
+isolated Ubuntu image described in docs/TERMINAL_ARCHITECTURE.md. Docker Engine
+or Docker Desktop and the locally built `unfl-terminal:1` image are required
+before the terminal can start. This is not a launcher for the host operating
+system's terminal application.
+
+Sandboxed arbitrary project execution, persistent database encryption,
+OS-keychain integration, auto-updates, code signing and notarization remain
+separate release gates.
 
 
 ## Phase 6 local API security
@@ -74,15 +80,10 @@ The hosted Build & Verify worker has dedicated offline profiles for Rust,
 TypeScript and Solidity. These profiles run in separate, unprivileged
 containers; they are not installed into the desktop host process.
 
-- Rust 1.100.1 / Cargo: standard-library crates only, committed Cargo.lock,
-  offline and locked builds.
-- TypeScript 7.0.2 / Node.js 26 LTS: strict type-checking without third-party
-  npm packages or JSX execution.
+- Rust 1.100.1 / Cargo: offline SHA-2, Keccak, Ed25519 verification and zeroize crates from a curated vendor set.
+- TypeScript 7.0.2 / Node.js 26 LTS: strict type-checking and Web Crypto tests; third-party npm packages and JSX remain disabled.
 - Solidity 0.8.39 / Foundry 1.10.1: offline local Forge tests; no RPC endpoint,
   remote deployment, wallet signing or private keys.
 
-The worker images are built using the command: bash scripts/build_runner_images.sh.
-This is a remote worker-host setup step; the downloadable desktop app does not
-yet include the interactive Ubuntu terminal or local toolchain installer.
-See the Phase 7 toolchain details in docs/PHASE_7_CRYPTO_TOOLCHAINS.md.
+The Build & Verify worker images are built with `bash scripts/build_runner_images.sh` on the dedicated worker host. The separate UNFL Terminal runtime image is built with `bash scripts/build_unfl_terminal_image.sh` and requires Docker Engine on the desktop host. See docs/PHASE_7_CRYPTO_TOOLCHAINS.md and docs/TERMINAL_ARCHITECTURE.md.
 
