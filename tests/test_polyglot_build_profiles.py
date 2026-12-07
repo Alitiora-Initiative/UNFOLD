@@ -144,8 +144,8 @@ def test_project_schema_rejects_pem_private_keys_inside_text_files():
 
 def test_rust_crypto_profile_rejects_unsafe_optional_feature_flags(tmp_path):
     (tmp_path / "Cargo.toml").write_text(
-        '[package]\\nname = "crypto-fixture"\\nversion = "0.1.0"\\nedition = "2024"\\n'
-        '[dependencies]\\ned25519-dalek = { version = "=3.0.0", features = ["hazmat"] }\\n',
+        '[package]\nname = "crypto-fixture"\nversion = "0.1.0"\nedition = "2024"\n'
+        '[dependencies]\ned25519-dalek = { version = "=3.0.0", features = ["hazmat"] }\n',
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="plain exact-version string"):
@@ -154,8 +154,8 @@ def test_rust_crypto_profile_rejects_unsafe_optional_feature_flags(tmp_path):
 
 def test_rust_crypto_profile_rejects_unpinned_or_unknown_crates(tmp_path):
     (tmp_path / "Cargo.toml").write_text(
-        '[package]\\nname = "crypto-fixture"\\nversion = "0.1.0"\\nedition = "2024"\\n'
-        '[dependencies]\\nsha2 = "0.11"\\n',
+        '[package]\nname = "crypto-fixture"\nversion = "0.1.0"\nedition = "2024"\n'
+        '[dependencies]\nsha2 = "0.11"\n',
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="exactly 0.11.3"):
