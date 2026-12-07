@@ -20,7 +20,9 @@ def _load() -> dict[str, Any]:
         data = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RuntimeError("The trusted polyglot catalogue could not be loaded.") from exc
-    entries = data.get("languages") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise RuntimeError("The trusted polyglot catalogue root must be a JSON object.")
+    entries = data.get("languages")
     if data.get("schema_version") != 1 or not isinstance(entries, list):
         raise RuntimeError("The trusted polyglot catalogue has an unsupported schema.")
     if len(entries) != 100:
@@ -44,13 +46,13 @@ def _load() -> dict[str, Any]:
         names.add(entry["name"])
         components.add(entry["component"])
         tier = entry["tier"]
-        if not isinstance(tier, int) or tier not in tier_counts:
+        if type(tier) is not int or tier not in tier_counts:
             raise RuntimeError("A polyglot catalogue entry has an invalid tier.")
         tier_counts[tier] += 1
         if entry["stage"] not in VALID_STAGES:
             raise RuntimeError("A polyglot catalogue entry has an unknown implementation stage.")
         runner = entry["runner_profile"]
-        if runner is not None and runner not in VALID_RUNNERS:
+        if runner is not None and (not isinstance(runner, str) or runner not in VALID_RUNNERS):
             raise RuntimeError("A polyglot catalogue entry references an unregistered runner.")
         if entry["stage"] in {"active", "ci_pending"} and runner is None:
             raise RuntimeError("Executable catalogue entries must declare a trusted runner.")
