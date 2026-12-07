@@ -119,10 +119,11 @@ def run_isolated(
 
     logs = bytearray()
     total_output = 0
+    default_timeout = 180 if profile in {"dotnet", "rust", "solidity"} else MAX_RUNTIME_SECONDS
     try:
-        configured_timeout = int(os.getenv("UNFOLD_BUILD_TIMEOUT_SECONDS", str(MAX_RUNTIME_SECONDS)))
+        configured_timeout = int(os.getenv("UNFOLD_BUILD_TIMEOUT_SECONDS", str(default_timeout)))
     except ValueError:
-        configured_timeout = MAX_RUNTIME_SECONDS
+        configured_timeout = default_timeout
     timeout = max(10, min(configured_timeout, 180))
     last_heartbeat = time.monotonic()
     process = None
@@ -137,13 +138,14 @@ def run_isolated(
             source_root.chmod(0o755)
             for staged_path in source_root.rglob("*"):
                 staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
-            # .NET, Rust and Solidity need larger bounded compiler envelopes.
-            # Every runner remains single-CPU, non-root, offline and disposable.
+            # Larger compiler/test toolchains get additional bounded resources;
+            # all profiles retain the same no-network and non-root boundary.
             heavy_profile = profile in {"dotnet", "rust", "solidity"}
-            pids_limit = 128 if heavy_profile else 64
-            memory_limit = "1536m" if profile == "solidity" else ("1024m" if heavy_profile else "512m")
-            nofile_limit = "1024:1024" if heavy_profile else "64:64"
-            build_tmp_size = "384m" if profile in {"rust", "solidity"} else "128m"
+            typescript_profile = profile == "typescript"
+            pids_limit = 128 if heavy_profile else 96 if typescript_profile else 64
+            memory_limit = "1024m" if heavy_profile else "768m" if typescript_profile else "512m"
+            nofile_limit = "1024:1024" if heavy_profile else "256:256" if typescript_profile else "64:64"
+            build_tmp_size = "512m" if heavy_profile else "256m" if typescript_profile else "128m"
             command = [
                 docker_bin, "run", "--rm", "--name", container_name,
                 "--network=none", "--read-only",
@@ -158,13 +160,15 @@ def run_isolated(
                 "--env", "HOME=/sandbox-tmp",
                 "--env", "TMPDIR=/build-tmp",
                 "--env", "UNFOLD_RUNNER_PROFILE=" + profile,
-                "--env", "CARGO_NET_OFFLINE=true",
-                "--env", "CARGO_HOME=/build-tmp/cargo",
-                "--env", "CARGO_TARGET_DIR=/build-tmp/cargo-target",
-                "--env", "CARGO_TERM_COLOR=never",
-                "--env", "FOUNDRY_OFFLINE=true",
                 "--env", "PYTHONDONTWRITEBYTECODE=1",
                 "--env", "PYTHONUNBUFFERED=1",
+                "--env", "CARGO_HOME=/build-tmp/cargo-home",
+                "--env", "CARGO_NET_OFFLINE=true",
+                "--env", "CARGO_INCREMENTAL=0",
+                "--env", "CARGO_TARGET_DIR=/build-tmp/cargo-target",
+                "--env", "NPM_CONFIG_OFFLINE=true",
+                "--env", "FOUNDRY_OFFLINE=true",
+                "--env", "FOUNDRY_SOLC=/usr/local/bin/solc",
                 image,
             ]
             process = subprocess.Popen(  # nosec B603 - fixed Docker argv, shell defaults to False
