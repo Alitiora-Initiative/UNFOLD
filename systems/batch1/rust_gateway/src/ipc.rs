@@ -79,7 +79,8 @@ mod tests {
     fn rejects_corruption_and_partial_frames() {
         let mut frame = encode(1, b"owner-9").unwrap();
         assert!(decode(&frame[..10]).is_err());
-        frame[frame.len() - 1] ^= 0x80;
+        let final_byte = frame.len() - 1;
+        frame[final_byte] ^= 0x80;
         assert!(decode(&frame).is_err());
     }
 }
