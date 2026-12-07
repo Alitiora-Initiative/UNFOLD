@@ -137,15 +137,11 @@ def run_isolated(
     started = time.monotonic()
     job_suffix = "".join(ch for ch in str(job["id"]) if ch.isalnum())[:32]
     container_name = "unfold-build-" + job_suffix
-    docker_bin = _docker_path()
-    if not docker_bin:
-        return {
-            "status": "failed", "exit_code": None, "duration_ms": 0,
-            "logs": "Docker executable was not found on the worker PATH.",
-            "error_code": "docker_cli_missing",
-        }
     try:
-        snapshot = json.loads(job["source_json"])
+        if int(job.get("contract_version", 1)) != 1:
+            raise ValueError("Unsupported build contract version.")
+        snapshot_json = job["source_json"]
+        snapshot = json.loads(snapshot_json)
         source_paths = [
             item.get("path", "")
             for item in snapshot.get("files", [])
@@ -153,11 +149,26 @@ def run_isolated(
         ]
         profile = capabilities.detect_runner_profile(source_paths)
         image = capabilities.runner_image(profile)
-    except (KeyError, TypeError, ValueError):
+        snapshot_digest = hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
+        expected_digest = str(job.get("snapshot_digest") or "")
+        if expected_digest and expected_digest != snapshot_digest:
+            raise ValueError("The immutable source snapshot digest does not match the queued job.")
+        expected_profile = str(job.get("runner_profile") or "")
+        if expected_profile and expected_profile != profile:
+            raise ValueError("The selected runner profile does not match the immutable source snapshot.")
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return {
             "status": "failed", "exit_code": None, "duration_ms": 0,
-            "logs": "The saved source snapshot or trusted runner profile could not be resolved.",
+            "logs": "The saved source snapshot, digest or trusted runner profile could not be verified.",
             "error_code": "runner_profile_invalid",
+        }
+
+    docker_bin = _docker_path()
+    if not docker_bin:
+        return {
+            "status": "failed", "exit_code": None, "duration_ms": 0,
+            "logs": "Docker executable was not found on the worker PATH.",
+            "error_code": "docker_cli_missing",
         }
 
     logs = bytearray()
@@ -298,6 +309,8 @@ def run_isolated(
             "duration_ms": int((time.monotonic() - started) * 1000),
             "logs": ("Runner profile: " + profile + "\\n" + bytes(logs).decode("utf-8", errors="replace"))[-MAX_STORED_LOG_CHARS:],
             "error_code": error_code,
+            "snapshot_digest": snapshot_digest,
+            "runner_profile": profile,
         }
 
 
