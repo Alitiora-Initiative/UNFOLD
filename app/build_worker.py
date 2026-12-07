@@ -646,7 +646,10 @@ def run_worker(*, once: bool = False, poll_interval: float = 2.0) -> None:
                 return
             time.sleep(max(0.5, min(float(poll_interval), 30.0)))
             continue
-        result = run_isolated(job, worker_id)
+        if backend == "core-daemon":
+            result = run_core_daemon_isolated(job, worker_id)
+        else:
+            result = run_isolated(job, worker_id)
         saved = build_jobs.finish_job(
             job["id"],
             worker_id,

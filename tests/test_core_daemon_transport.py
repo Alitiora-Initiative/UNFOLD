@@ -105,3 +105,70 @@ def test_build_worker_rejects_unregistered_execution_backends(monkeypatch):
     result = build_worker.run_isolated(job, "worker")
     assert result["status"] == "failed"
     assert result["error_code"] == "execution_backend_invalid"
+
+
+
+def test_worker_dispatches_jobs_to_core_daemon_when_selected(monkeypatch):
+    job = {
+        "id": "job-core",
+        "source_json": '{"name":"sample","summary":"sample","stack":"Python","files":[]}',
+    }
+    calls = []
+
+    monkeypatch.setenv("UNFOLD_BUILD_EXECUTION_BACKEND", "core-daemon")
+    monkeypatch.setattr(build_worker.database, "validate_configuration", lambda: None)
+    monkeypatch.setattr(build_worker.database, "is_postgres_configured", lambda: True)
+    monkeypatch.setattr(build_worker, "_core_daemon_ping", lambda: calls.append("ping"))
+    monkeypatch.setattr(build_worker.build_jobs, "claim_next_job", lambda worker_id: job)
+    monkeypatch.setattr(
+        build_worker,
+        "run_core_daemon_isolated",
+        lambda selected_job, worker_id: (
+            calls.append(("core", selected_job["id"])),
+            {"status": "succeeded", "exit_code": 0, "duration_ms": 1, "logs": "ok", "error_code": None},
+        )[1],
+    )
+    monkeypatch.setattr(
+        build_worker,
+        "run_isolated",
+        lambda selected_job, worker_id: (_ for _ in ()).throw(AssertionError("Docker executor must not run")),
+    )
+    monkeypatch.setattr(build_worker.build_jobs, "finish_job", lambda *args, **kwargs: True)
+
+    build_worker.run_worker(once=True)
+
+    assert calls[0] == "ping"
+    assert calls[1] == ("core", "job-core")
+
+
+def test_worker_keeps_docker_executor_as_default_backend(monkeypatch):
+    job = {
+        "id": "job-docker",
+        "source_json": '{"name":"sample","summary":"sample","stack":"Python","files":[]}',
+    }
+    calls = []
+
+    monkeypatch.delenv("UNFOLD_BUILD_EXECUTION_BACKEND", raising=False)
+    monkeypatch.setattr(build_worker.database, "validate_configuration", lambda: None)
+    monkeypatch.setattr(build_worker.database, "is_postgres_configured", lambda: True)
+    monkeypatch.setattr(build_worker, "_docker_path", lambda: "/usr/bin/docker")
+    monkeypatch.setattr(build_worker.subprocess, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(build_worker.build_jobs, "claim_next_job", lambda worker_id: job)
+    monkeypatch.setattr(
+        build_worker,
+        "run_isolated",
+        lambda selected_job, worker_id: (
+            calls.append(("docker", selected_job["id"])),
+            {"status": "succeeded", "exit_code": 0, "duration_ms": 1, "logs": "ok", "error_code": None},
+        )[1],
+    )
+    monkeypatch.setattr(
+        build_worker,
+        "run_core_daemon_isolated",
+        lambda selected_job, worker_id: (_ for _ in ()).throw(AssertionError("Core daemon must not run")),
+    )
+    monkeypatch.setattr(build_worker.build_jobs, "finish_job", lambda *args, **kwargs: True)
+
+    build_worker.run_worker(once=True)
+
+    assert calls == [("docker", "job-docker")]
