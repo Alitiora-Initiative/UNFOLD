@@ -47,6 +47,7 @@ test("UNFL Identity creates, updates, validates and closes a wallet-owned PDA", 
       .updateProfile("unfl-engineer", "UNFL Engineer", "javascript:alert(1)")
       .accounts({ authority, profile })
       .rpc(),
+    undefined,
     "The program must reject unsupported metadata URI schemes",
   );
 
@@ -57,6 +58,7 @@ test("UNFL Identity creates, updates, validates and closes a wallet-owned PDA", 
 
   await assert.rejects(
     () => program.account.identityProfile.fetch(profile),
+    undefined,
     "The profile account must no longer exist after owner close",
   );
 });
