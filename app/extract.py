@@ -7,7 +7,6 @@ import posixpath
 from dataclasses import dataclass
 from pathlib import Path
 import zipfile
-import xml.etree.ElementTree as ET
 
 from defusedxml import ElementTree as SafeET
 from pypdf import PdfReader
