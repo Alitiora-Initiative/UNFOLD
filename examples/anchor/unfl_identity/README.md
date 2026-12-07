@@ -30,16 +30,19 @@ and [TypeScript client guide](https://www.anchor-lang.com/docs/clients/typescrip
 
 ## Build and test locally
 
-From this directory, with Rust, Solana CLI, Anchor CLI, Node.js and pnpm installed:
+From this directory, with Rust, Solana CLI 4.1.2, Anchor CLI 1.2.2, Node.js 26 and npm installed:
 
 ```bash
 anchor --version
 solana --version
-pnpm install
+npm install
+anchor keys sync
 anchor build
-pnpm run typecheck
+npm run typecheck
 anchor test
 ```
 
-Use a local validator first. Do not deploy this sample to mainnet without a
-separate security review, explicit program-upgrade policy, and tested client.
+The Anchor test script uses Node's native test runner and tsx to exercise the
+profile lifecycle against a local validator. Use a disposable development
+keypair and local validator first. Do not deploy this sample to mainnet without
+a separate security review, explicit program-upgrade policy, and tested client.
