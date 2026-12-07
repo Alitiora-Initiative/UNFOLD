@@ -81,8 +81,19 @@ impl JwtVerifier {
         if !matches!(algorithm, "RS256" | "ES256") {
             return Err(JwtVerifyError::UnsupportedAlgorithm);
         }
-        if header.get("typ").and_then(Json::as_str).is_some_and(|value| value != "JWT") {
+        if header.get("typ").and_then(Json::as_str).is_some_and(|value| value != "JWT")
+            || header.get("crit").is_some()
+            || header.get("jku").is_some()
+            || header.get("x5u").is_some()
+            || header.get("b64").is_some()
+            || header.get("kid").is_some()
+        {
             return Err(JwtVerifyError::Malformed);
+        }
+        if let Json::Object(fields) = &header {
+            if fields.keys().any(|key| key != "alg" && key != "typ") {
+                return Err(JwtVerifyError::Malformed);
+            }
         }
         let signing_input = format!("{header_part}.{payload_part}");
         verify_signature(algorithm, signing_input.as_bytes(), &signature, &self.public_key_pem)
@@ -143,7 +154,7 @@ pub fn decode_base64url(input: &str) -> Result<Vec<u8>, String> {
             output.push((accumulator >> bits) as u8);
         }
     }
-    if bits != 0 && (accumulator & ((1u32 << bits) - 1)) != 0 {
+    if bits == 6 || (bits != 0 && (accumulator & ((1u32 << bits) - 1)) != 0) {
         return Err("non-zero trailing base64url bits".into());
     }
     Ok(output)
@@ -161,6 +172,7 @@ mod tests {
     #[test]
     fn rejects_padding_and_non_alphabet_input() {
         assert!(decode_base64url("SGVsbG8=").is_err());
+        assert!(decode_base64url("A").is_err());
         assert!(decode_base64url("SGV sbG8").is_err());
     }
 }
