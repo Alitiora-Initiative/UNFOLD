@@ -54,6 +54,8 @@ impl PtySession {
         command.arg(request.limits.max_processes.to_string());
         command.arg("--max-open-files");
         command.arg(request.limits.max_open_files.to_string());
+        command.arg("--runner-profile");
+        command.arg("default");
         command.arg("--");
         command.arg(&request.executable);
         for argument in &request.arguments {
@@ -163,7 +165,7 @@ pub fn launcher_request_from_cli(
 ) -> SandboxExecRequest {
     SandboxExecRequest {
         request_id: None,
-        runner_profile: None,
+        runner_profile: Some("default".to_owned()),
         workspace,
         executable,
         arguments,

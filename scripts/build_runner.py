@@ -77,6 +77,8 @@ def _run(args: list[str], cwd: Path, *, timeout: int = MAX_SECONDS_PER_CHECK) ->
             "GOCACHE": "/build-tmp/go-cache",
             "GOMODCACHE": "/build-tmp/go-mod",
             "CARGO_HOME": os.environ.get("CARGO_HOME", "/build-tmp/cargo-home"),
+            "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", "/usr/local/rustup"),
+            "RUSTUP_TOOLCHAIN": os.environ.get("RUSTUP_TOOLCHAIN", "1.100.1"),
             "CARGO_NET_OFFLINE": "true",
             "CARGO_INCREMENTAL": "0",
             "CARGO_TARGET_DIR": "/build-tmp/cargo-target",

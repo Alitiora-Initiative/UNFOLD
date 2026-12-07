@@ -6,6 +6,7 @@ fn parse_arguments() -> Result<SandboxExecRequest, String> {
     let mut workspace = None;
     let mut limits = ResourceLimits::default();
     let mut executable = None;
+    let mut runner_profile = String::from("default");
     let mut command_arguments = Vec::new();
     while let Some(argument) = args.next() {
         if argument == "--" {
@@ -22,6 +23,12 @@ fn parse_arguments() -> Result<SandboxExecRequest, String> {
             "--memory-bytes" => limits.memory_bytes = text.parse().map_err(|_| "invalid memory-bytes")?,
             "--max-processes" => limits.max_processes = text.parse().map_err(|_| "invalid max-processes")?,
             "--max-open-files" => limits.max_open_files = text.parse().map_err(|_| "invalid max-open-files")?,
+            "--runner-profile" => {
+                runner_profile = text.into_owned();
+                if !["default", "native", "go", "dotnet", "rust", "typescript", "solidity"].contains(&runner_profile.as_str()) {
+                    return Err("runner profile is not registered".into());
+                }
+            }
             _ => return Err(format!("unsupported sandbox option: {}", argument.to_string_lossy())),
         }
     }
@@ -32,7 +39,7 @@ fn parse_arguments() -> Result<SandboxExecRequest, String> {
     }
     Ok(SandboxExecRequest {
             request_id: None,
-            runner_profile: None,
+            runner_profile: Some(runner_profile),
         workspace,
         executable,
         arguments: command_arguments,
