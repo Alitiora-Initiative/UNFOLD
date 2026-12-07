@@ -15,11 +15,13 @@ separate:
 - `subsystem_status` records whether the exact assigned backend component is integrated:
   `integrated` or `planned`.
 
-At this revision, 7 language toolchain/runtime capabilities are available, 3 runner
-profiles are awaiting complete CI, and 90 are not provisioned. Only Python (FastAPI
-orchestration), SQL/PLpgSQL (PostgreSQL persistence, RLS and transaction procedures),
-and Bash (operator automation) are marked as integrated for their exact subsystem
-assignments. C/C++, Go and C# have isolated Build & Verify language profiles; this does
+At this revision, 7 language toolchain/runtime capabilities from the 100-language
+catalogue are available, 2 (Rust and Solidity) are awaiting complete CI, and 91 are
+planned. Only Python (FastAPI orchestration), SQL/PLpgSQL (PostgreSQL persistence, RLS
+and transaction procedures), and Bash (operator automation) are marked as integrated
+for their exact subsystem assignments. UNFOLD also has a separate TypeScript runner
+profile from the earlier Phase 7 work; TypeScript is additional to, and not counted
+among, the 100 languages in this catalogue. C/C++, Go and C# have isolated Build & Verify language profiles; this does
 not mean the requested C sandbox daemon, C++ inference bridge, Go queue coordinator or
 Roslyn analyzer have already been implemented. Rust, TypeScript and Solidity profiles
 must pass the current image/fixture pipeline before they are treated as ready.
@@ -100,7 +102,7 @@ The following responsibilities intentionally share contracts and durable state:
   embedding/model request contract. The API owns reservation, provider selection and
   output validation. Numerical components return bounded vectors or scores and cannot
   commit workspace snapshots.
-- **Usage and telemetry:** Ada/Pony/APl/J/Stan/R/MATLAB/Octave/Wolfram/SAS/SPSS/Kdb
+- **Usage and telemetry:** Ada/Pony/APL/J/Stan/R/MATLAB/Octave/Wolfram/SAS/SPSS/Kdb
   components consume derived or owner-scoped metrics. The transactional usage ledger
   remains the accounting source; analytics never mutate balances or authorize requests.
 - **Enterprise databases and graphs:** T-SQL and PL/SQL are read-only ingestion adapters
@@ -164,7 +166,7 @@ while waiting for inference or a compiler process.
 
 1. Keep the existing Python, PostgreSQL and Docker worker paths as the compatibility
    baseline. Do not replace them with a second gateway or queue until parity tests pass.
-2. Treat Rust, TypeScript and Solidity image builds as CI-pending until each trusted image
+2. Treat Rust and Solidity image builds as CI-pending until each trusted image
    builds and its fixture passes in the same CI run.
 3. Integrate one worker family at a time. Each family needs a pinned toolchain, image digest,
    SBOM, vulnerability scan, offline dependency cache, fixture, timeout/output/resource
