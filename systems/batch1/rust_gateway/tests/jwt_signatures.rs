@@ -113,7 +113,11 @@ fn verify_algorithm(algorithm: &str) {
     let claims = verifier.verify(&token).unwrap();
     assert_eq!(claims.subject, "7e2f9f6a-8d23-4f91-91ab-3c11cba4ed72");
 
-    let changed = token.replace("7e2f9f6a", "8e2f9f6a");
+    let altered_payload = base64url(format!(
+        r#"{{"iss":"https://auth.example.invalid","aud":["authenticated"],"sub":"8e2f9f6a-8d23-4f91-91ab-3c11cba4ed72","iat":{now},"exp":{}}}"#,
+        now + 300
+    ).as_bytes());
+    let changed = format!("{header}.{altered_payload}.{}", base64url(&signature));
     assert_eq!(verifier.verify(&changed), Err(JwtVerifyError::InvalidSignature));
     fs::remove_dir_all(directory).unwrap();
 }
