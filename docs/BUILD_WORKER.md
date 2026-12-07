@@ -151,7 +151,7 @@ The generated project container uses Docker's default seccomp profile unless the
 
 ## Runner image deployment checklist
 
-Build all three trusted images on the same worker VM as the code version:
+Build all seven trusted images on the same worker VM as the code version:
 
 ```bash
 docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
