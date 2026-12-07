@@ -2,6 +2,7 @@
 from __future__ import annotations
 import os
 import sys
+import traceback
 
 def _port() -> int:
     raw = os.environ.get("UNFOLD_DESKTOP_PORT", "")
@@ -26,7 +27,8 @@ def main() -> int:
         uvicorn.run("app.main:app", host="127.0.0.1", port=port,
                     log_level="warning", access_log=False, workers=1)
     except Exception as exc:
-        print(f"UNFOLD local service failed: {type(exc).__name__}", file=sys.stderr)
+        print(f"UNFOLD local service failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
         return 1
     return 0
 
