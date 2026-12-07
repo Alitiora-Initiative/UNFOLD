@@ -2,7 +2,7 @@
 import json
 
 from app import llm_client
-from app.schema import AppDocument
+from app.schema import AppDocument, SourceProvenance
 
 
 class MaterializationError(RuntimeError):
@@ -56,7 +56,7 @@ def _extract_json(content: str) -> dict:
 async def _call_model(
     user_prompt: str,
     image_data_uri: str | None = None,
-    source_provenance: dict | None = None,
+    source_provenance: dict | SourceProvenance | None = None,
 ) -> AppDocument:
     user_content: str | list[dict] = user_prompt
     if image_data_uri:
@@ -74,13 +74,20 @@ async def _call_model(
             ],
             temperature=0.2,
             max_tokens=3000,
-            response_schema=AppDocument.model_json_schema(),
+            response_schema=schema_object,
             timeout_seconds=180.0,
         )
         payload = _extract_json(content)
         payload.pop("source_provenance", None)
         document = AppDocument.model_validate(payload)
-        return document.model_copy(update={"source_provenance": source_provenance or {}})
+        provenance = (
+            source_provenance
+            if isinstance(source_provenance, SourceProvenance)
+            else SourceProvenance.model_validate(source_provenance)
+            if source_provenance is not None
+            else None
+        )
+        return document.model_copy(update={"source_provenance": provenance})
     except llm_client.ModelGatewayError as exc:
         raise MaterializationError(str(exc), status_code=exc.status_code) from exc
     except ValueError as exc:
@@ -95,7 +102,7 @@ async def materialize(
     source_type: str = "",
     source_name: str = "",
     image_data_uri: str | None = None,
-    source_provenance: dict | None = None,
+    source_provenance: dict | SourceProvenance | None = None,
 ) -> AppDocument:
     if not llm_client.is_configured():
         raise MaterializationError(
