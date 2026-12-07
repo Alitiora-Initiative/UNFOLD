@@ -88,4 +88,4 @@ def test_crypto_toolchain_snapshots_stage_safely(tmp_path):
     assert (target / "src" / "lib.rs").is_file()
     assert (target / "src" / "index.ts").is_file()
     assert (target / "src" / "Counter.sol").is_file()
-\n
+
