@@ -5,6 +5,7 @@ DATABASE_URL pointing at the same PostgreSQL database as the API. The worker
 process has Docker-daemon privileges; generated containers do not.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -127,6 +128,33 @@ def _docker_run_command(
     ]
 
 
+def _verify_build_snapshot(job: dict) -> tuple[str, str, str]:
+    """Verify the durable queue envelope before any Docker interaction."""
+    if int(job.get("contract_version", 1)) != 1:
+        raise ValueError("Unsupported build contract version.")
+    snapshot_json = job.get("source_json")
+    if not isinstance(snapshot_json, str):
+        raise ValueError("The saved source snapshot is not serialized text.")
+    snapshot = json.loads(snapshot_json)
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("files"), list):
+        raise ValueError("The saved source snapshot is malformed.")
+    source_paths = [
+        item.get("path", "")
+        for item in snapshot["files"]
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    ]
+    profile = capabilities.detect_runner_profile(source_paths)
+    image = capabilities.runner_image(profile)
+    snapshot_digest = hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
+    expected_digest = str(job.get("snapshot_digest") or "")
+    if expected_digest and expected_digest != snapshot_digest:
+        raise ValueError("The immutable source snapshot digest does not match the queued job.")
+    expected_profile = str(job.get("runner_profile") or "")
+    if expected_profile and expected_profile != profile:
+        raise ValueError("The selected runner profile does not match the immutable source snapshot.")
+    return snapshot_digest, profile, image
+
+
 def run_isolated(
     job: dict,
     worker_id: str,
@@ -138,24 +166,7 @@ def run_isolated(
     job_suffix = "".join(ch for ch in str(job["id"]) if ch.isalnum())[:32]
     container_name = "unfold-build-" + job_suffix
     try:
-        if int(job.get("contract_version", 1)) != 1:
-            raise ValueError("Unsupported build contract version.")
-        snapshot_json = job["source_json"]
-        snapshot = json.loads(snapshot_json)
-        source_paths = [
-            item.get("path", "")
-            for item in snapshot.get("files", [])
-            if isinstance(item, dict) and isinstance(item.get("path"), str)
-        ]
-        profile = capabilities.detect_runner_profile(source_paths)
-        image = capabilities.runner_image(profile)
-        snapshot_digest = hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
-        expected_digest = str(job.get("snapshot_digest") or "")
-        if expected_digest and expected_digest != snapshot_digest:
-            raise ValueError("The immutable source snapshot digest does not match the queued job.")
-        expected_profile = str(job.get("runner_profile") or "")
-        if expected_profile and expected_profile != profile:
-            raise ValueError("The selected runner profile does not match the immutable source snapshot.")
+        snapshot_digest, profile, image = _verify_build_snapshot(job)
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return {
             "status": "failed", "exit_code": None, "duration_ms": 0,
