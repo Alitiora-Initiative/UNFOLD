@@ -27,7 +27,7 @@ pub enum MessageType {
 impl TryFrom<u16> for MessageType {
     type Error = io::Error;
 
-    fn try_from(value: u16) -> Result<Self, Self::Error> {
+    fn try_from(value: u16) -> Result<Self, io::Error> {
         match value {
             1 => Ok(Self::Ping),
             2 => Ok(Self::SandboxExecute),

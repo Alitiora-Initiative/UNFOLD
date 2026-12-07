@@ -330,7 +330,6 @@ fn run_linux(policy: &SandboxPolicy, request: SandboxExecRequest, output_mode: O
             unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
             let _ = child.kill();
             let _ = child.wait();
-            drop(group);
             return Err(error);
         }
     }

@@ -256,7 +256,7 @@ fn collect_files(root: &Path, current: &Path, output: &mut Vec<FileRecord>) -> i
         let path = relative.to_str()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "snapshot path is not valid UTF-8"))?
             .replace(std::path::MAIN_SEPARATOR, "/");
-        let mut file = File::open(&entry_path)?;
+        let file = File::open(&entry_path)?;
         let before = file.metadata()?;
         let mut bytes = Vec::with_capacity(before.len() as usize);
         file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
