@@ -4,7 +4,7 @@ SHARED_FLAGS ?= -fPIC -shared -Wl,-z,relro,-z,now
 INCLUDES = -I.
 BINDIR ?= $(if $(TMPDIR),$(TMPDIR),/tmp)
 
-.PHONY: all test clean
+.PHONY: all test install-rootfs clean
 all: $(BINDIR)/sandbox-seccomp-runner $(BINDIR)/unfold-ipc-test \
      $(BINDIR)/libunfold-seccomp.so $(BINDIR)/seccomp-probe \
      $(BINDIR)/seccomp-bootstrap-test
@@ -28,6 +28,10 @@ $(BINDIR)/seccomp-probe: seccomp_probe.c
 $(BINDIR)/seccomp-bootstrap-test: seccomp_bootstrap_test.c
 	mkdir -p $(BINDIR)
 	$(CC) $(CFLAGS) seccomp_bootstrap_test.c -o $@
+
+install-rootfs: $(BINDIR)/libunfold-seccomp.so
+	test -n "$(ROOTFS)"
+	install -D -m 0555 $(BINDIR)/libunfold-seccomp.so "$(ROOTFS)/lib/libunfold-seccomp.so"
 
 test: all
 	$(BINDIR)/unfold-ipc-test
