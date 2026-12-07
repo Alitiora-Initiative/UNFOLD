@@ -53,11 +53,11 @@ def test_project_stack_registry_marks_only_ready_profiles_as_build_ready():
     assert stacks["Go 1.27 CLI application"]["runner_profile"] == "go"
     assert stacks["Go 1.27 CLI application"]["build_ready"] is True
     assert stacks["Rust 1.100.1 systems / cryptography library"]["runner_profile"] == "rust"
-    assert stacks["Rust crypto project"]["build_ready"] is True
+    assert stacks["Rust 1.100.1 systems / cryptography library"]["build_ready"] is True
     assert stacks["TypeScript 7.0.2 application"]["runner_profile"] == "typescript"
-    assert stacks["TypeScript cryptography project"]["build_ready"] is True
+    assert stacks["TypeScript 7.0.2 application"]["build_ready"] is True
     assert stacks["Solidity 0.8.39 smart contract"]["runner_profile"] == "solidity"
-    assert stacks["Solidity smart contract project"]["build_ready"] is True
+    assert stacks["Solidity 0.8.39 smart contract"]["build_ready"] is True
     assert stacks["Ubuntu / Linux Bash CLI tool"]["build_ready"] is True
     assert stacks["React and Vite"]["build_ready"] is False
     assert stacks["Python and FastAPI"]["build_ready"] is False
