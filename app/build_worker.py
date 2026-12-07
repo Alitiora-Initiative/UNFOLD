@@ -84,6 +84,49 @@ def _remove_previous_attempt(container_name: str) -> None:
         pass
 
 
+def _docker_run_command(
+    docker_bin: str,
+    container_name: str,
+    source_root: Path,
+    image: str,
+    profile: str,
+) -> list[str]:
+    """Construct the only permitted project-container invocation."""
+    if profile not in capabilities.RUNNER_PROFILES:
+        raise ValueError("The worker received an unregistered runner profile.")
+    heavy_profile = profile in {"dotnet", "rust", "solidity"}
+    typescript_profile = profile == "typescript"
+    pids_limit = 128 if heavy_profile else 96 if typescript_profile else 64
+    memory_limit = "1024m" if heavy_profile else "768m" if typescript_profile else "512m"
+    nofile_limit = "1024:1024" if heavy_profile else "256:256" if typescript_profile else "64:64"
+    build_tmp_size = "512m" if heavy_profile else "256m" if typescript_profile else "128m"
+    return [
+        docker_bin, "run", "--rm", "--init", "--pull=never", "--name", container_name,
+        "--network=none", "--read-only",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        f"--pids-limit={pids_limit}",
+        f"--memory={memory_limit}", f"--memory-swap={memory_limit}",
+        "--cpus=1", "--ulimit", f"nofile={nofile_limit}",
+        "--tmpfs", "/sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700",
+        "--tmpfs", f"/build-tmp:rw,exec,nosuid,nodev,size={build_tmp_size},uid=65534,gid=65534,mode=0700",
+        "--user", "65534:65534", "--workdir", "/workspace",
+        "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
+        "--env", "HOME=/sandbox-tmp",
+        "--env", "TMPDIR=/build-tmp",
+        "--env", "UNFOLD_RUNNER_PROFILE=" + profile,
+        "--env", "PYTHONDONTWRITEBYTECODE=1",
+        "--env", "PYTHONUNBUFFERED=1",
+        "--env", "CARGO_HOME=/build-tmp/cargo-home",
+        "--env", "CARGO_NET_OFFLINE=true",
+        "--env", "CARGO_INCREMENTAL=0",
+        "--env", "CARGO_TARGET_DIR=/build-tmp/cargo-target",
+        "--env", "NPM_CONFIG_OFFLINE=true",
+        "--env", "FOUNDRY_OFFLINE=true",
+        "--env", "FOUNDRY_SOLC=/usr/local/bin/solc",
+        image,
+    ]
+
+
 def run_isolated(
     job: dict,
     worker_id: str,
@@ -138,39 +181,10 @@ def run_isolated(
             source_root.chmod(0o755)
             for staged_path in source_root.rglob("*"):
                 staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
-            # Larger compiler/test toolchains get additional bounded resources;
-            # all profiles retain the same no-network and non-root boundary.
-            heavy_profile = profile in {"dotnet", "rust", "solidity"}
-            typescript_profile = profile == "typescript"
-            pids_limit = 128 if heavy_profile else 96 if typescript_profile else 64
-            memory_limit = "1024m" if heavy_profile else "768m" if typescript_profile else "512m"
-            nofile_limit = "1024:1024" if heavy_profile else "256:256" if typescript_profile else "64:64"
-            build_tmp_size = "512m" if heavy_profile else "256m" if typescript_profile else "128m"
-            command = [
-                docker_bin, "run", "--rm", "--name", container_name,
-                "--network=none", "--read-only",
-                "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                f"--pids-limit={pids_limit}",
-                f"--memory={memory_limit}", f"--memory-swap={memory_limit}",
-                "--cpus=1", "--ulimit", f"nofile={nofile_limit}",
-                "--tmpfs", "/sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700",
-                "--tmpfs", f"/build-tmp:rw,exec,nosuid,nodev,size={build_tmp_size},uid=65534,gid=65534,mode=0700",
-                "--user", "65534:65534", "--workdir", "/workspace",
-                "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
-                "--env", "HOME=/sandbox-tmp",
-                "--env", "TMPDIR=/build-tmp",
-                "--env", "UNFOLD_RUNNER_PROFILE=" + profile,
-                "--env", "PYTHONDONTWRITEBYTECODE=1",
-                "--env", "PYTHONUNBUFFERED=1",
-                "--env", "CARGO_HOME=/build-tmp/cargo-home",
-                "--env", "CARGO_NET_OFFLINE=true",
-                "--env", "CARGO_INCREMENTAL=0",
-                "--env", "CARGO_TARGET_DIR=/build-tmp/cargo-target",
-                "--env", "NPM_CONFIG_OFFLINE=true",
-                "--env", "FOUNDRY_OFFLINE=true",
-                "--env", "FOUNDRY_SOLC=/usr/local/bin/solc",
-                image,
-            ]
+            command = _docker_run_command(
+                docker_bin, container_name, source_root, image, profile
+            )
+
             process = subprocess.Popen(  # nosec B603 - fixed Docker argv, shell defaults to False
                 command,
                 stdin=subprocess.DEVNULL,
