@@ -1,0 +1,19 @@
+{
+  "name": "unfl-identity-anchor-client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "anchor test"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "1.2.2",
+    "@solana/web3.js": "1.99.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.0.0",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}
