@@ -119,10 +119,11 @@ def run_isolated(
 
     logs = bytearray()
     total_output = 0
+    default_timeout = 180 if profile in {"dotnet", "rust", "solidity"} else MAX_RUNTIME_SECONDS
     try:
-        configured_timeout = int(os.getenv("UNFOLD_BUILD_TIMEOUT_SECONDS", str(MAX_RUNTIME_SECONDS)))
+        configured_timeout = int(os.getenv("UNFOLD_BUILD_TIMEOUT_SECONDS", str(default_timeout)))
     except ValueError:
-        configured_timeout = MAX_RUNTIME_SECONDS
+        configured_timeout = default_timeout
     timeout = max(10, min(configured_timeout, 180))
     last_heartbeat = time.monotonic()
     process = None
@@ -137,14 +138,14 @@ def run_isolated(
             source_root.chmod(0o755)
             for staged_path in source_root.rglob("*"):
                 staged_path.chmod(0o755 if staged_path.is_dir() else 0o644)
-            # The .NET SDK has a larger CLI process/file-descriptor footprint.
-            # Keep the tighter limits for the lightweight Python/Node and native
-            # compilers while granting the .NET profile a bounded 1 GiB/128 PID
-            # envelope and 1024 descriptors.
-            dotnet_profile = profile == "dotnet"
-            pids_limit = 128 if dotnet_profile else 64
-            memory_limit = "1024m" if dotnet_profile else "512m"
-            nofile_limit = "1024:1024" if dotnet_profile else "64:64"
+            # Larger compiler/test toolchains get additional bounded resources;
+            # all profiles retain the same no-network and non-root boundary.
+            heavy_profile = profile in {"dotnet", "rust", "solidity"}
+            typescript_profile = profile == "typescript"
+            pids_limit = 128 if heavy_profile else 96 if typescript_profile else 64
+            memory_limit = "1024m" if heavy_profile else "768m" if typescript_profile else "512m"
+            nofile_limit = "1024:1024" if heavy_profile else "256:256" if typescript_profile else "64:64"
+            build_tmp_size = "512m" if heavy_profile else "256m" if typescript_profile else "128m"
             command = [
                 docker_bin, "run", "--rm", "--name", container_name,
                 "--network=none", "--read-only",
@@ -153,7 +154,7 @@ def run_isolated(
                 f"--memory={memory_limit}", f"--memory-swap={memory_limit}",
                 "--cpus=1", "--ulimit", f"nofile={nofile_limit}",
                 "--tmpfs", "/sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700",
-                "--tmpfs", "/build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700",
+                "--tmpfs", f"/build-tmp:rw,exec,nosuid,nodev,size={build_tmp_size},uid=65534,gid=65534,mode=0700",
                 "--user", "65534:65534", "--workdir", "/workspace",
                 "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
                 "--env", "HOME=/sandbox-tmp",
@@ -161,6 +162,13 @@ def run_isolated(
                 "--env", "UNFOLD_RUNNER_PROFILE=" + profile,
                 "--env", "PYTHONDONTWRITEBYTECODE=1",
                 "--env", "PYTHONUNBUFFERED=1",
+                "--env", "CARGO_HOME=/build-tmp/cargo-home",
+                "--env", "CARGO_NET_OFFLINE=true",
+                "--env", "CARGO_INCREMENTAL=0",
+                "--env", "CARGO_TARGET_DIR=/build-tmp/cargo-target",
+                "--env", "NPM_CONFIG_OFFLINE=true",
+                "--env", "FOUNDRY_OFFLINE=true",
+                "--env", "FOUNDRY_SOLC=/usr/local/bin/solc",
                 image,
             ]
             process = subprocess.Popen(  # nosec B603 - fixed Docker argv, shell defaults to False
