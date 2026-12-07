@@ -1,123 +1,131 @@
-# Phase 7 — cryptography and smart-contract toolchains
+# Phase 7 — cryptography, smart contracts and local developer tools
 
 ## Purpose
 
-Phase 7 makes cryptography development a real part of UNFOLD's project and
-Build & Verify system. The Rust, TypeScript and Solidity profiles compile and
-test code inside operator-owned, network-disabled Ubuntu containers. The
-repository also includes a Solana Anchor example program.
+Phase 7 extends UNFOLD with dedicated Rust, TypeScript and Solidity
+Build & Verify profiles, an example Solana Anchor program, and an optional
+local Ubuntu terminal prototype for the installed desktop application.
 
-These are development and verification tools. They are not a wallet, custody
-service, key vault, trading system or public-chain deployment service.
+The language profiles run in separate operator-owned Docker images. The
+interactive terminal is a distinct local-desktop feature with a separate
+container image and security boundary. Neither feature gives generated
+projects access to the FastAPI process, desktop sidecar secrets or host
+Docker socket.
 
-## Supported cryptography toolchains
+## Cryptography Build & Verify profiles
 
-| Profile | Pinned toolchain | What the current profile tests |
+| Profile | Pinned tools | Validation |
 |---|---|---|
-| Rust | Rust 1.100.1 / Cargo | SHA-256, Keccak-256, Ed25519 signature verification and zeroizing buffers |
-| TypeScript | Node.js 26 LTS / TypeScript 7.0.2 | SHA-256 and P-256 ECDSA using the built-in Web Crypto API |
-| Solidity | Solidity 0.8.39 / Foundry 1.10.1 | Keccak-256 and the EVM `ecrecover` entry point in a local Forge test |
-| Solana Anchor | Anchor 1.2.2 / Solana CLI 4.1.2 | A sample wallet-owned PDA profile program, with typed TypeScript client |
+| Rust | Rust 1.100.1 / Cargo | Formatting, Clippy, release build, tests; approved offline crypto crates |
+| TypeScript | Node.js 26 LTS / TypeScript 7.0.2 | Strict type-check and local tests using built-in Web Crypto |
+| Solidity | solc 0.8.39 / Foundry 1.10.1 | Contract compilation and local-EVM Foundry tests |
+| Go | Go 1.27 | Offline stdlib tests/build |
+| .NET | .NET 10 | Package-free console builds |
+| C/C++ | Ubuntu GCC/CMake | Native build and local tests |
 
-### Rust
+### Rust cryptography
 
-The trusted Rust image pre-vendors a small, fixed crate allowlist:
+The trusted Rust image pre-vendors a limited, pinned set:
 
 - `sha2 = 0.11.3` — SHA-2 hashing
 - `sha3 = 0.12.0` — SHA-3 and Keccak hashing
-- `ed25519-dalek = 3.0.0` — Ed25519 verification
-- `zeroize = 1.9.1` — clearing sensitive temporary buffers
+- `ed25519-dalek = 3.0.0` — Ed25519 signature verification
+- `zeroize = 1.9.1` — clearing temporary secret buffers
 
-The template under `ci/build_runner_rust_template` has known-answer SHA-256
-and Keccak-256 tests, an RFC 8032 Ed25519 verification test and a zeroize
-wrapper test. The runner rejects Git dependencies, alternate registries,
-custom Cargo configuration, workspaces, custom build scripts and any direct
-dependency outside that exact allowlist. The image vendors these crates while
-the trusted image is built. Project builds then use Cargo offline and locked.
+The CI fixture checks SHA-256 and Keccak-256 known-answer vectors, verifies
+an RFC 8032 Ed25519 test vector and exercises a zeroizing buffer wrapper.
+Direct dependencies must use the exact allowlisted versions. Git dependencies,
+alternate registries, custom Cargo configuration, workspaces, custom build
+scripts and other crates are rejected. Trusted images vendor the dependencies
+before project jobs run; project jobs use Cargo offline and locked.
 
-### TypeScript
+### TypeScript cryptography
 
-The TypeScript runner uses the pinned global TypeScript compiler and Node.js
-Web Crypto. The fixture in `ci/build_runner_typescript_fixture` checks the
-SHA-256 known-answer vector and generates an ephemeral P-256 key pair to
-exercise ECDSA signing and verification. No npm package is installed inside
-a project job. React/JSX and arbitrary npm dependencies remain disabled.
+The pinned TypeScript compiler and Node.js Web Crypto API support strict
+compilation and local tests for hashing and ECDSA signing/verification. The CI
+fixture checks a SHA-256 vector and performs an ephemeral P-256 sign/verify
+round trip. The current runner supports plain TypeScript only. It does not
+install arbitrary npm packages or build React/JSX projects.
 
-### Solidity
+### Solidity and smart contracts
 
-The Solidity runner uses solc 0.8.39 and Foundry 1.10.1. The Foundry archive
-and compiler binary are SHA-256 checked when the trusted image is assembled.
-The fixture includes a local Keccak known-answer test and an `ecrecover`
-entry point test. Only relative project-local Solidity imports are allowed.
-Foundry FFI, filesystem permissions, external libraries, RPC endpoints,
-chain forks, deployment scripts, signing and transaction broadcasts are
-disabled.
+The Solidity profile uses solc 0.8.39 and Foundry 1.10.1. The compiler and
+Foundry archives are SHA-256 verified during trusted image construction.
+The fixture checks the Keccak-256 empty-input vector and the EVM
+`ecrecover` entry point inside a local Forge test.
+
+Only relative imports inside the submitted project are allowed. External
+libraries, remappings, Foundry FFI, filesystem permissions, RPC endpoints,
+chain forks, deployment, signing and transaction broadcasts are disabled.
+Compiling and passing tests is not a smart-contract security audit.
 
 ### Solana Anchor example
 
-The example at `examples/anchor/unfl_identity` demonstrates a wallet-owned
-Program Derived Address (PDA) profile with create, update and close
-instructions. It checks the signer, PDA seeds and stored owner, restricts
-profile field sizes and permits only HTTPS or IPFS metadata URIs. It does not
-hold funds, store private keys, issue tokens or sign transactions on behalf
-of users. It is a starter example, not an audited identity protocol.
+`examples/anchor/unfl_identity` is a starter example of a wallet-owned
+Program Derived Address profile with create, update and close instructions.
+It demonstrates signer/owner checks and bounded profile fields. It is not
+audited, deployed or connected to a live network. The standard Build & Verify
+Rust allowlist does not include Anchor dependencies. The optional terminal
+image includes Anchor tooling, but its no-network environment does not
+guarantee every Anchor dependency is pre-cached; do not treat the sample as a
+verified, one-click Anchor build yet.
 
-## Isolation model
+## Build isolation
 
-Build & Verify continues to validate the source snapshot before selecting a
-fixed profile. Generated code is never run by the FastAPI process. Project
-containers have:
+Build & Verify selects images from a trusted, fixed capability registry.
+Projects cannot select Docker images, arguments or environment variables.
+Each project job uses:
 
-- no network, read-only root filesystem and read-only project source mount
-- non-root UID/GID, dropped Linux capabilities and no-new-privileges
-- bounded CPU, memory, PID count, file descriptors, temporary build space,
-  output and execution time
-- no Docker socket, cloud credential, database URL, wallet key or provider
-  secret
+- no network access and a read-only root filesystem
+- a read-only source mount and bounded writable tmpfs build locations
+- a non-root UID, dropped Linux capabilities and no-new-privileges
+- bounded CPU, memory, PIDs, file descriptors, runtime and output
+- no Docker socket, user home directory, database URL, cloud credential,
+  provider key or wallet secret
 
-Toolchains and approved dependencies are fetched only while the trusted
-images are built. Customer project containers cannot choose their image,
-change Docker arguments or download arbitrary packages.
+Use `bash scripts/build_runner_images.sh` on the dedicated Docker worker
+host to assemble the seven trusted Build & Verify images. The image build
+may retrieve the pinned compiler/runtime artifacts and pre-vendor the
+approved dependencies; customer jobs remain offline.
 
-## Build the runner images
+## UNFL Terminal prototype
 
-On the dedicated Build & Verify worker host, from the repository root:
+The separate first-party terminal prototype is documented in
+[Terminal architecture](TERMINAL_ARCHITECTURE.md). It is provided only
+inside the installed Tauri desktop app and requires Docker Engine or Docker
+Desktop on the user's machine. It runs a fixed Ubuntu image with a PTY,
+non-root user, disabled network, read-only container root, no added
+capabilities and bounded CPU/memory/process/file descriptors. A 16 MiB output
+cap stops unusually noisy sessions.
 
-```bash
-bash scripts/build_runner_images.sh
-```
+The terminal uses a persistent Docker volume. It currently has no enforced
+per-user disk quota, no automatic session idle timeout, and its xterm renderer
+is fetched from a pinned CDN. The image must be built manually. It is a
+local single-user prototype, not a hosted/multi-tenant terminal service.
+These constraints remain release gates.
 
-Configure the three additional image names in the worker's private
-environment if using non-default tags:
+## What Phase 7 does not provide
 
-- `UNFOLD_BUILD_RUNNER_RUST_IMAGE`
-- `UNFOLD_BUILD_RUNNER_TYPESCRIPT_IMAGE`
-- `UNFOLD_BUILD_RUNNER_SOLIDITY_IMAGE`
+No wallet custody, seed-phrase creation/recovery, persistent signing key,
+hardware-wallet support, real transaction signing, RPC connectivity,
+deployment, transaction broadcasting, automated trading or formal contract
+verification is enabled.
 
-The same code version and matching images must be present on the API's
-separate Build & Verify worker. Do not expose Docker daemon access to the
-public API container or to project containers.
+A future online chain integration must be designed separately around
+OS-backed credential storage, explicit owner approval, transaction previews
+and simulation, network/contract allowlists, nonce/replay controls, spending
+limits, audit records, emergency disablement and independent security review.
+Build & Verify containers must never receive wallet secrets.
 
-CI builds the images and runs harmless fixtures. A successful fixture is
-evidence that the example compiles or tests inside that image; it is not an
-independent audit of user code or cryptographic design.
+## Verification and rollout
 
-## What is not enabled
+CI must build and exercise each runner image with harmless fixtures under
+the same no-network, non-root container restrictions used in production.
+Desktop-host compilation must also pass after Tauri/terminal changes. The
+production worker needs all seven matching runner images built and configured
+before the new project stack choices are operational there.
 
-This phase does not provide:
-
-- general third-party Rust crates, arbitrary npm dependencies or external
-  Solidity libraries
-- public RPC access, chain forks, contract deployment or transaction
-  broadcasting
-- seed phrase creation, wallet import/export, custody, key recovery or
-  persistent signing keys
-- automatic signing, unattended transactions or production wallet access
-- formal verification, audit certification or a guarantee that a passing
-  contract is safe
-
-A future wallet/signing phase needs a separate design with OS credential
-storage, explicit owner approval, transaction previews and simulation,
-network/contract allowlists, nonce and replay protection, spending limits,
-an audit trail and an independent security review. Build & Verify must never
-receive a user's wallet secret.
+Windows/macOS native installers, clean-machine Docker integration, signed
+images/installers, OS credential-manager integration, encrypted local storage,
+workspace-volume quotas, complete lockfiles, and a signed rollback-capable
+updater remain separate release acceptance work.
