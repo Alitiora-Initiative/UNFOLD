@@ -187,15 +187,15 @@ def detect_runner_profile(source_paths: list[str]) -> str:
     names = {Path(value).name.lower() for value in source_paths}
     suffixes = {Path(value).suffix.lower() for value in source_paths}
     candidates = set()
-    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
+    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx", ".props", ".targets"}):
         candidates.add("dotnet")
     if "foundry.toml" in names or ".sol" in suffixes:
         candidates.add("solidity")
-    if "cargo.toml" in names or ".rs" in suffixes:
+    if names.intersection({"cargo.toml", "cargo.lock"}) or ".rs" in suffixes:
         candidates.add("rust")
     if "tsconfig.json" in names or ".ts" in suffixes:
         candidates.add("typescript")
-    if "go.mod" in names or ".go" in suffixes:
+    if names.intersection({"go.mod", "go.sum"}) or ".go" in suffixes:
         candidates.add("go")
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
         {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
