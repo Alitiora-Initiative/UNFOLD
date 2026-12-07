@@ -1,4 +1,6 @@
 """Real PostgreSQL integration tests. Skipped unless POSTGRES_TEST_URL is provided."""
+import hashlib
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 
@@ -155,6 +157,26 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     assert completed["logs"] == "PASS: source checks"
     assert completed["exit_code"] == 0
     assert len(completed["result_digest"]) == 64
+    result_record = {
+        "contract_version": completed["contract_version"],
+        "job_id": queued["id"],
+        "owner_id": "alice",
+        "project_id": saved_project["id"],
+        "project_version": queued["project_version"],
+        "snapshot_digest": queued["snapshot_digest"],
+        "runner_profile": queued["runner_profile"],
+        "status": "succeeded",
+        "exit_code": 0,
+        "duration_ms": 12,
+        "logs": "PASS: source checks",
+        "error_code": None,
+    }
+    expected_result_digest = hashlib.sha256(
+        json.dumps(
+            result_record, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+    ).hexdigest()
+    assert completed["result_digest"] == expected_result_digest
     assert build_jobs.get_job(queued["id"], "bob") is None
     assert storage.delete_code_project(saved_project["id"], owner_id="alice") is True
     assert build_jobs.get_job(queued["id"], "alice") is None
