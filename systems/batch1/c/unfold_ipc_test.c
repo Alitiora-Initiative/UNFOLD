@@ -1,4 +1,4 @@
-#include "../include/unfold_ipc.h"
+#include "unfold_ipc.h"
 
 #include <assert.h>
 #include <stdio.h>
