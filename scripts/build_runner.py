@@ -510,9 +510,16 @@ def _verify_zig(work: Path) -> int:
         entry = sources[0]
     output = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-zig-utility"
     emit("Running Zig unit tests with the pinned offline toolchain...")
-    _run(["zig", "test", str(entry), "-lc", "-O", "ReleaseSafe"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
+    zig_modules = [
+        "--dep", "safe_path", "--dep", "path_secret_scanner",
+        "-Mroot=" + str(entry),
+        "-Msafe_path=" + str(work / "safe_path.zig"),
+        "-Mpath_secret_scanner=" + str(work / "path_secret_scanner.zig"),
+    ]
+    _run(["zig", "test", *zig_modules, "-lc", "-O", "ReleaseSafe"], work,
+         timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit("Building the Zig release executable...")
-    _run(["zig", "build-exe", str(entry), "-lc", "-O", "ReleaseSafe",
+    _run(["zig", "build-exe", *zig_modules, "-lc", "-O", "ReleaseSafe",
           "-femit-bin=" + str(output)], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit("Executing the Zig utility's deterministic self-test...")
     _run([str(output), "--self-test"], work, timeout=MAX_PROGRAM_SECONDS)
