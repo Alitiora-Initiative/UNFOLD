@@ -137,6 +137,41 @@ jobs:
             python scripts/hf_smoke_test.py
           fi
 
+  anchor-example:
+    name: Anchor program build and local-validator tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install Solana build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libssl-dev libudev-dev pkg-config protobuf-compiler
+      - name: Install pinned Solana CLI
+        run: |
+          sh -c "$(curl --fail --silent --show-error --location https://release.anza.xyz/v4.1.2/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Install pinned Anchor CLI
+        run: cargo install --git https://github.com/otter-sec/anchor --tag v1.2.2 anchor-cli --locked
+      - name: Build and test UNFL Identity on a local validator
+        working-directory: examples/anchor/unfl_identity
+        run: |
+          anchor --version
+          solana --version
+          mkdir -p target/deploy "$HOME/.config/solana"
+          solana-keygen new --no-bip39-passphrase --silent --outfile target/deploy/unfl_identity-keypair.json
+          solana-keygen new --no-bip39-passphrase --silent --outfile "$HOME/.config/solana/id.json"
+          anchor keys sync
+          npm install --no-audit --no-fund
+          npm run typecheck
+          anchor build
+          anchor test
+
   desktop-host:
     name: Desktop host compile
     runs-on: ubuntu-latest
