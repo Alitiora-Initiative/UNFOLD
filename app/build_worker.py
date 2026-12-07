@@ -141,10 +141,13 @@ def run_isolated(
             # Keep the tighter limits for the lightweight Python/Node and native
             # compilers while granting the .NET profile a bounded 1 GiB/128 PID
             # envelope and 1024 descriptors.
-            dotnet_profile = profile == "dotnet"
-            pids_limit = 128 if dotnet_profile else 64
-            memory_limit = "1024m" if dotnet_profile else "512m"
-            nofile_limit = "1024:1024" if dotnet_profile else "64:64"
+            # .NET, Rust and Solidity need larger bounded compiler envelopes.
+            # Every runner remains single-CPU, non-root, offline and disposable.
+            heavy_profile = profile in {"dotnet", "rust", "solidity"}
+            pids_limit = 128 if heavy_profile else 64
+            memory_limit = "1536m" if profile == "solidity" else ("1024m" if heavy_profile else "512m")
+            nofile_limit = "1024:1024" if heavy_profile else "64:64"
+            build_tmp_size = "384m" if profile in {"rust", "solidity"} else "128m"
             command = [
                 docker_bin, "run", "--rm", "--name", container_name,
                 "--network=none", "--read-only",
@@ -159,6 +162,11 @@ def run_isolated(
                 "--env", "HOME=/sandbox-tmp",
                 "--env", "TMPDIR=/build-tmp",
                                 "--env", "UNFOLD_RUNNER_PROFILE=" + profile,
+                "--env", "CARGO_NET_OFFLINE=true",
+                "--env", "CARGO_HOME=/build-tmp/cargo",
+                "--env", "CARGO_TARGET_DIR=/build-tmp/cargo-target",
+                "--env", "CARGO_TERM_COLOR=never",
+                "--env", "FOUNDRY_OFFLINE=true",
                 "--env", "CARGO_NET_OFFLINE=true",
                 "--env", "CARGO_HOME=/build-tmp/cargo",
                 "--env", "CARGO_TARGET_DIR=/build-tmp/cargo-target",
