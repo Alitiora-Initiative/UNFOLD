@@ -1,95 +1,97 @@
-# UNFOLD Terminal and Linux Workspace Architecture
+# UNFL Terminal — first-party Ubuntu workspace
 
-## Product goal
+## Product definition
 
-UNFOLD will provide a first-party development terminal backed by a disposable Ubuntu environment. It should feel familiar to users of Linux and Ubuntu while remaining safe for human users and connected agents.
+UNFL Terminal is UNFOLD's own interactive terminal surface. It is not a link
+or command that opens Windows Terminal, macOS Terminal, GNOME Terminal, or
+another host terminal application.
 
-The terminal is a separate execution service. It must never be implemented as `subprocess.run(user_command)` inside FastAPI or as a privileged shell on the application host.
+The desktop interface is a native Tauri webview with an xterm terminal
+renderer. The Rust desktop host allocates a PTY using `portable-pty` and
+connects it to a fixed Docker command. The shell runs inside the dedicated
+`unfl-terminal:1` Ubuntu image. The FastAPI service never executes the
+user's terminal commands.
 
-## Architecture
+## Current implementation
 
-1. **Workspace API** — authenticates the account, checks project membership and creates a terminal-session request.
-2. **Session broker** — allocates a short-lived session ID, applies quotas, records owner and workspace, and routes input/output.
-3. **Disposable Ubuntu worker** — starts one non-root container per session from a pinned, signed base image.
-4. **PTY/WebSocket gateway** — carries terminal input/output after authentication and session ownership checks.
-5. **Workspace volume** — mounts only the selected project's source into the session; no host root, Docker socket, home directory or production data.
-6. **Audit and lifecycle service** — records session start/end, resource use, exit status and command metadata without capturing secrets or full environment values.
+- `static/terminal.html`, `terminal.css` and `terminal.js` provide the
+  UNFL Terminal screen, input, output, resize and session controls.
+- `desktop/src-tauri/src/terminal_runtime.rs` owns PTY creation, session
+  lifecycle and the restricted native commands.
+- Tauri exposes only start, input, resize and stop operations. No arbitrary
+  Docker flags, image name or host shell command is supplied by the web UI.
+- The Docker container starts `/usr/bin/bash --login` as UID/GID 1000.
+- A named Docker volume, `unfl-terminal-workspace`, is mounted at
+  `/workspace`; files there survive a terminal session stop/restart.
+- The terminal session is stopped when the user stops it or the desktop app
+  exits.
 
-## Container baseline
+The terminal is a local desktop feature. A browser-only deployment displays
+that the desktop runtime is required and does not pretend it can open a shell.
 
-- Ubuntu LTS image pinned by immutable digest and scanned before release
-- Non-root UID/GID, read-only root filesystem and bounded writable workspace/tmpfs
-- No Docker socket, host PID/network namespace, host devices or privileged mode
-- Drop all Linux capabilities; enable seccomp and AppArmor/SELinux where available
-- CPU, memory, process, disk, file-size and wall-clock quotas
-- Default network disabled; optional dependency access through a separate allow-listed egress proxy
-- No production environment variables, cloud metadata credentials, deployment keys or provider secrets
-- Ephemeral container and temporary storage destroyed after session expiry
-- Workspace writes persisted only to a versioned branch or proposal area
+## Runtime prerequisites
 
-## Agent access
+The desktop host requires Docker Engine or Docker Desktop to be installed
+and available to the desktop user's Docker CLI. Build the trusted image once
+from a checkout of the UNFOLD repository:
 
-MCP tools should expose session lifecycle and workspace operations, not a raw host shell:
+```bash
+bash scripts/build_unfl_terminal_image.sh
+```
 
-- `terminal.create_session(project_id)`
-- `terminal.get_session(session_id)`
-- `terminal.send_input(session_id, input)`
-- `terminal.read_output(session_id, cursor)`
-- `terminal.close_session(session_id)`
+The script builds `unfl-terminal:1` and checks that the expected toolchains
+are present. The desktop app starts containers with `--pull=never`; it does
+not download or replace the runtime image when a user clicks Start.
 
-Every tool must verify the caller's owner, project permission, session owner and allowed operation. Sessions need idle expiry, hard maximum lifetime, output limits, rate limits and explicit cancellation.
+The image is based on Ubuntu 24.04 and includes Bash, Python, Node.js and
+TypeScript, Rust/Cargo, Solana CLI and Anchor, Solidity/Foundry, C/C++ tools,
+Go and .NET. Tool versions are pinned in `Dockerfile.unfl-terminal`.
 
-An agent's filesystem writes must land in an isolated working copy. It can create a proposal branch and request verification; it cannot access production secrets or write to protected `main`.
+## Container boundary
 
-## GitHub contribution pipeline
+Each interactive shell is started with fixed settings:
 
-A GitHub App installation with repository-scoped permissions will later let agents work on the UNFOLD core repository. It must:
+- `--network=none`; internet and package downloads are disabled in this
+  first release
+- read-only container root filesystem, with only `/workspace`, `/tmp` and
+  the user's container home writable
+- non-root UID/GID 1000, all Linux capabilities dropped and
+  `no-new-privileges`
+- 2 CPU cores, 2 GiB memory, 128 PIDs, 512 open-file limit and bounded tmpfs
+- no host home directory, host root, host devices or Docker socket mounted
+  inside the container
+- only the dedicated persistent Docker volume is attached to the workspace
 
-- Read only the installed repository and selected branches
-- Create agent-specific feature branches and pull requests
-- Write source and tests only within policy-approved paths
-- Never edit branch protections, repository secrets, Actions permissions or deployment credentials
-- Require CI, secret scanning, SAST, dependency/licence checks, tests and provenance evidence
-- Automatically commit validated changes only to the agent's feature branch
-- Keep protected `main` behind maintainer approval and required status checks
-- Never allow an agent to approve its own PR, bypass branch protection or deploy itself
+Docker Engine is a host prerequisite and therefore remains a trusted
+component. The terminal does not grant the container access to the Docker
+daemon. The desktop process itself uses the Docker CLI to manage its one
+restricted container.
 
-## Safety-gate algorithm
+## Current limits and release gates
 
-1. Capture a clean base commit and immutable workspace snapshot.
-2. Validate file paths, size, encoding, binary policy and secret patterns.
-3. Reject changes to protected workflows, permission files, release credentials and security policy unless a maintainer explicitly authorizes them.
-4. Generate a patch and a machine-readable change manifest.
-5. Run tests in a network-disabled disposable environment.
-6. Run dependency/SBOM, licence, SAST, secret and container checks.
-7. Compare changed files against the approved task scope and declared acceptance criteria.
-8. Attach logs, hashes, tool versions and results to the contribution record.
-9. Commit the validated patch to its own agent branch and open/update a PR.
-10. Require owner/maintainer review before merging or deploying.
+- The local runtime image must be built by the user/operator before the
+  terminal can start. A signed, digest-pinned, automatically provisioned
+  image is a later release gate.
+- The named workspace volume is currently shared by this local UNFL Terminal
+  image on the same Docker daemon; per-OS-user volume separation is required
+  before multi-user desktop deployments.
+- The xterm.js 5.5.0 renderer is currently loaded from jsDelivr, so the first
+  view needs network access to fetch that UI asset. Vendor it into the
+  application before claiming a fully offline installer.
+- The initial terminal is local to the desktop host. There is no remote
+  terminal broker, browser-to-cloud PTY service, multi-user session broker or
+  agent raw-shell API.
+- Windows/macOS/Linux runtime installation and clean-machine terminal
+  integration tests are still release acceptance work.
 
-A green test suite is necessary but not sufficient. No automatic merge to protected `main` is planned.
+Any future online package or dependency feature must use a separate,
+reviewed egress service and pinned dependency policy. Do not simply remove
+`--network=none` from interactive sessions.
 
-## Delivery gates
+## Agent and project integration
 
-The current UNFOLD Build & Verify worker already runs bounded offline checks in isolated containers. It is not an interactive terminal. The PTY/WebSocket broker, session persistence, Ubuntu terminal image, browser terminal UI, GitHub App integration, per-agent credentials and automated contribution orchestrator are not yet implemented.
-
-The terminal may be enabled for public users only after isolation tests, cross-tenant tests, resource exhaustion tests, container escape review, session cancellation tests, backup/version recovery and independent security review pass.
-
-## Phase 7 — offline crypto toolchains
-
-The Build & Verify worker has separate operator-owned images for Rust,
-TypeScript and Solidity. This expands the language toolchains available to
-projects without turning the worker into an interactive shell. Containers
-remain unprivileged, network-disabled, read-only at the root and bounded by
-resource/time/output limits.
-
-The Solidity profile runs local Forge tests with a hash-verified solc and
-Foundry release. Rust uses Cargo offline/locked with no third-party crates;
-TypeScript uses a pinned compiler and no downloaded project packages. These
-profiles do not expose a host terminal, external RPC, deployment, wallets or
-private keys. See docs/PHASE_7_CRYPTO_TOOLCHAINS.md.
-
-The interactive Ubuntu PTY/WebSocket terminal described above remains a
-separate delivery phase and is not represented as complete by these build
-containers.
-
+Agents may propose files and request Build & Verify checks. They do not
+receive an unrestricted host shell or the Docker socket. Any future agent
+terminal capability must be a separate authenticated operation set with
+project ownership checks, session expiry, quotas, audit events and explicit
+owner approval before changes are merged.
