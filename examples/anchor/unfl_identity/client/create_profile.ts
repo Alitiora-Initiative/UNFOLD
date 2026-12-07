@@ -1,6 +1,6 @@
 import { AnchorProvider, Program, setProvider } from "@anchor-lang/core";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
-import idl from "../target/idl/unfl_identity.json";
+import idl from "../target/idl/unfl_identity.json" with { type: "json" };
 import type { UnflIdentity } from "../target/types/unfl_identity";
 
 // The generated Anchor IDL provides the typed instruction and account interface.
