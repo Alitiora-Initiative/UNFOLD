@@ -151,7 +151,7 @@ def _reject_unverified_sources(work: Path) -> None:
     reviewed_profiles = {
         ".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx",
         ".cs", ".csproj", ".sln", ".slnx", ".props", ".targets",
-        ".go", ".mod", ".sum", ".rs", ".sol", ".ts", ".cmake", ".mk",
+        ".go", ".mod", ".sum", ".rs", ".sol", ".ts", ".zig", ".s", ".asm", ".cmake", ".mk",
     }
     reviewed_names = {
         ".gitignore", "dockerfile", "makefile", "gnumakefile",
@@ -182,7 +182,7 @@ def _reject_unverified_sources(work: Path) -> None:
 def _detect_profile(root: Path) -> str:
     """Choose one trusted toolchain; never let a forced profile hide mixed source."""
     forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
-    allowed = {"auto", "default", "native", "dotnet", "go", "rust", "typescript", "solidity"}
+    allowed = {"auto", "default", "native", "dotnet", "go", "rust", "typescript", "solidity", "zig"}
     if forced not in allowed:
         raise ValueError("Unsupported runner profile configuration.")
 
@@ -198,12 +198,14 @@ def _detect_profile(root: Path) -> str:
         candidates.add("solidity")
     if names.intersection({"cargo.toml", "cargo.lock"}) or ".rs" in suffixes:
         candidates.add("rust")
+    if ".zig" in suffixes:
+        candidates.add("zig")
     if "tsconfig.json" in names or ".ts" in suffixes:
         candidates.add("typescript")
     if names.intersection({"go.mod", "go.sum"}) or ".go" in suffixes:
         candidates.add("go")
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
-        {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
+        {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx", ".s", ".asm"}
     ):
         candidates.add("native")
     if len(candidates) > 1:
@@ -304,9 +306,12 @@ def _verify_native(work: Path) -> int:
     cpp_sources = sorted(
         path for pattern in ("*.cc", "*.cpp", "*.cxx") for path in work.rglob(pattern)
     )
+    asm_sources = sorted(
+        path for pattern in ("*.s", "*.S", "*.asm") for path in work.rglob(pattern)
+    )
     makefile = next((work / name for name in ("Makefile", "makefile", "GNUmakefile") if (work / name).is_file()), None)
-    if not c_sources and not cpp_sources and not (work / "CMakeLists.txt").is_file() and makefile is None:
-        raise ValueError("The native profile needs C/C++ source files or a CMakeLists.txt file.")
+    if not c_sources and not cpp_sources and not asm_sources and not (work / "CMakeLists.txt").is_file() and makefile is None:
+        raise ValueError("The native profile needs C/C++/assembly source files or a CMakeLists.txt file.")
 
     cmake = work / "CMakeLists.txt"
     if cmake.is_file():
@@ -342,6 +347,19 @@ def _verify_native(work: Path) -> int:
 
     if c_sources and cpp_sources:
         raise ValueError("Mixed C and C++ sources need a CMakeLists.txt build definition.")
+    if asm_sources:
+        if cpp_sources or not c_sources:
+            raise ValueError("x86 assembly requires a C harness and the reviewed GCC ABI profile.")
+        binary = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-native-assembly"
+        _run([
+            "gcc", "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror",
+            "-fstack-protector-strong", *[str(path) for path in c_sources],
+            *[str(path) for path in asm_sources], "-lm", "-o", str(binary),
+        ], work)
+        emit("Running the native C/assembly harness inside the isolated container...")
+        _run([str(binary)], work, timeout=MAX_PROGRAM_SECONDS)
+        emit("PASS: native assembly was linked to its C ABI harness and executed.")
+        return 0
     sources = c_sources or cpp_sources
     if len(sources) != 1:
         raise ValueError(
@@ -473,6 +491,32 @@ def _verify_dotnet(work: Path) -> int:
         emit("PASS: .NET project built and its console application exited successfully.")
     else:
         emit("PASS: .NET project build completed; no single console entry project was selected for execution.")
+    return 0
+
+
+def _verify_zig(work: Path) -> int:
+    """Compile and execute a dependency-free Zig backend utility with no build scripts."""
+    sources = sorted(work.rglob("*.zig"))
+    if not sources:
+        raise ValueError("The Zig profile requires at least one .zig source file.")
+    if any(path.name in {"build.zig", "build.zig.zon"} for path in work.rglob("*") if path.is_file()):
+        raise ValueError("User-defined Zig build scripts and package manifests are disabled.")
+    entry = work / "src" / "main.zig"
+    if not entry.is_file():
+        entry = work / "path_secret_scanner.zig"
+    if not entry.is_file():
+        if len(sources) != 1:
+            raise ValueError("Multi-file Zig utilities must provide src/main.zig.")
+        entry = sources[0]
+    output = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-zig-utility"
+    emit("Running Zig unit tests with the pinned offline toolchain...")
+    _run(["zig", "test", str(entry), "-lc", "-O", "ReleaseSafe"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
+    emit("Building the Zig release executable...")
+    _run(["zig", "build-exe", str(entry), "-lc", "-O", "ReleaseSafe",
+          "-femit-bin=" + str(output)], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
+    emit("Executing the Zig utility's deterministic self-test...")
+    _run([str(output), "--self-test"], work, timeout=MAX_PROGRAM_SECONDS)
+    emit(f"PASS: Zig compiled {len(sources)} source file(s), ran unit tests and executed its self-test.")
     return 0
 
 
@@ -702,6 +746,8 @@ def verify(source: Path) -> int:
         return _verify_go(work)
     if profile == "rust":
         return _verify_rust(work)
+    if profile == "zig":
+        return _verify_zig(work)
     if profile == "typescript":
         return _verify_typescript(work)
     if profile == "solidity":
