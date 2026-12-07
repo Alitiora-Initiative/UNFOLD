@@ -74,3 +74,21 @@ A green test suite is necessary but not sufficient. No automatic merge to protec
 The current UNFOLD Build & Verify worker already runs bounded offline checks in isolated containers. It is not an interactive terminal. The PTY/WebSocket broker, session persistence, Ubuntu terminal image, browser terminal UI, GitHub App integration, per-agent credentials and automated contribution orchestrator are not yet implemented.
 
 The terminal may be enabled for public users only after isolation tests, cross-tenant tests, resource exhaustion tests, container escape review, session cancellation tests, backup/version recovery and independent security review pass.
+
+## Implemented Phase 7 terminal foundation
+
+The initial native UNFL Terminal now exists in the desktop app. The Tauri
+bridge uses a native PTY and launches only the operator-built
+`unfl-terminal:1` image through fixed Docker arguments. The container is
+Ubuntu 24.04, non-root, network-disabled, read-only at the root filesystem,
+capability-dropped, resource-bounded, and uses a named persistent workspace
+volume. Output is capped at 16 MiB per session and each input message is
+limited to 8 KiB.
+
+Build the image using `bash scripts/build_unfl_terminal_image.sh` after
+installing Docker Engine/Desktop. See [UNFL Terminal](UNFL_TERMINAL.md) for
+the installed toolchain versions, setup requirements and current limitations.
+This is an initial local terminal, not yet a cross-platform packaged Docker
+runtime, host-folder bridge, project-file synchronization feature or
+network-enabled package manager.
+
