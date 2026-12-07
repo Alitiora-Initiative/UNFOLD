@@ -152,9 +152,6 @@ static int unfold_install_job_filter(void) {
 #ifdef __NR_getegid
         ALLOW_SYSCALL(__NR_getegid),
 #endif
-#ifdef __NR_execve
-        ALLOW_SYSCALL(__NR_execve),
-#endif
 #ifdef __NR_exit
         ALLOW_SYSCALL(__NR_exit),
 #endif
