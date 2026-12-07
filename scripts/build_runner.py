@@ -122,7 +122,7 @@ def _check_manifest(root: Path) -> None:
 
 def _detect_profile(root: Path) -> str:
     forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
-    if forced in {"default", "native", "dotnet", "go"}:
+    if forced in {"default", "native", "dotnet", "go", "rust", "typescript", "solidity"}:
         return forced
     if forced != "auto":
         raise ValueError("Unsupported runner profile configuration.")
@@ -413,3 +413,106 @@ if __name__ == "__main__":
     except Exception as exc:
         emit("FAIL: " + str(exc))
         raise SystemExit(1)
+
+def _verify_typescript(work: Path) -> int:
+    """Strictly type-check TypeScript projects using the pinned local compiler."""
+    _check_manifest(work)
+    unsupported = sorted(
+        path.relative_to(work).as_posix()
+        for path in work.rglob("*")
+        if path.is_file() and path.suffix.lower() in {".tsx", ".jsx", ".js"}
+    )
+    if unsupported:
+        raise ValueError(
+            "The TypeScript profile checks .ts/.mts/.cts files only. "
+            "JSX and mixed JavaScript builds need a separately reviewed frontend profile."
+        )
+    sources = sorted(
+        path for suffix in ("*.ts", "*.mts", "*.cts")
+        for path in work.rglob(suffix)
+    )
+    if not sources:
+        raise ValueError("The TypeScript profile requires at least one .ts, .mts or .cts source file.")
+    if any(path.name in {"tsconfig.json"} for path in work.rglob("*.json")):
+        config = json.loads((work / "tsconfig.json").read_text(encoding="utf-8")) if (work / "tsconfig.json").is_file() else {}
+        compiler_options = config.get("compilerOptions", {}) if isinstance(config, dict) else {}
+        if compiler_options.get("plugins") or compiler_options.get("paths"):
+            raise ValueError("TypeScript plugins and custom path aliases are disabled in the offline profile.")
+    arguments = [
+        "tsc", "--noEmit", "--strict", "--target", "ES2022",
+        "--module", "NodeNext", "--moduleResolution", "NodeNext",
+        "--lib", "ES2022,DOM", "--skipLibCheck",
+    ]
+    if (work / "tsconfig.json").is_file():
+        arguments += ["--project", str(work / "tsconfig.json")]
+    else:
+        arguments += [str(path) for path in sources]
+    _run(arguments, work, timeout=MAX_SECONDS_PER_CHECK)
+    emit(f"PASS: TypeScript 7 offline type-check completed for {len(sources)} source files.")
+    return 0
+
+
+def _verify_rust(work: Path) -> int:
+    """Test and build a Rust crate using only std and a committed lockfile."""
+    manifest = work / "Cargo.toml"
+    lockfile = work / "Cargo.lock"
+    if not manifest.is_file() or not lockfile.is_file():
+        raise ValueError("Rust projects require both Cargo.toml and a committed Cargo.lock.")
+    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    package = data.get("package")
+    if not isinstance(package, dict) or not package.get("name") or not package.get("version"):
+        raise ValueError("Cargo.toml must define one root package with a name and version.")
+    for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+        if data.get(key):
+            raise ValueError("Third-party Rust crates are disabled in this offline profile.")
+    for target_settings in data.get("target", {}).values():
+        if any(target_settings.get(key) for key in ("dependencies", "dev-dependencies", "build-dependencies")):
+            raise ValueError("Target-specific external Rust crates are disabled.")
+    if data.get("workspace"):
+        raise ValueError("Multi-package Cargo workspaces are not enabled in this first offline profile.")
+    lock = tomllib.loads(lockfile.read_text(encoding="utf-8"))
+    packages = lock.get("package", [])
+    if len(packages) != 1 or packages[0].get("name") != package["name"] or packages[0].get("version") != package["version"]:
+        raise ValueError("Cargo.lock must contain only the matching root package; external crates are not allowed.")
+    cargo_args = ["--offline", "--locked", "--manifest-path", str(manifest)]
+    _run(["cargo", "test", *cargo_args], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "build", *cargo_args, "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    if (work / "src" / "main.rs").is_file():
+        executable = Path(os.environ.get("TMPDIR", "/build-tmp")) / package["name"]
+        _run(["cargo", "build", *cargo_args, "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+        built = Path(os.environ.get("CARGO_TARGET_DIR", "/build-tmp/cargo-target")) / "release" / package["name"]
+        if built.is_file():
+            _run([str(built)], work, timeout=MAX_PROGRAM_SECONDS)
+    emit("PASS: Rust Cargo tests and offline release build completed without downloading crates.")
+    return 0
+
+
+def _verify_solidity(work: Path) -> int:
+    """Compile and run local EVM contract tests without RPC, FFI or package fetches."""
+    config_path = work / "foundry.toml"
+    if not config_path.is_file():
+        raise ValueError("Solidity projects require a foundry.toml file.")
+    config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    settings = config.get("profile", {}).get("default", {})
+    if settings.get("solc_version") != "0.8.39":
+        raise ValueError("Solidity projects must pin solc_version = 0.8.39.")
+    if settings.get("ffi", False):
+        raise ValueError("Foundry FFI is disabled in the isolated Solidity profile.")
+    if settings.get("fs_permissions", []):
+        raise ValueError("Foundry filesystem permissions are disabled in the isolated Solidity profile.")
+    if config.get("dependencies"):
+        raise ValueError("External Foundry dependencies are disabled in the offline Solidity profile.")
+    if config.get("rpc_endpoints"):
+        raise ValueError("RPC endpoints are disabled in the isolated Solidity profile.")
+    solc_output = _run(["solc", "--version"], work)
+    if "0.8.39" not in solc_output:
+        raise ValueError("The trusted Solidity compiler is not version 0.8.39.")
+    output_dir = str(Path(os.environ.get("TMPDIR", "/build-tmp")) / "foundry-out")
+    cache_dir = str(Path(os.environ.get("TMPDIR", "/build-tmp")) / "foundry-cache")
+    _run([
+        "forge", "test", "--offline", "--use", "/usr/local/bin/solc",
+        "--force", "--out", output_dir, "--cache-path", cache_dir,
+    ], work, timeout=MAX_SECONDS_PER_CHECK)
+    emit("PASS: Solidity contracts compiled and local Forge tests completed offline. No wallet or RPC was used.")
+    return 0
+
