@@ -6,7 +6,7 @@ set -euo pipefail
 CACHE_DIR="/workspace/.unfl/npm-cache"
 mkdir -p "$CACHE_DIR"
 if [[ ! -d "$CACHE_DIR/_cacache" ]]; then
-  cp -a /opt/unfl-npm-cache/. "$CACHE_DIR/"
+  cp -R /opt/unfl-npm-cache/. "$CACHE_DIR/"
 fi
 export NPM_CONFIG_CACHE="$CACHE_DIR"
 export NPM_CONFIG_OFFLINE=true
