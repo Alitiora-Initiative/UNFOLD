@@ -178,3 +178,32 @@ def test_unverified_source_is_rejected_before_language_profile_selection(tmp_pat
     monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "rust")
     with pytest.raises(ValueError, match="No reviewed Build & Verify analyzer"):
         verify(tmp_path)
+
+
+def test_build_runner_rejects_mixed_language_profiles(tmp_path, monkeypatch):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\\nname = "mixed"\\nversion = "0.1.0"\\nedition = "2024"\\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "foundry.toml").write_text("[profile.default]\\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.rs").write_text("fn main() {}", encoding="utf-8")
+    (tmp_path / "src" / "Vault.sol").write_text("contract Vault {}", encoding="utf-8")
+    monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "auto")
+    from scripts.build_runner import _detect_profile
+    with pytest.raises(ValueError, match="multiple language toolchain families"):
+        _detect_profile(tmp_path)
+
+
+def test_forced_runner_profile_cannot_hide_a_foreign_language(tmp_path, monkeypatch):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\\nname = "mixed"\\nversion = "0.1.0"\\nedition = "2024"\\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.rs").write_text("fn main() {}", encoding="utf-8")
+    (tmp_path / "Program.cs").write_text("class Program {}", encoding="utf-8")
+    monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "rust")
+    from scripts.build_runner import _detect_profile
+    with pytest.raises(ValueError, match="multiple language toolchain families"):
+        _detect_profile(tmp_path)
