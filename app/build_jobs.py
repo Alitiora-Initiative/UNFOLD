@@ -310,7 +310,8 @@ def finish_job(
     with database.connect_postgres() as connection:
         row = connection.execute(
             """
-            SELECT contract_version, snapshot_digest, runner_profile, cancel_requested
+            SELECT contract_version, snapshot_digest, runner_profile, cancel_requested,
+                   owner_id, project_id, project_version
             FROM build_jobs
             WHERE id = ? AND worker_id = ? AND status = 'running' /*LOCK_ROW*/
             """,
@@ -327,6 +328,10 @@ def finish_job(
             return False
         result_record = {
             "contract_version": int(row["contract_version"]),
+            "job_id": job_id,
+            "owner_id": row["owner_id"],
+            "project_id": row["project_id"],
+            "project_version": int(row["project_version"]),
             "snapshot_digest": stored_digest,
             "runner_profile": stored_profile,
             "status": terminal_status,
