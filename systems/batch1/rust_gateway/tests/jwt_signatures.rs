@@ -52,7 +52,7 @@ fn der_to_jose(der: &[u8]) -> [u8; 64] {
 
 fn base64url(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut output = String::with_capacity((bytes.len() * 4 + 2) / 3);
+    let mut output = String::with_capacity((bytes.len() * 4).div_ceil(3));
     let mut index = 0;
     while index + 3 <= bytes.len() {
         let value = ((bytes[index] as u32) << 16)
