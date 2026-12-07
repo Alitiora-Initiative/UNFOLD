@@ -238,4 +238,3 @@ def public_capabilities() -> dict:
             "self_improvement": "source evidence -> proposal -> branch patch -> isolated tests and scans -> human approval -> staged release",
         },
     }
-}
