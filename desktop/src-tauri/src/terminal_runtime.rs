@@ -9,7 +9,6 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize,
 use tauri::{AppHandle, Emitter, State};
 
 const TERMINAL_IMAGE: &str = "unfl-terminal:1";
-const TERMINAL_VOLUME: &str = "unfl-terminal-workspace";
 
 struct TerminalSession {
     writer: Box<dyn Write + Send>,
@@ -68,12 +67,15 @@ pub fn unfl_terminal_start(
         .0
         .lock()
         .map_err(|_| "Terminal state is temporarily unavailable.".to_string())?;
-    if let Some(session) = current.as_mut() {
-        match session.child.try_wait() {
+    let clear_finished_session = match current.as_mut() {
+        Some(session) => match session.child.try_wait() {
             Ok(None) => return Err("UNFL Terminal is already running.".to_string()),
-            Ok(Some(_)) => *current = None,
-            Err(_) => *current = None,
-        }
+            Ok(Some(_)) | Err(_) => true,
+        },
+        None => false,
+    };
+    if clear_finished_session {
+        *current = None;
     }
 
     require_terminal_image()?;
@@ -159,7 +161,7 @@ pub fn unfl_terminal_start(
     let master = pair.master;
 
     let output_app = app.clone();
-    thread::Builder::new()
+    let output_reader = thread::Builder::new()
         .name("unfl-terminal-output".to_string())
         .spawn(move || {
             let mut buffer = [0u8; 8192];
@@ -175,8 +177,13 @@ pub fn unfl_terminal_start(
                 }
             }
             let _ = output_app.emit("unfl-terminal-exited", ());
-        })
-        .map_err(|_| "Could not start the terminal output reader.".to_string())?;
+        });
+    if output_reader.is_err() {
+        let mut child = child;
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("Could not start the terminal output reader.".to_string());
+    }
 
     *current = Some(TerminalSession {
         writer,
@@ -188,10 +195,7 @@ pub fn unfl_terminal_start(
 }
 
 #[tauri::command]
-pub fn unfl_terminal_input(
-    state: State<'_, TerminalState>,
-    input: String,
-) -> Result<(), String> {
+pub fn unfl_terminal_input(state: State<'_, TerminalState>, input: String) -> Result<(), String> {
     if input.len() > 8192 {
         return Err("Terminal input exceeded the per-message limit.".to_string());
     }
