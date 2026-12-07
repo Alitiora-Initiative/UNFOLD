@@ -143,3 +143,57 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 **Remaining:** implement the evidence and improvement-proposal ledger, connect approved repository sources and release feeds, generate pull requests from isolated branches, attach test/SBOM/provenance attestations, add maintainer approval policy, staging/canary orchestration, health thresholds and automated rollback. The proposal engine must never self-approve or directly rewrite production.
 
 **Acceptance:** every improvement has attributable evidence, a measurable test, a reviewable patch, a signed build record, explicit maintainer approval, staged health checks and a rehearsed rollback.
+
+
+## M10 — Universal AI-agent gateway
+
+**Status: authenticated MCP Streamable HTTP gateway and owner-reviewed source proposals implemented on the Phase 4 branch; production configuration and multi-agent hardening pending**
+
+- Official MCP Python SDK v2 mounted into the FastAPI application.
+- Supabase JWT verification is reused; MCP is disabled unless the exact public HTTPS resource URL and Supabase settings are configured.
+- Owner-scoped tools list/read Code Studio projects and installed declarative mechanics.
+- Agents can create/submit non-executable mechanic drafts.
+- Agents can submit complete candidate project snapshots as proposals, never overwrite saved source directly.
+- Proposal acceptance locks the source row, checks the base version and creates a new immutable project version atomically.
+- Agents can queue isolated offline Build & Verify and read only their own job status.
+
+**Remaining:** per-agent revocable credentials/scopes and cryptographic client attribution; live Claude/Cursor/Codex/Grok connection tests; GitHub App integration for the UNFOLD core repository; signed agent branches/commits; PR automation; full contribution policy and supply-chain attestations.
+
+**Acceptance:** two agent identities cannot cross-read accounts; expired/revoked credentials fail; every source write creates a reviewable proposal; stale proposals cannot overwrite owner changes; each contribution has test and security evidence.
+
+## M11 — First-party Ubuntu terminal
+
+**Status: architecture specified; interactive terminal implementation pending**
+
+- The existing isolated Build & Verify worker is the first execution boundary, not a general-purpose terminal.
+- Target design is a disposable Ubuntu LTS container per user session with PTY/WebSocket I/O, resource limits, non-root identity, network isolation, no host mounts or production secrets, and owner-scoped session controls.
+- Agent terminal tools will create/read/write/close sessions through the same permission model as human users.
+- Terminal filesystem writes will land in a versioned workspace or agent proposal branch.
+
+**Remaining:** terminal session queue/broker, Ubuntu runtime image, WebSocket gateway, PTY lifecycle, resource quotas, session audit, cancellation/expiry, browser terminal UI, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
+
+**Acceptance:** a user can open an Ubuntu shell, edit and test only their own workspace, preserve work as a new version, and close/expire the session without leaving a running container or leaking resources.
+
+
+## M12 — Standalone cross-platform desktop product
+
+**Status: desktop foundation scaffolded; native package verification pending**
+
+- Tauri 2/Rust native host source for Windows, macOS and Linux.
+- Packaged local FastAPI engine entrypoint and PyInstaller specification.
+- Loopback-only ephemeral API port, per-user SQLite data directory, readiness
+  gate and child-process shutdown handling.
+- Cross-platform desktop package workflow for Windows MSI/NSIS, macOS DMG and
+  Linux deb/AppImage artifacts.
+
+**Remaining release blockers:** verify PyInstaller collection on all target
+platforms; compile and bundle each native target; test resource lookup and
+local data path; add authenticated local IPC against other processes; run
+clean-machine install/upgrade/uninstall tests; sign Windows/macOS/Linux
+artifacts; notarize macOS; produce SBOM and checksums; implement signed,
+rollback-capable updates. No installer is considered released until these pass.
+
+**Acceptance:** a clean machine can install, launch, use the local workspace
+without a cloud account, preserve local data through an upgrade, uninstall
+without deleting user data unless explicitly requested, and verify signed
+release/update metadata.

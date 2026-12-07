@@ -1,0 +1,71 @@
+# UNFOLD standalone desktop product architecture
+
+## Product definition
+
+UNFOLD is a downloadable, locally installed software environment. It is not a
+chatbot and must not be architected as a chat interface with tools attached.
+The primary product is a modular engineering workspace with its own project
+system, local runtime, source editor/workspace, build and verification
+orchestration, extension mechanics, agent bridges and eventually a controlled
+Ubuntu-like terminal.
+
+Supported distribution targets are Windows 10/11 x64, macOS (Apple Silicon and
+Intel where build infrastructure permits), and Linux x64. Support claims must
+match tested artifacts, not merely Rust cross-compilation.
+
+## Product layers
+
+1. Native desktop host: Tauri/Rust owns lifecycle, windowing, local service
+   startup, filesystem grants, IPC boundaries and future updater.
+2. Local UNFOLD engine: the existing Python domain/application engine runs as
+   a bundled sidecar. It owns materialization, Code Studio, project/version
+   persistence, capabilities, model routing and extension services.
+3. Local data plane: SQLite is the default single-user store under the OS
+   application-data directory. Cloud sync is opt-in and cannot silently move
+   or overwrite local records.
+4. Execution plane: builds and arbitrary project execution run only in
+   disposable, resource-limited sandboxes. The API process never executes
+   generated source. Local execution must use a separately hardened runner.
+5. Agent bridge: MCP and future native connectors are optional adapters.
+   Agents contribute to the software workspace; they are not the product shell
+   and cannot bypass owner approval or security policy.
+6. Terminal subsystem: future Ubuntu LTS container/VM with PTY sessions,
+   quotas, filesystem isolation, audit and controlled networking. It is not
+   equivalent to launching the host's unrestricted shell.
+7. Distribution and updates: reproducible per-platform builds, SBOM,
+   dependency/license/security scans, signed artifacts, staged updates,
+   rollback and release notes.
+
+## Desktop lifecycle
+
+- Native host locates its packaged local service executable.
+- It allocates an ephemeral loopback port and starts one child process with a
+  minimal environment and the user's private application-data directory.
+- The service binds only to 127.0.0.1. The host waits for readiness before
+  creating the main webview.
+- The child process is terminated when the desktop host exits.
+- The desktop UI talks to the same-origin local API. No public listener exists.
+- Hosted inference, sign-in, cloud persistence and remote agent links remain
+  optional; local workspace operations should work without them wherever the
+  feature does not require a remote model/provider.
+
+## Installer and release gates
+
+- Windows: signed MSI or NSIS installer; test install, upgrade, uninstall,
+  app-data retention and Defender/SmartScreen reputation.
+- macOS: signed and notarized DMG/PKG; test Gatekeeper and supported CPUs.
+- Linux: signed package metadata and AppImage or deb; test clean install,
+  desktop entry, permissions and removal.
+- Every artifact needs SHA-256 checksums, SBOM, source revision, provenance,
+  license inventory, dependency scan and smoke-test report.
+- Update manifests must be signed; rollback must be possible.
+- No release may claim signing, notarization, auto-update or terminal isolation
+  until the implementation and external credentials are verified.
+
+## Current implementation boundary
+
+Phase 5 introduces the Tauri host, packaged Python service entrypoint and
+PyInstaller specification. This is a desktop foundation, not a completed
+installer release. Native packaging, sidecar resource resolution, process
+shutdown, local data-path integration and clean-machine smoke tests remain
+acceptance gates. Green web/backend CI does not prove these desktop gates.

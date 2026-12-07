@@ -17,6 +17,7 @@ def make_client(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "false")
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
+    monkeypatch.delenv("UNFOLD_MCP_RESOURCE_URL", raising=False)
     monkeypatch.delenv("HF_TOKEN", raising=False)
     return TestClient(app)
 
@@ -304,3 +305,21 @@ def test_public_capabilities_and_extension_catalogue_are_safe(tmp_path, monkeypa
     assert extension_data["owned"] == []
     assert extension_data["installed"] == []
     assert extension_data["can_review"] is False
+
+
+
+def test_agent_gateway_status_is_explicitly_disabled_without_auth_configuration(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    response = client.get("/api/agents/status")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["enabled"] is False
+    assert payload["endpoint"] is None
+    assert payload["capabilities"] == []
+
+
+def test_agent_proposal_api_fails_closed_without_postgres(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    response = client.get("/api/agent-proposals")
+    assert response.status_code == 503
+    assert "PostgreSQL" in response.json()["detail"]

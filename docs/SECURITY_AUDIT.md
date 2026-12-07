@@ -109,3 +109,49 @@ The system has a documented improvement workflow but does not autonomously edit 
 Migration 005 revokes table, sequence and function privileges from `anon`, `authenticated` and `PUBLIC`, removes public-schema privileges for those roles, and revokes default table/sequence/function grants for future objects created by the application database role. This is intentionally stricter than RLS alone because table-level operations such as TRUNCATE are not row-filtered by RLS.
 
 The browser uses Supabase Auth only. It does not query UNFOLD application tables through PostgREST. The trusted FastAPI/worker connection uses its private server-side PostgreSQL role and owner-scoped application queries. CI tests the revocations and a newly created table's default privileges; the production preflight rejects any remaining direct public table grants.
+
+
+## Phase 4 agent gateway review
+
+- An MCP Streamable HTTP gateway is implemented on a separate feature branch using the official MCP Python SDK v2.
+- The gateway is not mounted unless Supabase Auth and an exact public HTTPS `UNFOLD_MCP_RESOURCE_URL` are configured.
+- MCP requests use the existing Supabase JWT verifier; owner identity is taken only from the verified token subject.
+- Project and mechanic reads are owner-scoped.
+- Source writes are proposal-only; acceptance checks the base version under a row lock and creates an immutable version in the same transaction.
+- Mechanic creation remains a validated, non-executable draft and uses the existing maintainer review workflow.
+- Build tools enqueue the existing isolated offline verifier; they do not provide a raw host shell.
+
+## Phase 4 remaining security gates
+
+- The current MCP access token is a Supabase user session, not a separately revocable agent credential. Use only trusted clients until per-agent scopes, credentials and revocation are delivered.
+- The supplied `agent_id` is a self-reported label, not cryptographic attribution.
+- No GitHub App is installed; MCP agents cannot edit the UNFOLD core repository.
+- No interactive terminal exists yet. Build & Verify remains a bounded offline runner.
+- MCP, Supabase and external agent-client interoperability must be tested against the deployed hostname before enabling public connections.
+
+
+## Desktop-specific security review — Phase 5
+
+The first native host starts the existing API as a local process on 127.0.0.1
+and disables account authentication for the single-user desktop profile. This
+is acceptable only as an early developer foundation, not as a public release
+security posture. A local HTTP listener without a per-install secret or
+equivalent authenticated IPC can be called by other local processes; browser
+cross-origin protections alone are not a complete local-process boundary.
+
+Before a public installer:
+- Add a random per-install local API credential stored with OS-protected
+  permissions and injected through a non-URL, non-logged channel.
+- Require that credential for every state-changing and private-data API route.
+- Add Origin/Host validation and CSRF protections as defence in depth.
+- Keep the listener on loopback and reject non-loopback peer addresses.
+- Add tests proving an unrelated local process/browser origin cannot read,
+  mutate, export or delete the user's workspace.
+- Ensure app-data directory ACLs/permissions and database encryption/backup
+  policy are documented per operating system.
+- Add signed native binaries, installer verification and secure update
+  metadata before automatic updates are enabled.
+
+The initial Rust host and PyInstaller sidecar have not yet passed a real
+cross-platform package build or clean-machine smoke test. No signed installer
+or secure auto-update channel is available at this phase.
