@@ -207,3 +207,20 @@ def test_forced_runner_profile_cannot_hide_a_foreign_language(tmp_path, monkeypa
     from scripts.build_runner import _detect_profile
     with pytest.raises(ValueError, match="multiple language toolchain families"):
         _detect_profile(tmp_path)
+
+@pytest.mark.parametrize("filename", ["Main.java", "main.zig", "Service.swift", "pipeline.rb"])
+def test_default_profile_rejects_unregistered_languages(tmp_path, filename):
+    from scripts.build_runner import _verify_default
+
+    (tmp_path / filename).write_text("source must have a reviewed analyzer", encoding="utf-8")
+    with pytest.raises(ValueError, match="No reviewed Build & Verify analyzer"):
+        _verify_default(tmp_path)
+
+
+def test_api_and_worker_agree_on_manifest_only_toolchain_detection():
+    from app.capabilities import detect_runner_profile
+
+    assert detect_runner_profile(["Cargo.lock"]) == "rust"
+    assert detect_runner_profile(["go.sum"]) == "go"
+    assert detect_runner_profile(["Directory.Build.props"]) == "dotnet"
+    assert detect_runner_profile(["Directory.Build.targets"]) == "dotnet"
