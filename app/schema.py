@@ -114,6 +114,12 @@ class AppDocument(BaseModel):
     blocks: list[AppBlock] = Field(min_length=1, max_length=24)
     source_provenance: SourceProvenance | None = None
 
+    @field_validator("source_provenance", mode="before")
+    @classmethod
+    def normalize_legacy_empty_provenance(cls, value):
+        # Earlier versions stored {} for a workspace that had no uploaded source.
+        return None if value == {} else value
+
 
 class RefineRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=1200)
