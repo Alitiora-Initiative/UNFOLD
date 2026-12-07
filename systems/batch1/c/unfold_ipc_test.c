@@ -5,6 +5,11 @@
 #include <string.h>
 
 int main(void) {
+    const uint8_t standard_crc_input[] = "123456789";
+    const uint32_t standard_crc = ~unfold_ipc_crc32_update(
+        UINT32_C(0xFFFFFFFF), standard_crc_input, sizeof(standard_crc_input) - 1);
+    assert(standard_crc == UINT32_C(0xCBF43926));
+
     const uint8_t payload[] = {0x00, 0x7f, 0x80, 0xff, 0x55};
     uint8_t frame[UNFOLD_IPC_HEADER_SIZE + sizeof(payload)];
     size_t written = 0;
