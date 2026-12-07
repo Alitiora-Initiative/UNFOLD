@@ -21,7 +21,7 @@ from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownSta
 from app.bootstrap.preflight import run_startup_preflight
 from app.core.result import Failure
 from app.observability.telemetry_logger import configure_logging, flush_handlers
-from app.extract import MAX_UPLOAD_BYTES, extract_source
+from app.extract import MAX_UPLOAD_BYTES, extract_source_with_provenance
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
 from app.extensions import ExtensionCommandRequest, ExtensionCreateRequest, ExtensionFormulaRequest, ExtensionReviewRequest
 from app.schema import AppDocument, RefineRequest
@@ -245,6 +245,7 @@ async def materialize(
     source_type = ""
     source_name = ""
     image_data_uri = None
+    source_provenance = {}
 
     if file is not None and file.filename:
         source_name = Path(file.filename.replace("\\", "/")).name[:180]
@@ -259,8 +260,19 @@ async def materialize(
                     raise ValueError("The file extension and image content do not match.")
                 image_data_uri = "data:" + mime_type + ";base64," + base64.b64encode(content).decode("ascii")
                 source_type = "image"
+                source_provenance = {
+                    "filename": source_name,
+                    "source_type": "image",
+                    "sha256": __import__("hashlib").sha256(content).hexdigest(),
+                    "byte_length": len(content),
+                    "extracted_characters": 0,
+                    "truncated": False,
+                    "segments": [],
+                }
             else:
-                source_text, source_type = extract_source(source_name, content)
+                extraction = extract_source_with_provenance(source_name, content)
+                source_text, source_type = extraction.text, extraction.source_type
+                source_provenance = extraction.provenance
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:
@@ -277,6 +289,7 @@ async def materialize(
                 source_type=source_type,
                 source_name=source_name,
                 image_data_uri=image_data_uri,
+                source_provenance=source_provenance,
             )
     except engine.MaterializationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
