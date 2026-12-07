@@ -189,6 +189,7 @@ jobs:
             --ulimit nofile=512:512 \
             --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m \
             --tmpfs /home/unfl:rw,nosuid,nodev,size=512m,uid=1000,gid=1000 \
+            --mount type=bind,source="$PWD/ci/unfl_terminal_anchor_npm_fixture",target=/workspace \
             unfl-terminal-ci -lc '
               set -e
               bash --version >/dev/null
@@ -205,13 +206,9 @@ jobs:
               solc --version
               anchor --version
               solana --version
-              mkdir -p /workspace/.unfl-anchor-smoke
-              cat > /workspace/.unfl-anchor-smoke/package.json <<EOF
-              {"private":true,"dependencies":{"@anchor-lang/core":"1.2.2","@solana/web3.js":"1.99.0","tsx":"4.23.15","typescript":"7.0.2","@types/node":"26.0.0"}}
-              EOF
-              npm install --prefix /workspace/.unfl-anchor-smoke --offline --ignore-scripts --no-audit --no-fund
-              test -d /workspace/.unfl-anchor-smoke/node_modules/@anchor-lang/core
-              test -d /workspace/.unfl-anchor-smoke/node_modules/@solana/web3.js
+              npm install --prefix /workspace --offline --ignore-scripts --no-audit --no-fund
+              test -d /workspace/node_modules/@anchor-lang/core
+              test -d /workspace/node_modules/@solana/web3.js
               echo "PASS: UNFL Terminal toolchains and offline Anchor client cache."
             '
 
