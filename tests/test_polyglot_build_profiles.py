@@ -253,3 +253,26 @@ def test_runner_ignores_only_generated_python_and_pytest_caches(tmp_path):
     assert _is_generated_cache_artifact(cache / "main.cpython-311.pyc") is True
     assert _is_generated_cache_artifact(pytest_cache / "README.md") is True
     assert _is_generated_cache_artifact(tmp_path / "arbitrary.py") is False
+
+
+def test_project_snapshots_accept_source_extensions_for_all_requested_language_families():
+    from app.project_schema import ProjectFile
+
+    suffixes = {
+        ".rs", ".cpp", ".c", ".zig", ".asm", ".adb", ".d", ".nim",
+        ".odin", ".v", ".carbon", ".mojo", ".c3", ".ha", ".fth",
+        ".f90", ".pas", ".dpr", ".mod", ".obn", ".go", ".erl",
+        ".ex", ".gleam", ".pony", ".cr", ".scala", ".java", ".kt",
+        ".clj", ".bal", ".occ", ".chpl", ".x10", ".b", ".cs",
+        ".fs", ".vb", ".groovy", ".rb", ".ceylon", ".fan", ".gs",
+        ".swift", ".m", ".mm", ".vala", ".hx", ".dart", ".hs",
+        ".ml", ".sml", ".re", ".res", ".elm", ".purs", ".idr",
+        ".agda", ".v", ".lean", ".rkt", ".scm", ".lisp", ".el",
+        ".pl", ".int", ".dl", ".py", ".jl", ".r", ".mlx", ".wl",
+        ".sas", ".sps", ".stan", ".ijs", ".apl", ".q", ".sh",
+        ".zsh", ".ps1", ".pm", ".raku", ".php", ".lua", ".luau",
+        ".tcl", ".awk", ".sed", ".sql", ".tsql", ".pls", ".pkb",
+        ".cypher", ".rq", ".sol", ".vy", ".sv",
+    }
+    for suffix in suffixes:
+        ProjectFile(path="src/backend" + suffix, content="source fixture")
