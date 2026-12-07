@@ -78,3 +78,10 @@ def test_runner_selection_fails_closed_for_mixed_toolchain_families():
         assert False, "A mixed Rust/Solidity project must not silently select one runner."
     except ValueError as exc:
         assert "multiple language toolchain families" in str(exc)
+
+
+def test_manifest_only_toolchains_select_the_same_trusted_profile():
+    assert capabilities.detect_runner_profile(["Cargo.lock"]) == "rust"
+    assert capabilities.detect_runner_profile(["go.sum"]) == "go"
+    assert capabilities.detect_runner_profile(["Directory.Build.props"]) == "dotnet"
+    assert capabilities.detect_runner_profile(["Directory.Build.targets"]) == "dotnet"
