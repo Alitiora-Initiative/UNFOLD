@@ -11,7 +11,7 @@ const MAX_SOURCE_BYTES: usize = 1_048_576;
 fn scanSourceFile(allocator: std.mem.Allocator, root: []const u8, relative: []const u8) !void {
     const fd = try path.openExistingWithin(allocator, root, relative);
     defer path.closeFile(fd);
-    var contents: std.ArrayList(u8) = .empty;
+    var contents: std.ArrayList(u8) = .{};
     defer contents.deinit(allocator);
     var buffer: [8192]u8 = undefined;
     while (true) {
