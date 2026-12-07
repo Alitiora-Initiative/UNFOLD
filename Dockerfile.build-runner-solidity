@@ -1,0 +1,35 @@
+# Pinned Solidity compiler + Foundry tools; execution remains network-isolated.
+FROM ghcr.io/argotorg/solc:0.8.39 AS solc
+
+FROM ubuntu:24.04
+ARG FOUNDRY_VERSION=v1.10.1
+ARG FOUNDRY_LINUX_AMD64_SHA256=577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    FOUNDRY_OFFLINE=true \
+    HOME=/sandbox-tmp \
+    TMPDIR=/build-tmp
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 ca-certificates curl libssl3 libgcc-s1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=solc /usr/bin/solc /usr/local/bin/solc
+RUN chmod 0555 /usr/local/bin/solc \
+    && curl --fail --location --proto '=https' --tlsv1.2 \
+       "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION#v}_linux_amd64.tar.gz" \
+       --output /tmp/foundry.tar.gz \
+    && echo "${FOUNDRY_LINUX_AMD64_SHA256}  /tmp/foundry.tar.gz" | sha256sum --check --status \
+    && tar -xzf /tmp/foundry.tar.gz -C /usr/local/bin forge cast anvil chisel \
+    && rm -f /tmp/foundry.tar.gz \
+    && solc --version \
+    && forge --version
+
+WORKDIR /workspace
+COPY scripts/build_runner.py /opt/unfold-runner.py
+RUN chmod 0555 /opt/unfold-runner.py
+
+USER 65534:65534
+ENTRYPOINT ["python3", "/opt/unfold-runner.py"]
