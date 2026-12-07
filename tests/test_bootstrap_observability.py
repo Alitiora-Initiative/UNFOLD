@@ -144,3 +144,19 @@ def test_watchdog_writes_forensic_report_after_lost_heartbeat(tmp_path, monkeypa
     assert len(reports) == 1
     with open(reports[0], encoding="utf-8") as stream:
         assert json.load(stream)["fault_kind"] == "child_heartbeat_lost"
+
+def test_preflight_accepts_explicit_desktop_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "desktop")
+    monkeypatch.setenv("UNFOLD_DESKTOP_MODE", "1")
+    monkeypatch.setenv("UNFOLD_DESKTOP_PORT", "43127")
+    monkeypatch.delenv("PORT", raising=False)
+    result = run_startup_preflight(tmp_path, minimum_free_bytes=0)
+    assert isinstance(result, Success)
+
+
+def test_preflight_rejects_unconfigured_desktop_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "desktop")
+    monkeypatch.delenv("UNFOLD_DESKTOP_MODE", raising=False)
+    monkeypatch.delenv("UNFOLD_DESKTOP_PORT", raising=False)
+    result = run_startup_preflight(tmp_path, minimum_free_bytes=0)
+    assert isinstance(result, Failure) and result.error.code == "STARTUP_PREFLIGHT_FAILED"
