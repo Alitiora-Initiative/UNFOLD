@@ -218,10 +218,20 @@ def test_default_profile_rejects_unregistered_languages(tmp_path, filename):
         _verify_default(tmp_path)
 
 
-def test_api_and_worker_agree_on_manifest_only_toolchain_detection():
+def test_api_and_worker_agree_on_manifest_only_toolchain_detection(tmp_path, monkeypatch):
     from app.capabilities import detect_runner_profile
+    from scripts.build_runner import _detect_profile
 
-    assert detect_runner_profile(["Cargo.lock"]) == "rust"
-    assert detect_runner_profile(["go.sum"]) == "go"
-    assert detect_runner_profile(["Directory.Build.props"]) == "dotnet"
-    assert detect_runner_profile(["Directory.Build.targets"]) == "dotnet"
+    cases = [
+        ("Cargo.lock", "rust"),
+        ("go.sum", "go"),
+        ("Directory.Build.props", "dotnet"),
+        ("Directory.Build.targets", "dotnet"),
+    ]
+    for filename, expected in cases:
+        assert detect_runner_profile([filename]) == expected
+        (tmp_path / filename).write_text("", encoding="utf-8")
+        monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "auto")
+        assert _detect_profile(tmp_path) == expected
+        (tmp_path / filename).unlink()
+
