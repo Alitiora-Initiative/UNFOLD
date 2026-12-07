@@ -10,7 +10,7 @@ ALLOWED_SUFFIXES = {
     ".md", ".toml", ".yaml", ".yml", ".sql", ".txt", ".sh",
     ".gitignore", ".example", ".c", ".h", ".hpp", ".hh", ".hxx",
     ".cpp", ".cc", ".cxx", ".cmake", ".cs", ".csproj", ".sln",
-    ".slnx", ".props", ".targets", ".mk", ".go", ".mod", ".sum",
+    ".slnx", ".props", ".targets", ".mk", ".go", ".mod", ".sum",\n    ".rs", ".sol", ".lock", ".mts", ".cts",
 }
 BLOCKED_PARTS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv",
