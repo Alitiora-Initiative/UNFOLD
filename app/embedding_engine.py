@@ -25,15 +25,17 @@ def _search_text(record: dict) -> str:
     return "\n".join(pieces)[:6000]
 
 
-def _hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def _hash(text: str, model: str | None = None) -> str:
+    selected_model = model or os.getenv("HF_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip() or DEFAULT_EMBEDDING_MODEL
+    payload = selected_model + "\0" + text
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-async def _embed(texts: list[str]) -> list[list[float]]:
+async def _embed(texts: list[str], model: str | None = None) -> list[list[float]]:
     token = os.getenv("HF_TOKEN", "").strip()
     if not token:
         raise RuntimeError("Hugging Face embeddings are not configured.")
-    model = os.getenv("HF_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip() or DEFAULT_EMBEDDING_MODEL
+    model = model or os.getenv("HF_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip() or DEFAULT_EMBEDDING_MODEL
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
         response = await client.post(
             HF_EMBEDDINGS_ENDPOINT,
@@ -78,6 +80,9 @@ def _keyword_results(query: str, records: list[dict]) -> list[dict]:
 
 
 async def search_apps(query: str, owner_id: str = 'local') -> dict:
+    if not owner_id or not owner_id.strip():
+        raise ValueError("An owner ID is required for semantic search.")
+    model = os.getenv("HF_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip() or DEFAULT_EMBEDDING_MODEL
     records = (await asyncio.to_thread(storage.list_apps, owner_id))[:40]
     if not records:
         return {"mode": "keyword", "items": []}
@@ -85,18 +90,18 @@ async def search_apps(query: str, owner_id: str = 'local') -> dict:
         return {"mode": "keyword", "items": _keyword_results(query, records)}
 
     texts = [_search_text(record) for record in records]
-    hashes = [_hash(text) for text in texts]
+    hashes = [_hash(text, model) for text in texts]
     cached = await asyncio.gather(*(
-        asyncio.to_thread(storage.get_cached_embedding, digest) for digest in hashes
+        asyncio.to_thread(storage.get_cached_embedding, owner_id, digest) for digest in hashes
     ))
     missing_indices = [index for index, vector in enumerate(cached) if vector is None]
     try:
         request_texts = [query] + [texts[index] for index in missing_indices]
-        vectors = await _embed(request_texts)
+        vectors = await _embed(request_texts, model=model)
         query_vector = vectors[0]
         for offset, index in enumerate(missing_indices, start=1):
             cached[index] = vectors[offset]
-            await asyncio.to_thread(storage.set_cached_embedding, hashes[index], vectors[offset])
+            await asyncio.to_thread(storage.set_cached_embedding, owner_id, hashes[index], vectors[offset])
         scored = []
         for record, vector in zip(records, cached):
             if vector is not None:
@@ -104,7 +109,7 @@ async def search_apps(query: str, owner_id: str = 'local') -> dict:
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return {
             "mode": "semantic",
-            "model": os.getenv("HF_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL),
+            "model": model,
             "items": [
                 {"id": record["id"], "title": record["title"], "summary": record["summary"], "score": round(score, 4)}
                 for score, record in scored if score > 0
