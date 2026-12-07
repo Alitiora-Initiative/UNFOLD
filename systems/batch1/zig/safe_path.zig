@@ -58,14 +58,14 @@ pub fn canonicalizeWithin(
     {
         return error.InvalidPath;
     }
-    var components: std.ArrayList([]const u8) = .{};
-    defer components.deinit(allocator);
+    var components = std.ArrayList([]const u8).init(allocator);
+    defer components.deinit();
     var iterator = std.mem.splitScalar(u8, candidate, '/');
     while (iterator.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".")) continue;
         if (std.mem.eql(u8, component, "..")) return error.PathTraversal;
         if (component.len > 255) return error.PathComponentTooLong;
-        try components.append(allocator, component);
+        try components.append( component);
     }
     if (components.items.len == 0) return error.InvalidPath;
 
@@ -102,12 +102,12 @@ pub fn openExistingWithin(
     errdefer _ = close(current_fd);
     var iterator = std.mem.splitScalar(u8, candidate, '/');
     var components: std.ArrayList([]const u8) = .{};
-    defer components.deinit(allocator);
+    defer components.deinit();
     while (iterator.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".")) continue;
         if (std.mem.eql(u8, component, "..")) return error.PathTraversal;
         if (component.len > 255) return error.PathComponentTooLong;
-        try components.append(allocator, component);
+        try components.append( component);
     }
     if (components.items.len == 0) return error.InvalidPath;
     for (components.items, 0..) |component, index| {
