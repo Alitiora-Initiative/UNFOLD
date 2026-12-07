@@ -134,6 +134,8 @@ static int run_isolated(const char *rootfs, char **command) {
     if (child == 0) {
         if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) _exit(71);
         if (prepare_readonly_rootfs(resolved) != 0) _exit(71);
+        if (unfold_validate_dynamic_elf(resolved, command[0]) != 0
+            || validate_bootstrap_library(resolved) != 0) _exit(71);
         if (chroot(resolved) != 0 || chdir("/") != 0) _exit(71);
         if (set_limits() != 0 || prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) _exit(71);
         umask(077);
@@ -186,6 +188,12 @@ static void trigger_process_creation(void) {
     (void)fork();
 }
 
+static void trigger_execve_syscall(void) {
+    char *arguments[] = {"/bin/true", NULL};
+    char *environment[] = {NULL};
+    (void)execve("/bin/true", arguments, environment);
+}
+
 static int expect_seccomp_kill(void (*operation)(void)) {
     pid_t child = fork();
     if (child < 0) return -1;
@@ -208,7 +216,11 @@ static int self_test_filter(void) {
         fprintf(stderr, "seccomp process creation was not killed\\n");
         return 1;
     }
-    puts("seccomp network and process-creation deny checks passed");
+    if (expect_seccomp_kill(trigger_execve_syscall) != 1) {
+        fprintf(stderr, "seccomp execve was not killed\\n");
+        return 1;
+    }
+    puts("seccomp network, process-creation and execve deny checks passed");
     return 0;
 }
 
