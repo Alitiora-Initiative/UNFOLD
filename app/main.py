@@ -22,7 +22,7 @@ from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownSta
 from app.bootstrap.preflight import run_startup_preflight
 from app.core.result import Failure
 from app.observability.telemetry_logger import configure_logging, flush_handlers
-from app.extract import MAX_UPLOAD_BYTES, extract_source_with_provenance
+from app.extract import MAX_UPLOAD_BYTES, extract_source_with_provenance, safe_source_filename
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
 from app.extensions import ExtensionCommandRequest, ExtensionCreateRequest, ExtensionFormulaRequest, ExtensionReviewRequest
 from app.schema import AppDocument, RefineRequest
@@ -262,7 +262,7 @@ async def materialize(
                 image_data_uri = "data:" + mime_type + ";base64," + base64.b64encode(content).decode("ascii")
                 source_type = "image"
                 source_provenance = {
-                    "filename": source_name,
+                    "filename": safe_source_filename(source_name),
                     "source_type": "image",
                     "sha256": hashlib.sha256(content).hexdigest(),
                     "byte_length": len(content),
