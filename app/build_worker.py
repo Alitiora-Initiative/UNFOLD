@@ -223,6 +223,8 @@ def run_isolated(
                 "duration_ms": int((time.monotonic() - started) * 1000),
                 "logs": "Could not start the isolated runner: " + exc.__class__.__name__,
                 "error_code": "docker_start_failed",
+                "snapshot_digest": snapshot_digest,
+                "runner_profile": profile,
             }
 
         error_code = None
