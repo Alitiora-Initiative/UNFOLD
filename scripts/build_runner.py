@@ -20,6 +20,7 @@ MAX_FILES = 24
 MAX_BYTES = 220_000
 MAX_OUTPUT = 16_000
 MAX_SECONDS_PER_CHECK = 25
+MAX_SECONDS_PER_HEAVY_CHECK = 60
 MAX_PROGRAM_SECONDS = 8
 
 
@@ -481,6 +482,11 @@ def _verify_rust(work: Path) -> int:
             if set(options) - {"version", "features", "default-features", "optional"}:
                 raise ValueError(f"Rust dependency '{name}' contains unsupported source or override options.")
 
+    package_settings = data.get("package", {})
+    if not isinstance(package_settings, dict):
+        raise ValueError("Rust package settings must be a TOML table.")
+    if package_settings.get("build") not in (None, False):
+        raise ValueError("Custom Rust build scripts are disabled in the first reviewed crypto profile.")
     if data.get("build-dependencies"):
         raise ValueError("External or custom build dependencies are disabled in the Rust profile.")
     cargo_home = Path(os.environ.get("TMPDIR", "/build-tmp")) / "cargo-home"
@@ -510,11 +516,11 @@ def _verify_rust(work: Path) -> int:
     emit("Checking Rust formatting...")
     _run(["cargo", "fmt", "--all", "--", "--check"], work)
     emit("Running Rust tests with the pinned crypto crate vendor set...")
-    _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit("Building the Rust release target...")
-    _run(["cargo", "build", "--locked", "--offline", "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "build", "--locked", "--offline", "--release"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit("Running Rust Clippy...")
-    _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit("PASS: Rust formatting, offline tests, release build and Clippy completed.")
     return 0
 
@@ -596,7 +602,7 @@ def _verify_solidity(work: Path) -> int:
         _run([
             "forge", "test", "--offline", "--use", compiler,
             "--root", str(root), "--out", str(out), "--cache-path", str(cache),
-        ], work, timeout=MAX_SECONDS_PER_CHECK)
+        ], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit(f"PASS: {len(contracts)} Solidity source file(s) compiled; {len(test_sources)} local test file(s) checked.")
     return 0
 
