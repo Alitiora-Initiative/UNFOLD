@@ -486,9 +486,15 @@ def _verify_rust(work: Path) -> int:
     cargo_home = Path(os.environ.get("TMPDIR", "/build-tmp")) / "cargo-home"
     cargo_home.mkdir(parents=True, exist_ok=True)
     vendor_config = Path("/opt/unfold-cargo-home/config.toml")
-    if not vendor_config.is_file():
-        raise RuntimeError("The trusted Rust vendor configuration is missing from this runner image.")
+    vendor_index = Path("/opt/unfold-cargo-home/registry/index")
+    if not vendor_config.is_file() or not vendor_index.is_dir():
+        raise RuntimeError("The trusted Rust vendor configuration or local Cargo index is missing from this runner image.")
     shutil.copyfile(vendor_config, cargo_home / "config.toml")
+    shutil.copytree(
+        vendor_index,
+        cargo_home / "registry" / "index",
+        dirs_exist_ok=True,
+    )
 
     lock = work / "Cargo.lock"
     if lock.is_file():
