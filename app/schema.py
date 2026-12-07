@@ -1,5 +1,5 @@
 """Strict, declarative schema for generated mini-apps."""
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -59,6 +59,7 @@ class AppDocument(BaseModel):
     summary: str = Field(min_length=1, max_length=240)
     category: str = Field(default="Custom tool", max_length=48)
     blocks: list[AppBlock] = Field(min_length=1, max_length=24)
+    source_provenance: dict[str, Any] = Field(default_factory=dict, max_length=128)
 
 
 class RefineRequest(BaseModel):
