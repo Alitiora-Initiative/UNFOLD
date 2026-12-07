@@ -102,3 +102,15 @@ def test_source_provenance_rejects_invalid_hash_paths_and_offsets():
         invalid = {**base, **changes}
         with pytest.raises(ValueError):
             SourceProvenance.model_validate(invalid)
+
+
+def test_legacy_empty_provenance_is_normalized_to_no_source():
+    from app.schema import AppBlock, AppDocument
+
+    document = AppDocument.model_validate({
+        "title": "Legacy workspace",
+        "summary": "Saved before provenance was typed.",
+        "blocks": [{"kind": "paragraph", "text": "Existing content."}],
+        "source_provenance": {},
+    })
+    assert document.source_provenance is None
