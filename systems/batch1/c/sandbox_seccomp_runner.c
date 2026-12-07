@@ -4,6 +4,7 @@
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#include <limits.h>
 #include <sched.h>
 #include <signal.h>
 #include <stddef.h>
@@ -149,9 +150,36 @@ static int set_limits(void) {
 }
 
 static int valid_executable(const char *path) {
-    if (path == NULL || path[0] != '/' || strstr(path, "/../") != NULL
-        || strcmp(path, "/..") == 0 || strstr(path, "//") != NULL) return 0;
+    if (path == NULL || path[0] != '/' || strstr(path, "//") != NULL) return 0;
+    const char *segment = path + 1;
+    for (const char *cursor = segment;; ++cursor) {
+        if (*cursor == '/' || *cursor == '\\0') {
+            const size_t length = (size_t)(cursor - segment);
+            if ((length == 1 && segment[0] == '.') ||
+                (length == 2 && segment[0] == '.' && segment[1] == '.')) return 0;
+            if (*cursor == '\\0') break;
+            segment = cursor + 1;
+        }
+    }
     return 1;
+}
+
+static int prepare_readonly_rootfs(const char *rootfs) {
+    char temporary_path[PATH_MAX];
+    struct stat status;
+    if (snprintf(temporary_path, sizeof(temporary_path), "%s/tmp", rootfs) < 0
+        || strlen(temporary_path) >= sizeof(temporary_path)) return -1;
+    if (lstat(temporary_path, &status) != 0) {
+        if (errno != ENOENT || mkdir(temporary_path, 01777) != 0) return -1;
+    } else if (!S_ISDIR(status.st_mode) || S_ISLNK(status.st_mode)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (mount(rootfs, rootfs, NULL, MS_BIND | MS_REC, NULL) != 0) return -1;
+    if (mount(NULL, rootfs, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) return -1;
+    if (mount("tmpfs", temporary_path, "tmpfs", MS_NOSUID | MS_NODEV,
+              "size=64m,mode=1777") != 0) return -1;
+    return 0;
 }
 
 static int run_isolated(const char *rootfs, char **command) {
@@ -178,8 +206,10 @@ static int run_isolated(const char *rootfs, char **command) {
     if (child < 0) { perror("sandbox namespace fork failed"); return 70; }
     if (child == 0) {
         if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) _exit(71);
+        if (prepare_readonly_rootfs(resolved) != 0) _exit(71);
         if (chroot(resolved) != 0 || chdir("/") != 0) _exit(71);
         if (set_limits() != 0 || prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) _exit(71);
+        alarm(35);
         umask(077);
         if (clearenv() != 0 || setenv("PATH", "/usr/bin:/bin", 1) != 0
             || setenv("HOME", "/", 1) != 0 || setenv("LANG", "C", 1) != 0) _exit(71);
