@@ -300,6 +300,8 @@ def finish_job(
     duration_ms: int,
     logs: str,
     error_code: str | None = None,
+    snapshot_digest: str | None = None,
+    runner_profile: str | None = None,
 ) -> bool:
     if status not in {"succeeded", "failed", "timed_out", "cancelled"}:
         raise ValueError("Invalid terminal build status.")
@@ -317,10 +319,16 @@ def finish_job(
         if row is None:
             return False
         terminal_status = "cancelled" if bool(row["cancel_requested"]) else status
+        stored_digest = row["snapshot_digest"] or snapshot_digest or ""
+        stored_profile = row["runner_profile"] or runner_profile or ""
+        if snapshot_digest and row["snapshot_digest"] and snapshot_digest != row["snapshot_digest"]:
+            return False
+        if runner_profile and row["runner_profile"] and runner_profile != row["runner_profile"]:
+            return False
         result_record = {
             "contract_version": int(row["contract_version"]),
-            "snapshot_digest": row["snapshot_digest"],
-            "runner_profile": row["runner_profile"],
+            "snapshot_digest": stored_digest,
+            "runner_profile": stored_profile,
             "status": terminal_status,
             "exit_code": exit_code,
             "duration_ms": max(0, min(int(duration_ms), 3_600_000)),
@@ -335,10 +343,12 @@ def finish_job(
             UPDATE build_jobs
             SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE ? END,
                 exit_code = ?, duration_ms = ?, logs = ?, error_code = ?,
-                finished_at = ?, heartbeat_at = ?, result_digest = ?
+                finished_at = ?, heartbeat_at = ?, result_digest = ?,
+                snapshot_digest = ?, runner_profile = ?
             WHERE id = ? AND worker_id = ? AND status = 'running'
             """,
             (status, exit_code, max(0, min(int(duration_ms), 3_600_000)),
-             safe_logs, (error_code or "")[:80] or None, now, now, result_digest, job_id, worker_id),
+             safe_logs, (error_code or "")[:80] or None, now, now, result_digest,
+             stored_digest, stored_profile, job_id, worker_id),
         )
     return cursor.rowcount == 1
