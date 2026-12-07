@@ -13,8 +13,9 @@ RUN apt-get update \
     && npm install --global --ignore-scripts --no-audit --no-fund typescript@7.0.2 \
     && node --version \
     && tsc --version \
-    && npm config set offline true --global \
     && rm -rf /var/lib/apt/lists/*
+
+ENV npm_config_offline=true
 
 WORKDIR /workspace
 COPY scripts/build_runner.py /opt/unfold-runner.py
