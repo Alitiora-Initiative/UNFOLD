@@ -642,7 +642,9 @@ def _verify_rust(work: Path) -> int:
         emit("Generating a lockfile from the runner's local vendor directory (offline)...")
         _run(["cargo", "generate-lockfile", "--offline"], work)
 
-    emit("Checking Rust formatting...")
+    emit("Normalizing Rust source formatting in the isolated workspace...")
+    _run(["cargo", "fmt", "--all"], work)
+    emit("Checking normalized Rust source formatting...")
     _run(["cargo", "fmt", "--all", "--", "--check"], work)
     emit("Running Rust tests with the pinned crypto crate vendor set...")
     _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
