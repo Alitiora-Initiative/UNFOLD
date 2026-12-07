@@ -15,7 +15,8 @@ $(BINDIR)/gguf-parser-test: gguf_parser_test.cpp gguf_parser.hpp unfold_ipc.h
 	$(CXX) $(CXXFLAGS) $(INCLUDES) gguf_parser_test.cpp -o $@
 
 test: all
-	$(BINDIR)/gguf-parser-test
+	$(BINDIR)/gguf-parser-test $(BINDIR)/gguf-known-answer.gguf
+	$(BINDIR)/gguf-mmap-loader --inspect $(BINDIR)/gguf-known-answer.gguf
 
 clean:
-	rm -f $(BINDIR)/gguf-mmap-loader $(BINDIR)/gguf-parser-test
+	rm -f $(BINDIR)/gguf-mmap-loader $(BINDIR)/gguf-parser-test $(BINDIR)/gguf-known-answer.gguf
