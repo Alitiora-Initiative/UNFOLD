@@ -1,0 +1,90 @@
+name: UNFOLD Batch 1 systems verification
+
+on:
+  push:
+    branches: ["main", "feature/**"]
+  pull_request:
+    branches: ["main", "feature/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  batch1-native:
+    name: C seccomp, C++ GGUF mmap and AVX2 assembly
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the canonical IPC codec is identical in native packages
+        run: |
+          cmp systems/batch1/include/unfold_ipc.h systems/batch1/c/unfold_ipc.h
+          cmp systems/batch1/include/unfold_ipc.h systems/batch1/cpp/unfold_ipc.h
+      - name: Build the native offline verifier image
+        run: docker build -f Dockerfile.build-runner-native -t unfold-batch1-native:ci .
+      - name: Compile and exercise the Linux seccomp runner and C IPC codec
+        run: |
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=96 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=256:256 \
+            --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 \
+            --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 \
+            --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp \
+            --mount type=bind,source="$GITHUB_WORKSPACE/systems/batch1/c",target=/workspace,readonly \
+            --workdir=/workspace unfold-batch1-native:ci
+      - name: Compile the C++ GGUF v3 parser and inspect a real mmap fixture
+        run: |
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=96 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=256:256 \
+            --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 \
+            --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 \
+            --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp \
+            --mount type=bind,source="$GITHUB_WORKSPACE/systems/batch1/cpp",target=/workspace,readonly \
+            --workdir=/workspace unfold-batch1-native:ci
+      - name: Link and execute the AVX2/FMA cosine kernel
+        run: |
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=96 --memory=512m --memory-swap=512m --cpus=1 --ulimit nofile=256:256 \
+            --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 \
+            --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700 \
+            --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp \
+            --mount type=bind,source="$GITHUB_WORKSPACE/systems/batch1/asm",target=/workspace,readonly \
+            --workdir=/workspace unfold-batch1-native:ci
+
+  batch1-rust:
+    name: Rust JWT gateway, token bucket and IPC
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the pinned Rust offline runner
+        run: docker build -f Dockerfile.build-runner-rust -t unfold-batch1-rust:ci .
+      - name: Run Rust formatting, RS256/ES256 signatures, token-bucket and IPC tests
+        run: |
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=128 --memory=1024m --memory-swap=1024m --cpus=1 --ulimit nofile=1024:1024 \
+            --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 \
+            --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=512m,uid=65534,gid=65534,mode=0700 \
+            --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp \
+            --env CARGO_HOME=/build-tmp/cargo-home --env CARGO_NET_OFFLINE=true \
+            --env CARGO_TARGET_DIR=/build-tmp/cargo-target --env UNFOLD_RUNNER_PROFILE=rust \
+            --mount type=bind,source="$GITHUB_WORKSPACE/systems/batch1/rust_gateway",target=/workspace,readonly \
+            --workdir=/workspace unfold-batch1-rust:ci
+
+  batch1-zig:
+    name: Zig path canonicalizer and credential scanner
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the checksum-pinned Zig runner
+        run: docker build -f Dockerfile.build-runner-zig -t unfold-batch1-zig:ci .
+      - name: Run Zig unit tests, compile the scanner and execute its self-test
+        run: |
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=96 --memory=768m --memory-swap=768m --cpus=1 --ulimit nofile=256:256 \
+            --tmpfs /sandbox-tmp:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700 \
+            --tmpfs /build-tmp:rw,exec,nosuid,nodev,size=256m,uid=65534,gid=65534,mode=0700 \
+            --user 65534:65534 --env HOME=/sandbox-tmp --env TMPDIR=/build-tmp \
+            --env UNFOLD_RUNNER_PROFILE=zig \
+            --mount type=bind,source="$GITHUB_WORKSPACE/systems/batch1/zig",target=/workspace,readonly \
+            --workdir=/workspace unfold-batch1-zig:ci
