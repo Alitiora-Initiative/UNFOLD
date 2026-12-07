@@ -180,6 +180,8 @@ def run_isolated(
             "status": "failed", "exit_code": None, "duration_ms": 0,
             "logs": "Docker executable was not found on the worker PATH.",
             "error_code": "docker_cli_missing",
+            "snapshot_digest": snapshot_digest,
+            "runner_profile": profile,
         }
 
     logs = bytearray()
@@ -358,6 +360,8 @@ def run_worker(*, once: bool = False, poll_interval: float = 2.0) -> None:
             duration_ms=result["duration_ms"],
             logs=result["logs"],
             error_code=result["error_code"],
+            snapshot_digest=result.get("snapshot_digest"),
+            runner_profile=result.get("runner_profile"),
         )
         if not saved:
             print("Build job could not be settled after execution.", flush=True)
