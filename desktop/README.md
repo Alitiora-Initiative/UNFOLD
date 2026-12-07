@@ -85,5 +85,5 @@ containers; they are not installed into the desktop host process.
 - Solidity 0.8.39 / Foundry 1.10.1: offline local Forge tests; no RPC endpoint,
   remote deployment, wallet signing or private keys.
 
-The Build & Verify worker images are built with `bash scripts/build_runner_images.sh` on the dedicated worker host. The separate UNFL Terminal runtime image is built with `bash scripts/build_unfl_terminal_image.sh` and requires Docker Engine on the desktop host. See docs/PHASE_7_CRYPTO_TOOLCHAINS.md and docs/TERMINAL_ARCHITECTURE.md.
+The Build & Verify worker images are built with `bash scripts/build_runner_images.sh` on the dedicated worker host. Build the UNFL Terminal runtime image with `bash scripts/build_unfl_terminal_image.sh` on Linux/macOS, or `scripts/build_unfl_terminal_image.ps1` in Windows PowerShell. Both require Docker Engine or Docker Desktop on the desktop host and build the same `unfl-terminal:1` image. See docs/PHASE_7_CRYPTO_TOOLCHAINS.md and docs/TERMINAL_ARCHITECTURE.md.
 
