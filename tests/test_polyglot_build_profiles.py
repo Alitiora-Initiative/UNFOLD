@@ -57,3 +57,35 @@ def test_go_snapshot_stages_safely(tmp_path):
     assert (target / "go.mod").read_text(encoding="utf-8") == "module example.com/fixture\ngo 1.27\n"
     assert "package main" in (target / "main.go").read_text(encoding="utf-8")
     assert (target / "main_test.go").is_file()
+
+def test_rust_typescript_and_solidity_source_extensions_are_allowed():
+    for path in (
+        "Cargo.toml", "Cargo.lock", "src/lib.rs",
+        "tsconfig.json", "src/index.ts", "src/module.mts",
+        "foundry.toml", "src/Counter.sol", "test/Counter.t.sol",
+    ):
+        ProjectFile(path=path, content="{}")
+
+
+def test_crypto_toolchain_snapshots_stage_safely(tmp_path):
+    snapshot = {
+        "name": "Crypto toolchains",
+        "summary": "Rust, TypeScript and Solidity offline fixtures",
+        "stack": "Crypto toolchains",
+        "files": [
+            {"path": "Cargo.toml", "content": '[package]\\nname = "crypto-core-demo"\\nversion = "0.1.0"\\nedition = "2021"\\n'},
+            {"path": "Cargo.lock", "content": 'version = 4\\n\\n[[package]]\\nname = "crypto-core-demo"\\nversion = "0.1.0"\\n'},
+            {"path": "src/lib.rs", "content": 'pub fn add(a: u64, b: u64) -> u64 { a + b }\\n'},
+            {"path": "src/index.ts", "content": 'export const chainId: bigint = 1n;\\n'},
+            {"path": "foundry.toml", "content": '[profile.default]\\nsolc_version = "0.8.39"\\n'},
+            {"path": "src/Counter.sol", "content": 'pragma solidity 0.8.39; contract Counter {}\\n'},
+        ],
+    }
+    target = tmp_path / "crypto-workspace"
+    target.mkdir()
+    _stage_snapshot(json.dumps(snapshot), target)
+    assert (target / "Cargo.lock").is_file()
+    assert (target / "src" / "lib.rs").is_file()
+    assert (target / "src" / "index.ts").is_file()
+    assert (target / "src" / "Counter.sol").is_file()
+\n
