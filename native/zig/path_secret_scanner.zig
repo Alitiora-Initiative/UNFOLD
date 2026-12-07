@@ -130,7 +130,7 @@ fn openConfinedFile(root_dir: std.fs.Dir, relative: []const u8) !std.fs.File {
 
 fn scanPath(allocator: Allocator, root: []const u8, relative: []const u8) !void {
     const normalized = try normalizeRelative(allocator, relative);
-    const root_dir = try std.fs.openDirAbsolute(root, .{ .no_follow = true });
+    var root_dir = try std.fs.openDirAbsolute(root, .{ .no_follow = true });
     defer root_dir.close();
     const file = try openConfinedFile(root_dir, normalized);
     defer file.close();
