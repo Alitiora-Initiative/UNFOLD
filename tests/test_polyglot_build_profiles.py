@@ -276,3 +276,27 @@ def test_project_snapshots_accept_source_extensions_for_all_requested_language_f
     }
     for suffix in suffixes:
         ProjectFile(path="src/backend" + suffix, content="source fixture")
+
+def test_batch_one_language_profiles_are_selected_by_both_api_and_worker(tmp_path, monkeypatch):
+    from app.capabilities import detect_runner_profile
+    from scripts.build_runner import _detect_profile
+
+    cases = [
+        ("path_secret_scanner.zig", "zig"),
+        ("avx2_cosine_sim.S", "native"),
+    ]
+    for filename, expected in cases:
+        (tmp_path / filename).write_text("source", encoding="utf-8")
+        assert detect_runner_profile([filename]) == expected
+        monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "auto")
+        assert _detect_profile(tmp_path) == expected
+        (tmp_path / filename).unlink()
+
+
+def test_zig_runner_rejects_user_build_scripts(tmp_path):
+    from scripts.build_runner import _verify_zig
+
+    (tmp_path / "path_secret_scanner.zig").write_text("pub fn main() void {}", encoding="utf-8")
+    (tmp_path / "build.zig").write_text("pub fn build(b: *std.Build) void {}", encoding="utf-8")
+    with pytest.raises(ValueError, match="build scripts and package manifests are disabled"):
+        _verify_zig(tmp_path)
