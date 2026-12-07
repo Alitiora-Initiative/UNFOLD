@@ -9,6 +9,7 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const TERMINAL_IMAGE: &str = "unfl-terminal:1";
+const MAX_TERMINAL_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 struct TerminalSession {
     writer: Box<dyn Write + Send>,
@@ -192,14 +193,27 @@ pub fn unfl_terminal_start(
     let master = pair.master;
 
     let output_app = app.clone();
+    let output_container_name = session_name.clone();
     let output_reader = thread::Builder::new()
         .name("unfl-terminal-output".to_string())
         .spawn(move || {
             let mut buffer = [0u8; 8192];
+            let mut emitted_bytes = 0usize;
+            let mut output_limit_reached = false;
             loop {
                 match reader.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(count) => {
+                        if emitted_bytes.saturating_add(count) > MAX_TERMINAL_OUTPUT_BYTES {
+                            output_limit_reached = true;
+                            let _ = output_app.emit(
+                                "unfl-terminal-output-limit",
+                                MAX_TERMINAL_OUTPUT_BYTES,
+                            );
+                            stop_container(&output_container_name);
+                            break;
+                        }
+                        emitted_bytes += count;
                         let chunk = String::from_utf8_lossy(&buffer[..count]).into_owned();
                         if output_app.emit("unfl-terminal-output", chunk).is_err() {
                             break;
@@ -207,7 +221,9 @@ pub fn unfl_terminal_start(
                     }
                 }
             }
-            let _ = output_app.emit("unfl-terminal-exited", ());
+            if !output_limit_reached {
+                let _ = output_app.emit("unfl-terminal-exited", ());
+            }
         });
     if output_reader.is_err() {
         let mut child = child;
