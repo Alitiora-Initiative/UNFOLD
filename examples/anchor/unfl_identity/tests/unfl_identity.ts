@@ -2,7 +2,7 @@ import { AnchorProvider, Program, setProvider } from "@anchor-lang/core";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import idl from "../target/idl/unfl_identity.json";
+import idl from "../target/idl/unfl_identity.json" with { type: "json" };
 import type { UnflIdentity } from "../target/types/unfl_identity";
 
 const provider = AnchorProvider.env();
