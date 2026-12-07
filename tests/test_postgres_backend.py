@@ -39,10 +39,10 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         rls_rows = connection.execute(
             "SELECT relname, relrowsecurity FROM pg_class "
             "WHERE oid IN ('public.applications'::regclass, 'public.code_projects'::regclass, "
-            "'public.build_jobs'::regclass, 'public.extension_packages'::regclass, "
+            "'public.build_jobs'::regclass, 'public.embedding_cache'::regclass, 'public.extension_packages'::regclass, "
             "'public.extension_installs'::regclass, 'public.domain_events'::regclass, 'public.event_outbox'::regclass, 'public.agent_proposals'::regclass)"
         ).fetchall()
-    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs", "domain_events", "event_outbox", "agent_proposals"}
+    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "embedding_cache", "extension_packages", "extension_installs", "domain_events", "event_outbox", "agent_proposals"}
     assert all(row["relrowsecurity"] for row in rls_rows)
     with database.connect_postgres() as connection:
         public_table_grants = connection.execute(
@@ -76,7 +76,7 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "TRUNCATE agent_proposals, event_outbox, domain_events, extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6, 7]
+    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6, 7, 8]
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",
@@ -92,6 +92,16 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     assert storage.get_app(alice["id"], owner_id="alice")["title"] == "PostgreSQL tenant fixture"
     assert storage.get_app(alice["id"], owner_id="bob") is None
     assert [item["id"] for item in storage.list_apps("alice")] == [alice["id"]]
+
+    # Semantic embedding cache rows are private to their tenant even when
+    # the source text happens to produce the same content digest.
+    cache_key = "a" * 64
+    storage.set_cached_embedding("alice", cache_key, [0.1, 0.2, 0.3])
+    assert storage.get_cached_embedding("alice", cache_key) == [0.1, 0.2, 0.3]
+    assert storage.get_cached_embedding("bob", cache_key) is None
+    storage.set_cached_embedding("bob", cache_key, [0.9, 0.8, 0.7])
+    assert storage.get_cached_embedding("bob", cache_key) == [0.9, 0.8, 0.7]
+    assert storage.get_cached_embedding("alice", cache_key) == [0.1, 0.2, 0.3]
 
     updated = storage.update_app(
         alice["id"], document.model_copy(update={"title": "Alice v2"}), owner_id="alice"
