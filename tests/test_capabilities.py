@@ -68,3 +68,13 @@ def test_public_capabilities_expose_governed_polyglot_catalogue():
     assert catalogue["stage_counts"] == {"active": 7, "ci_pending": 2, "planned": 91}
     assert catalogue["subsystem_counts"] == {"integrated": 3, "planned": 97}
     assert len({entry["component"] for entry in catalogue["languages"]}) == 100
+
+
+def test_runner_selection_fails_closed_for_mixed_toolchain_families():
+    try:
+        capabilities.detect_runner_profile([
+            "Cargo.toml", "src/lib.rs", "foundry.toml", "src/Vault.sol"
+        ])
+        assert False, "A mixed Rust/Solidity project must not silently select one runner."
+    except ValueError as exc:
+        assert "multiple language toolchain families" in str(exc)
