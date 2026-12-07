@@ -7,6 +7,8 @@ supply Docker images, shell commands, imports, or arbitrary callbacks.
 from pathlib import Path
 import os
 
+from app import polyglot_registry
+
 RUNNER_PROFILES = {
     "default": {
         "image_env": "UNFOLD_BUILD_RUNNER_IMAGE",
@@ -239,4 +241,5 @@ def public_capabilities() -> dict:
             "extensions": "draft -> validate -> submit -> review -> publish -> install",
             "self_improvement": "source evidence -> proposal -> branch patch -> isolated tests and scans -> human approval -> staged release",
         },
+        "polyglot_catalogue": polyglot_registry.public_catalogue(),
     }
