@@ -13,5 +13,5 @@ async function runCryptoChecks(): Promise<void> {
 
 void runCryptoChecks().catch((error: unknown) => {
   console.error(error);
-  process.exitCode = 1;
+  throw error;
 });
