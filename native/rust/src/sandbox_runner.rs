@@ -892,6 +892,7 @@ fn wait_unix_child(
     }
 }
 
+#[cfg(target_os = "macos")]
 fn run_child_with_timeout(
     mut command: Command,
     limits: ResourceLimits,
@@ -1006,7 +1007,7 @@ fn run_windows(
 
     let acl_result = unsafe { update_appcontainer_workspace_acl(&workspace, app_sid, true) };
     let execution = match acl_result {
-        Ok(()) => unsafe { windows_create_process(&request, &workspace, app_sid, started, output_mode) },
+        Ok(()) => unsafe { windows_create_process(&request, &workspace, app_sid, started, output_mode, &cancellation) },
         Err(error) => Err(error),
     };
     let revoke_result = unsafe { update_appcontainer_workspace_acl(&workspace, app_sid, false) };
@@ -1113,6 +1114,7 @@ unsafe fn windows_create_process(
     app_sid: windows_sys::Win32::Security::PSID,
     started: Instant,
     output_mode: OutputMode,
+    cancellation: &AtomicBool,
 ) -> io::Result<SandboxExecResult> {
     use std::{
         os::windows::io::FromRawHandle,
