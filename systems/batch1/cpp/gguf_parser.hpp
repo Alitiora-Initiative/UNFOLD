@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <cstdint>
 #include <limits>
 #include <set>
@@ -106,11 +107,12 @@ inline QuantBlock block_layout(std::uint32_t type) {
     case 15: return {256, 292};
     case 16: return {256, 66};
     case 17: return {256, 74};
-    case 18: return {256, 82};
-    case 19: return {256, 98};
-    case 20: return {256, 50};
+    case 18: return {256, 98};
+    case 19: return {256, 50};
+    case 20: return {32, 18};
+    case 21: return {256, 110};
+    case 22: return {256, 82};
     case 23: return {256, 136};
-    case 29: return {32, 18};
     default: throw std::runtime_error("GGUF tensor quantization type is not in the reviewed decoder set");
     }
 }
@@ -123,7 +125,7 @@ inline std::uint64_t tensor_size(const Tensor &tensor) {
         elements *= dimension;
     }
     const auto block = block_layout(tensor.type);
-    if (elements % block.elements != 0)
+    if (tensor.dimensions.front() % block.elements != 0 || elements % block.elements != 0)
         throw std::runtime_error("GGUF tensor element count is not divisible by quantization block size");
     const auto blocks = elements / block.elements;
     if (blocks > std::numeric_limits<std::uint64_t>::max() / block.bytes)
