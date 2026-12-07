@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080a13">
+  <meta name="description" content="UNFL Terminal — UNFOLD's own isolated Ubuntu development terminal.">
+  <title>UNFL Terminal — UNFOLD</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+  <link rel="stylesheet" href="/static/terminal.css">
+</head>
+<body class="terminal-page">
+  <div class="terminal-shell">
+    <header class="terminal-topbar">
+      <a class="terminal-brand" href="/" aria-label="Back to UNFOLD">
+        <span class="terminal-brand-mark">U<span>·</span></span>
+        <span>UNFOLD</span>
+      </a>
+      <div class="terminal-title">
+        <span class="terminal-eyebrow">FIRST-PARTY DEVELOPMENT ENVIRONMENT</span>
+        <h1>UNFL <span>Terminal</span></h1>
+      </div>
+      <div class="terminal-actions">
+        <span class="terminal-state" id="terminal-state" data-state="stopped">NOT RUNNING</span>
+        <button class="terminal-start" id="terminal-start" type="button">Start Ubuntu</button>
+        <button class="terminal-stop" id="terminal-stop" type="button" disabled>Stop session</button>
+      </div>
+    </header>
+
+    <main class="terminal-main">
+      <div class="terminal-meta">
+        <div class="terminal-path"><span class="path-dot"></span><span>UNFL Terminal</span><span>/</span><strong>~/workspace</strong></div>
+        <span class="terminal-runtime-label">UBUNTU · ISOLATED CONTAINER · PERSISTENT WORKSPACE</span>
+      </div>
+      <section class="terminal-console" aria-label="UNFL Terminal console">
+        <div class="terminal-output" id="terminal-output"></div>
+      </section>
+      <div class="terminal-notice" id="terminal-notice" role="status" aria-live="polite">
+        <strong>Ready to start</strong>
+        <span>Build the UNFL Terminal image once with scripts/build_unfl_terminal_image.sh, then start your private Ubuntu workspace here.</span>
+      </div>
+      <section class="terminal-details">
+        <article>
+          <span class="detail-kicker">LANGUAGES INCLUDED</span>
+          <p>Python · TypeScript · Rust · Anchor · Solidity · C · C++ · C# · Go · Bash</p>
+        </article>
+        <article>
+          <span class="detail-kicker">ISOLATION</span>
+          <p>No network · Non-root user · Read-only system · Persistent project volume</p>
+        </article>
+        <article>
+          <span class="detail-kicker">IMPORTANT</span>
+          <p>This terminal runs in Ubuntu, not in your Windows/macOS host shell. It cannot access host files outside the mounted workspace.</p>
+        </article>
+      </section>
+      <footer class="terminal-footer">
+        <a href="/">← Back to UNFOLD workspace</a>
+        <span>UNFL TERMINAL · LOCAL EXECUTION</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+  <script src="/static/terminal.js" defer></script>
+</body>
+</html>
