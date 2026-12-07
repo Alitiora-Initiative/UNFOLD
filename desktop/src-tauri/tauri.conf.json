@@ -14,10 +14,10 @@
         "script-src": "'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0 https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js",
         "style-src": "'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css",
         "font-src": "'self' https://fonts.gstatic.com data:",
-        "img-src": "'self' asset: http://asset.localhost blob: data: https:",
-        "connect-src": "'self' ipc: http://ipc.localhost https://ipc.localhost https: wss:",
+        "img-src": "'self' asset: http://asset.localhost blob: data: https://*.supabase.co",
+        "connect-src": "'self' ipc: http://ipc.localhost https://ipc.localhost https://*.supabase.co wss://*.supabase.co",
         "media-src": "'self' blob: data:",
-        "frame-src": "'self' https:",
+        "frame-src": "'self' blob: data:",
         "object-src": "'none'",
         "base-uri": "'self'",
         "form-action": "'self'"
