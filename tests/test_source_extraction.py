@@ -96,5 +96,5 @@ def test_legacy_excel_and_macro_enabled_workbooks_are_not_claimed_as_xlsx():
 def test_uploaded_filename_is_normalized_before_provenance_storage():
     assert safe_source_filename("../../private/report.docx") == "report.docx"
     assert safe_source_filename(r"C:\\Users\\Alice\\source.xlsx") == "source.xlsx"
-    assert safe_source_filename("unsafe\\x00name.pdf") == "unsafex00name.pdf"
+    assert safe_source_filename("unsafe" + chr(0) + "name.pdf") == "unsafex00name.pdf"
     assert safe_source_filename("") == "source"
