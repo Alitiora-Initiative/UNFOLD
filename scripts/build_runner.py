@@ -129,6 +129,12 @@ def _detect_profile(root: Path) -> str:
     files = [path for path in root.rglob("*") if path.is_file()]
     names = {path.name.lower() for path in files}
     suffixes = {path.suffix.lower() for path in files}
+    if ".sol" in suffixes:
+        return "solidity"
+    if "cargo.toml" in names or "cargo.lock" in names or ".rs" in suffixes:
+        return "rust"
+    if suffixes.intersection({".ts", ".mts", ".cts"}):
+        return "typescript"
     if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
         return "dotnet"
     if "go.mod" in names or ".go" in suffixes:
@@ -138,7 +144,6 @@ def _detect_profile(root: Path) -> str:
     ):
         return "native"
     return "default"
-
 
 def _verify_default(work: Path) -> int:
     _check_manifest(work)
@@ -385,35 +390,6 @@ def _verify_dotnet(work: Path) -> int:
     return 0
 
 
-def verify(source: Path) -> int:
-    root = source.resolve(strict=True)
-    source_files = _safe_source(root)
-    work = Path(tempfile.gettempdir()) / "unfold-project"
-    if work.exists():
-        shutil.rmtree(work)
-    shutil.copytree(root, work)
-    profile = _detect_profile(work)
-    emit("UNFOLD runner profile: " + profile)
-    if profile == "native":
-        return _verify_native(work)
-    if profile == "dotnet":
-        return _verify_dotnet(work)
-    if profile == "go":
-        return _verify_go(work)
-    return _verify_default(work)
-
-
-if __name__ == "__main__":
-    try:
-        source_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/workspace")
-        raise SystemExit(verify(source_path))
-    except subprocess.TimeoutExpired:
-        emit("FAIL: a check exceeded its time limit.")
-        raise SystemExit(124)
-    except Exception as exc:
-        emit("FAIL: " + str(exc))
-        raise SystemExit(1)
-
 def _verify_typescript(work: Path) -> int:
     """Strictly type-check TypeScript projects using the pinned local compiler."""
     _check_manifest(work)
@@ -515,4 +491,39 @@ def _verify_solidity(work: Path) -> int:
     ], work, timeout=MAX_SECONDS_PER_CHECK)
     emit("PASS: Solidity contracts compiled and local Forge tests completed offline. No wallet or RPC was used.")
     return 0
+
+def verify(source: Path) -> int:
+    root = source.resolve(strict=True)
+    source_files = _safe_source(root)
+    work = Path(tempfile.gettempdir()) / "unfold-project"
+    if work.exists():
+        shutil.rmtree(work)
+    shutil.copytree(root, work)
+    profile = _detect_profile(work)
+    emit("UNFOLD runner profile: " + profile)
+    if profile == "solidity":
+        return _verify_solidity(work)
+    if profile == "rust":
+        return _verify_rust(work)
+    if profile == "typescript":
+        return _verify_typescript(work)
+    if profile == "native":
+        return _verify_native(work)
+    if profile == "dotnet":
+        return _verify_dotnet(work)
+    if profile == "go":
+        return _verify_go(work)
+    return _verify_default(work)
+
+
+if __name__ == "__main__":
+    try:
+        source_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/workspace")
+        raise SystemExit(verify(source_path))
+    except subprocess.TimeoutExpired:
+        emit("FAIL: a check exceeded its time limit.")
+        raise SystemExit(124)
+    except Exception as exc:
+        emit("FAIL: " + str(exc))
+        raise SystemExit(1)
 
