@@ -22,7 +22,7 @@ fn scanSourceFile(allocator: std.mem.Allocator, root: []const u8, relative: []co
             return error.SourceReadFailed;
         }
         const amount: usize = @intCast(count);
-        if (contents.items.len > MAX_SOURCE_BYTES -| amount) return error.SourceTooLarge;
+        if (amount > MAX_SOURCE_BYTES - contents.items.len) return error.SourceTooLarge;
         try contents.appendSlice(allocator, buffer[0..amount]);
     }
     const findings = try scanner.scanSecrets(allocator, contents.items);
