@@ -77,6 +77,18 @@ The JSON catalogue is the authoritative per-language map for the exact component
 assignment. This table describes integration families; it does not imply every language
 runs in one executable or shares a process.
 
+## Source materialization versus executable verification
+
+Code Studio's ProjectFile path allowlist accepts source-file extensions for all 100
+language families so those files can be generated, persisted in immutable versions and
+exported without pretending that a runner is present. This is a storage/materialization
+capability only. The isolated Build & Verify worker independently checks a narrower
+operator-reviewed suffix/profile allowlist. Unsupported or mixed-language source projects
+fail closed; they are not silently marked successful and their code is never executed by
+FastAPI. A language becomes executable only after its compiler, analyzer, pinned image,
+offline dependency policy, test fixture and sandbox checks are all provisioned.
+
+
 ## Merge duplicate concerns into common services
 
 The following responsibilities intentionally share contracts and durable state:
