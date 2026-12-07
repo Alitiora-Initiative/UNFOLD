@@ -57,3 +57,48 @@ def test_go_snapshot_stages_safely(tmp_path):
     assert (target / "go.mod").read_text(encoding="utf-8") == "module example.com/fixture\ngo 1.27\n"
     assert "package main" in (target / "main.go").read_text(encoding="utf-8")
     assert (target / "main_test.go").is_file()
+
+def test_rust_typescript_and_solidity_file_types_are_allowed():
+    for path in (
+        "src/lib.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "foundry.toml",
+        "src/CryptoHarness.sol",
+        "src/crypto.ts",
+        "tests/crypto.test.ts",
+    ):
+        ProjectFile(path=path, content="# fixture")
+
+
+def test_crypto_runner_profiles_are_selected_from_manifests():
+    from app.capabilities import detect_runner_profile
+
+    assert detect_runner_profile(["Cargo.toml", "src/lib.rs"]) == "rust"
+    assert detect_runner_profile(["tsconfig.json", "src/crypto.ts"]) == "typescript"
+    assert detect_runner_profile(["foundry.toml", "src/Counter.sol"]) == "solidity"
+    assert detect_runner_profile(["foundry.toml", "src/Counter.sol", "Cargo.toml"]) == "solidity"
+
+
+def test_crypto_snapshot_files_stage_safely(tmp_path):
+    snapshot = {
+        "name": "Crypto workspace",
+        "summary": "Rust, TypeScript and Solidity sample files",
+        "stack": "Crypto",
+        "files": [
+            {"path": "Cargo.toml", "content": '[package]\\nname = "crypto-fixture"\\nversion = "0.1.0"\\nedition = "2024"\\n'},
+            {"path": "Cargo.lock", "content": 'version = 4\\n'},
+            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\\n"},
+            {"path": "foundry.toml", "content": '[profile.default]\\nsolc_version = "0.8.39"\\n'},
+            {"path": "src/CryptoHarness.sol", "content": "pragma solidity 0.8.39;\\n"},
+            {"path": "src/crypto.ts", "content": 'export const ready: boolean = true;\\n'},
+        ],
+    }
+    target = tmp_path / "crypto-workspace"
+    target.mkdir()
+    _stage_snapshot(json.dumps(snapshot), target)
+    assert (target / "Cargo.lock").read_text(encoding="utf-8") == "version = 4\\n"
+    assert "pub fn ready" in (target / "src/lib.rs").read_text(encoding="utf-8")
+    assert "pragma solidity" in (target / "src/CryptoHarness.sol").read_text(encoding="utf-8")
+    assert "export const ready" in (target / "src/crypto.ts").read_text(encoding="utf-8")
+
