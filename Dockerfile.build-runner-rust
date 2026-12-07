@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TMPDIR=/build-tmp
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 ca-certificates \
+    && apt-get install -y --no-install-recommends python3 ca-certificates openssl libssl-dev \
     && rustup component add rustfmt clippy \
     && rm -rf /var/lib/apt/lists/*
 
