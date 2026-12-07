@@ -1,6 +1,6 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror
-INCLUDES = -I../include
+INCLUDES = -I.
 
 .PHONY: all test clean
 all: gguf-mmap-loader gguf-parser-test
