@@ -51,11 +51,11 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, u16> {
     let header_text = std::str::from_utf8(&raw[..header_end - 2]).map_err(|_| 400u16)?;
     let mut lines = header_text.split("\r\n");
     let mut request_line = lines.next().ok_or(400u16)?.split_whitespace();
-    let method = request_line.next().ok_or(400u16)?;
-    let target = request_line.next().ok_or(400u16)?;
+    let method = request_line.next().ok_or(400u16)?.to_string();
+    let target = request_line.next().ok_or(400u16)?.to_string();
     let version = request_line.next().ok_or(400u16)?;
     if request_line.next().is_some() || version != "HTTP/1.1"
-        || !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS")
+        || !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS")
         || !target.starts_with('/') || target.bytes().any(|byte| byte <= 0x20 || byte == 0x7f)
     { return Err(400); }
 
@@ -95,7 +95,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, u16> {
         raw.extend_from_slice(&buffer[..count]);
     }
     Ok(Request {
-        method: method.to_string(), target: target.to_string(), headers,
+        method, target, headers,
         body: raw[header_end..].to_vec(), bearer: bearer.ok_or(401u16)?,
     })
 }
@@ -229,7 +229,7 @@ pub fn run(
             if event_data != 1 { continue; }
             loop {
                 match listener.accept() {
-                    Ok((mut stream, _)) => {
+                    Ok((stream, _)) => {
                         let _ = stream.set_nodelay(true);
                         match sender.try_send(stream) {
                             Ok(()) => {}
