@@ -310,7 +310,7 @@ def finish_job(
             """
             SELECT contract_version, snapshot_digest, runner_profile, cancel_requested
             FROM build_jobs
-            WHERE id = ? AND worker_id = ? AND status = 'running'
+            WHERE id = ? AND worker_id = ? AND status = 'running' /*LOCK_ROW*/
             """,
             (job_id, worker_id),
         ).fetchone()
