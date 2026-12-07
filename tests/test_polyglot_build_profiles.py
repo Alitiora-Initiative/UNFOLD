@@ -107,12 +107,12 @@ def test_crypto_snapshot_files_stage_safely(tmp_path):
 
 def test_solidity_profile_rejects_foundry_paths_outside_workspace(tmp_path):
     (tmp_path / "foundry.toml").write_text(
-        '[profile.default]\\nsrc = "/tmp/unfold-outside"\\nsolc_version = "0.8.39"\\n',
+        '[profile.default]\nsrc = "/tmp/unfold-outside"\nsolc_version = "0.8.39"\n',
         encoding="utf-8",
     )
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "Vault.sol").write_text(
-        "pragma solidity 0.8.39;\\ncontract Vault {}\\n",
+        "pragma solidity 0.8.39;\ncontract Vault {}\n",
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="inside the project workspace"):
@@ -121,12 +121,12 @@ def test_solidity_profile_rejects_foundry_paths_outside_workspace(tmp_path):
 
 def test_solidity_profile_rejects_rpc_and_extra_foundry_sections(tmp_path):
     (tmp_path / "foundry.toml").write_text(
-        '[profile.default]\\nsolc_version = "0.8.39"\\n[rpc_endpoints]\\nmainnet = "https://invalid.example"\\n',
+        '[profile.default]\nsolc_version = "0.8.39"\n[rpc_endpoints]\nmainnet = "https://invalid.example"\n',
         encoding="utf-8",
     )
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "Vault.sol").write_text(
-        "pragma solidity 0.8.39;\\ncontract Vault {}\\n",
+        "pragma solidity 0.8.39;\ncontract Vault {}\n",
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="configuration section"):
