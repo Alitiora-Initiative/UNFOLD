@@ -40,7 +40,7 @@ fn validTokenByte(byte: u8, uppercase_only: bool) bool {
 }
 
 pub fn scanSecrets(allocator: std.mem.Allocator, input: []const u8) ![]Finding {
-    var findings: std.ArrayList(Finding) = .empty;
+    var findings: std.ArrayList(Finding) = .{};
     errdefer findings.deinit(allocator);
     var index: usize = 0;
     while (index < input.len) {
