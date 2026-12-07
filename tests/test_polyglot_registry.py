@@ -9,9 +9,9 @@ def test_polyglot_catalogue_contains_all_100_unique_components():
     assert len({entry["name"] for entry in entries}) == 100
     assert len({entry["component"] for entry in entries}) == 100
     assert public["stage_counts"] == {
-        "active": 7,
+        "active": 8,
         "ci_pending": 2,
-        "planned": 91,
+        "planned": 90,
     }
 
 
@@ -39,9 +39,9 @@ def test_active_and_ci_pending_entries_reference_known_runner_profiles():
 
 def test_subsystem_implementation_is_separate_from_toolchain_availability():
     public = polyglot_registry.public_catalogue()
-    assert public["subsystem_counts"] == {"integrated": 3, "planned": 97}
+    assert public["subsystem_counts"] == {"integrated": 4, "planned": 96}
     integrated = {
         item["id"] for item in public["languages"]
         if item["subsystem_status"] == "integrated"
     }
-    assert integrated == {"python", "sql-plpgsql", "bash"}
+    assert integrated == {"python", "sql-plpgsql", "bash", "zig"}
