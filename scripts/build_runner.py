@@ -170,6 +170,44 @@ def _reject_unverified_sources(work: Path) -> None:
         )
 
 
+def _detect_profile(root: Path) -> str:
+    """Choose one trusted toolchain; never let a forced profile hide mixed source."""
+    forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
+    allowed = {"auto", "default", "native", "dotnet", "go", "rust", "typescript", "solidity"}
+    if forced not in allowed:
+        raise ValueError("Unsupported runner profile configuration.")
+
+    files = [path for path in root.rglob("*") if path.is_file()]
+    names = {path.name.lower() for path in files}
+    suffixes = {path.suffix.lower() for path in files}
+    candidates = set()
+    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}) or names.intersection(
+        {"directory.build.props", "directory.build.targets"}
+    ):
+        candidates.add("dotnet")
+    if "foundry.toml" in names or ".sol" in suffixes:
+        candidates.add("solidity")
+    if names.intersection({"cargo.toml", "cargo.lock"}) or ".rs" in suffixes:
+        candidates.add("rust")
+    if "tsconfig.json" in names or ".ts" in suffixes:
+        candidates.add("typescript")
+    if names.intersection({"go.mod", "go.sum"}) or ".go" in suffixes:
+        candidates.add("go")
+    if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
+        {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
+    ):
+        candidates.add("native")
+    if len(candidates) > 1:
+        raise ValueError(
+            "This build snapshot contains multiple language toolchain families. "
+            "Run one isolated Build & Verify job per language family."
+        )
+    detected = next(iter(candidates), "default")
+    if forced != "auto" and forced != detected:
+        raise ValueError("The requested trusted runner profile does not match the source snapshot.")
+    return detected
+
+
 def _verify_default(work: Path) -> int:
     _check_manifest(work)
     unsupported = sorted(
