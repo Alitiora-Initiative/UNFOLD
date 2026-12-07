@@ -11,8 +11,8 @@ const MAX_SOURCE_BYTES: usize = 1_048_576;
 fn scanSourceFile(allocator: std.mem.Allocator, root: []const u8, relative: []const u8) !void {
     const fd = try path.openExistingWithin(allocator, root, relative);
     defer path.closeFile(fd);
-    var contents: std.ArrayList(u8) = .{};
-    defer contents.deinit(allocator);
+    var contents = std.ArrayList(u8).init(allocator);
+    defer contents.deinit();
     var buffer: [8192]u8 = undefined;
     while (true) {
         const count = read(fd, buffer[0..].ptr, buffer.len);
@@ -23,7 +23,7 @@ fn scanSourceFile(allocator: std.mem.Allocator, root: []const u8, relative: []co
         }
         const amount: usize = @intCast(count);
         if (amount > MAX_SOURCE_BYTES - contents.items.len) return error.SourceTooLarge;
-        try contents.appendSlice(allocator, buffer[0..amount]);
+        try contents.appendSlice( buffer[0..amount]);
     }
     const findings = try scanner.scanSecrets(allocator, contents.items);
     defer allocator.free(findings);
