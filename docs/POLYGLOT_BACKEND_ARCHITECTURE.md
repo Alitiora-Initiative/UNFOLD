@@ -175,8 +175,8 @@ while waiting for inference or a compiler process.
    owner-scoped end-to-end job before marking a profile production-ready.
 5. Apply database migrations only through the versioned migration runner. Backups,
    restore rehearsals and cross-tenant negative tests are release gates.
-6. Merge PR #7 only when its current head has green required CI checks. A passing Python
-   suite alone is insufficient when an isolated runner image failed.
+6. Merge the polyglot foundation only when the current PR head has green required CI
+   checks. A passing Python suite alone is insufficient when an isolated runner image failed.
 
 ## Current scope boundary
 
