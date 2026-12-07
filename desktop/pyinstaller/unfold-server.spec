@@ -3,7 +3,7 @@ import os
 from PyInstaller.utils.hooks import collect_submodules
 
 project_root = os.path.abspath(os.path.join(SPECPATH, "../.."))
-hidden = collect_submodules("app")
+hidden = collect_submodules("app") + ["app.capabilities"]
 # The app only embeds the MCP server. Do not scan the SDK-wide optional CLI,
 # which is a separate entry point and intentionally not a desktop dependency.
 hidden += collect_submodules("mcp.server")
