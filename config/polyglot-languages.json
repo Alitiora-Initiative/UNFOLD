@@ -394,7 +394,7 @@
       "tier": 3,
       "subsystem": "Code Studio analysis",
       "assignment": "Roslyn-style deep static analyzer and project-structure validator",
-      "component": "static_analyzer",
+      "component": "csharp_project_analyzer",
       "stage": "active",
       "runner_profile": "dotnet",
       "subsystem_status": "planned"
