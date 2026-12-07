@@ -14,4 +14,4 @@ cluster = "Localnet"
 wallet = "~/.config/solana/id.json"
 
 [scripts]
-test = "npm exec -- node --import tsx --test tests/unfl_identity.test.ts"
+test = "npm exec -- node --import tsx --test tests/unfl_identity.ts"
