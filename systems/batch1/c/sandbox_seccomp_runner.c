@@ -75,10 +75,7 @@ static int valid_executable(const char *path) {
     return 1;
 }
 static int validate_bootstrap_library(const char *rootfs) {
-    char path[PATH_MAX];
-    const int length = snprintf(path, sizeof(path), "%s/lib/libunfold-seccomp.so", rootfs);
-    if (length < 0 || (size_t)length >= sizeof(path)) return -1;
-    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    const int fd = unfold_open_rootfs_file(rootfs, "/lib/libunfold-seccomp.so");
     if (fd < 0) return -1;
     struct stat status;
     const int valid = fstat(fd, &status) == 0 && S_ISREG(status.st_mode)
