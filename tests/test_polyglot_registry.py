@@ -39,9 +39,9 @@ def test_active_and_ci_pending_entries_reference_known_runner_profiles():
 
 def test_subsystem_implementation_is_separate_from_toolchain_availability():
     public = polyglot_registry.public_catalogue()
-    assert public["subsystem_counts"] == {"integrated": 4, "planned": 96}
+    assert public["subsystem_counts"] == {"integrated": 3, "planned": 97}
     integrated = {
         item["id"] for item in public["languages"]
         if item["subsystem_status"] == "integrated"
     }
-    assert integrated == {"python", "sql-plpgsql", "bash", "zig"}
+    assert integrated == {"python", "sql-plpgsql", "bash"}
