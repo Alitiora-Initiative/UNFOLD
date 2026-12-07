@@ -16,6 +16,8 @@ def _port() -> int:
 
 def main() -> int:
     """Run the existing FastAPI product on loopback for the native shell."""
+    from app.desktop_security import validate_desktop_configuration
+    validate_desktop_configuration()
     os.environ["APP_ENV"] = "desktop"
     os.environ.setdefault("AUTH_REQUIRED", "false")
     os.environ.setdefault("UNFOLD_DESKTOP_MODE", "1")

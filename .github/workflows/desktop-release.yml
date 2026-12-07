@@ -51,6 +51,8 @@ jobs:
           fi
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
+      - name: Generate desktop app icon
+        run: python scripts/generate_desktop_icon.py
       - name: Build native installer
         shell: bash
         run: |

@@ -301,7 +301,7 @@ def _verify_go(work: Path) -> int:
     emit("Building Go packages with module downloads disabled...")
     _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
     main_file = work / "main.go"
-    if main_file.is_file() and re.search(r"(?m)^\\s*package\\s+main\\s*(?://.*)?$", main_file.read_text(encoding="utf-8")):
+    if main_file.is_file() and re.search(r"(?m)^\s*package\s+main\s*(?://.*)?$", main_file.read_text(encoding="utf-8")):
         binary = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-go-program"
         _run(["go", "build", "-mod=readonly", "-o", str(binary), "."], work)
         _run([str(binary)], work, timeout=MAX_PROGRAM_SECONDS)

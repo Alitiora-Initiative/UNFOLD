@@ -69,8 +69,20 @@ fn backend_path(app: &tauri::App) -> Result<std::path::PathBuf, String> {
     Ok(path)
 }
 
+fn launch_secret() -> Result<String, Box<dyn std::error::Error>> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
+    let mut output = String::with_capacity(64);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        write!(&mut output, "{byte:02x}")?;
+    }
+    Ok(output)
+}
+
 fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let port = free_loopback_port().map_err(std::io::Error::other)?;
+    let local_token = launch_secret()?;
     let executable = backend_path(app).map_err(std::io::Error::other)?;
     let data_dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
@@ -79,6 +91,7 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         .env("AUTH_REQUIRED", "false")
         .env("UNFOLD_DESKTOP_MODE", "1")
         .env("UNFOLD_DESKTOP_PORT", port.to_string())
+        .env("UNFOLD_LOCAL_AUTH_TOKEN", &local_token)
         .env("DATABASE_PATH", data_dir.join("unfold.sqlite3"))
         .env("PYTHONUNBUFFERED", "1")
         .stdin(Stdio::null())
@@ -92,7 +105,34 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
     loop {
         if service_ready(&address) {
             let endpoint = url::Url::parse(&format!("http://{address}/"))?;
+            let bootstrap = format!(
+                r#"(() => {{
+                    const secret = '{local_token}';
+                    const originalFetch = window.fetch.bind(window);
+                    Object.defineProperty(window, 'fetch', {{
+                        configurable: false,
+                        writable: false,
+                        value: (input, init = {{}}) => {{
+                            let target;
+                            try {{
+                                const source = input instanceof Request ? input.url : input;
+                                target = new URL(source, window.location.href);
+                            }} catch (_) {{
+                                return originalFetch(input, init);
+                            }}
+                            if (target.origin !== window.location.origin || !target.pathname.startsWith('/api/')) {{
+                                return originalFetch(input, init);
+                            }}
+                            const headers = new Headers(input instanceof Request ? input.headers : undefined);
+                            new Headers(init.headers || {{}}).forEach((value, key) => headers.set(key, value));
+                            headers.set('X-UNFOLD-Local-Token', secret);
+                            return originalFetch(input, {{ ...init, headers }});
+                        }}
+                    }});
+                }})();"#
+            );
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(endpoint))
+                .initialization_script(&bootstrap)
                 .title("UNFOLD")
                 .inner_size(1440.0, 920.0)
                 .min_inner_size(980.0, 680.0)

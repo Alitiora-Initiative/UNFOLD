@@ -47,3 +47,23 @@ process and terminates it on application exit. Remote MCP is not required.
 The first desktop build does not yet provide a PTY terminal, sandboxed arbitrary
 project execution, auto-updates, code signing or notarization. These are
 separate release gates, not assumed capabilities.
+
+
+## Phase 6 local API security
+
+The native host now creates a cryptographically random 256-bit credential for
+each launch. It passes the value to the local engine through the child-process
+environment and injects it into the webview as a non-writable property. The
+first-party API clients send it using X-UNFOLD-Local-Token. Desktop API
+requests are rejected unless the credential, exact loopback Host and optional
+Origin checks pass. Only the read-only /api/ready probe is exempt so the native
+host can wait for startup.
+
+This credential is ephemeral and is not an OS keychain replacement. It is kept inside a native fetch-wrapper closure and is not exposed as a window property. A compromised same-origin script could still invoke authenticated requests through that wrapper. Persistent credential storage,
+database encryption and native IPC hardening remain future release gates.
+
+
+The hosted MCP HTTP gateway is deliberately disabled when
+UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration
+will use a separately authenticated local bridge; it must not expose the hosted
+remote-agent transport on the loopback desktop service.

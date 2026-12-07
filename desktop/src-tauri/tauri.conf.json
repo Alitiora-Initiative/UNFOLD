@@ -3,10 +3,14 @@
   "productName": "UNFOLD",
   "version": "0.8.0",
   "identifier": "com.alitiora.unfold",
-  "build": { "frontendDist": "../../static" },
+  "build": {
+    "frontendDist": "../../static"
+  },
   "app": {
     "windows": [],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
@@ -14,6 +18,11 @@
     "category": "DeveloperTool",
     "shortDescription": "A modular software creation and engineering environment",
     "longDescription": "UNFOLD is a standalone software environment for creating, inspecting, testing and improving software projects.",
-    "resources": { "resources/unfold-server/*": "unfold-server/" }
+    "resources": {
+      "resources/unfold-server/*": "unfold-server/"
+    },
+    "icon": [
+      "icons/icon.png"
+    ]
   }
 }

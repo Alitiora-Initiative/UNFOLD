@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import agent_gateway, agent_proposals, auth, build_jobs, capabilities, database, db_migrations, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
+from app import agent_gateway, agent_proposals, auth, build_jobs, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
 from app.bootstrap.fault_traps import install_global_fault_handlers
 from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownStage
 from app.bootstrap.preflight import run_startup_preflight
@@ -74,6 +74,42 @@ app = FastAPI(
 _AGENT_MCP = agent_gateway.build_server()
 AGENT_MCP_SERVER = _AGENT_MCP[0] if _AGENT_MCP else None
 AGENT_MCP_ASGI = _AGENT_MCP[1] if _AGENT_MCP else None
+@app.middleware("http")
+async def desktop_local_api_guard(request: Request, call_next):
+    """Require the native host's launch-scoped secret for local desktop API calls."""
+    if desktop_security.desktop_mode_enabled() and request.url.path.startswith("/api/"):
+        # The native host uses this unauthenticated, read-only probe before it
+        # opens the webview. Every product API endpoint remains authenticated.
+        if request.url.path != "/api/ready":
+            try:
+                expected_port, expected_token = desktop_security.validate_desktop_configuration()
+            except RuntimeError:
+                from fastapi.responses import JSONResponse
+                return JSONResponse(
+                    {"detail": "The local desktop security boundary is not configured."},
+                    status_code=503,
+                    headers={"Cache-Control": "no-store"},
+                )
+            authorized = desktop_security.request_is_authorized(
+                host=request.headers.get("host"),
+                origin=request.headers.get("origin"),
+                token=request.headers.get("x-unfold-local-token"),
+                expected_port=expected_port,
+                expected_token=expected_token,
+            )
+            if not authorized:
+                from fastapi.responses import JSONResponse
+                return JSONResponse(
+                    {"detail": "This local API request was not authorized by the UNFOLD desktop host."},
+                    status_code=403,
+                    headers={"Cache-Control": "no-store"},
+                )
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def security_headers(request, call_next):
     response = await call_next(request)

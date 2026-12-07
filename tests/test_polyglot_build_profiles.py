@@ -44,8 +44,8 @@ def test_go_snapshot_stages_safely(tmp_path):
         "summary": "Go source staging",
         "stack": "Go",
         "files": [
-            {"path": "go.mod", "content": "module example.com/fixture\\ngo 1.27\\n"},
-            {"path": "main.go", "content": "package main\\nfunc main() {}\\n"},
+            {"path": "go.mod", "content": "module example.com/fixture\ngo 1.27\n"},
+            {"path": "main.go", "content": "package main\nfunc main() {}\n"},
             {"path": "main_test.go", "content": 'package main\nimport "testing"\nfunc TestOK(t *testing.T) {}\n'},
         ],
     }
@@ -54,3 +54,6 @@ def test_go_snapshot_stages_safely(tmp_path):
     _stage_snapshot(json.dumps(snapshot), target)
     assert (target / "go.mod").is_file()
     assert (target / "main.go").is_file()
+    assert (target / "go.mod").read_text(encoding="utf-8") == "module example.com/fixture\ngo 1.27\n"
+    assert "package main" in (target / "main.go").read_text(encoding="utf-8")
+    assert (target / "main_test.go").is_file()
