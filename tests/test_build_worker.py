@@ -77,3 +77,51 @@ def test_docker_command_refuses_unregistered_runner_profiles(tmp_path):
         _docker_run_command(
             "/usr/bin/docker", "unfold-build-test", tmp_path, "approved-runner:1", "untrusted"
         )
+
+
+def _valid_build_job_for_contract(source_paths=("main.py",)):
+    import hashlib
+    import json
+    snapshot = {
+        "name": "Queue contract",
+        "summary": "Source snapshot for contract validation.",
+        "stack": "Python",
+        "files": [{"path": path, "content": "pass"} for path in source_paths],
+    }
+    serialized = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+    from app import capabilities
+    profile = capabilities.detect_runner_profile(source_paths)
+    return {
+        "id": "job-1",
+        "contract_version": 1,
+        "source_json": serialized,
+        "snapshot_digest": hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
+        "runner_profile": profile,
+    }
+
+
+def test_worker_rejects_tampered_snapshot_digest_before_docker(tmp_path):
+    from app.build_worker import _verify_build_snapshot
+
+    job = _valid_build_job_for_contract()
+    job["snapshot_digest"] = "0" * 64
+    with pytest.raises(ValueError, match="snapshot digest"):
+        _verify_build_snapshot(job)
+
+
+def test_worker_rejects_queue_runner_profile_drift(tmp_path):
+    from app.build_worker import _verify_build_snapshot
+
+    job = _valid_build_job_for_contract(("Cargo.toml", "src/lib.rs"))
+    job["runner_profile"] = "solidity"
+    with pytest.raises(ValueError, match="runner profile"):
+        _verify_build_snapshot(job)
+
+
+def test_worker_rejects_unsupported_build_contract_version():
+    from app.build_worker import _verify_build_snapshot
+
+    job = _valid_build_job_for_contract()
+    job["contract_version"] = 2
+    with pytest.raises(ValueError, match="contract version"):
+        _verify_build_snapshot(job)
