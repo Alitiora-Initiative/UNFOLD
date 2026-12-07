@@ -68,7 +68,7 @@ def test_public_capabilities_expose_governed_polyglot_catalogue():
     public = capabilities.public_capabilities()
     catalogue = public["polyglot_catalogue"]
     assert catalogue["total_languages"] == 100
-    assert catalogue["stage_counts"] == {"active": 8, "ci_pending": 2, "planned": 90}
+    assert catalogue["stage_counts"] == {"active": 7, "ci_pending": 3, "planned": 90}
     assert catalogue["subsystem_counts"] == {"integrated": 4, "planned": 96}
     assert len({entry["component"] for entry in catalogue["languages"]}) == 100
 
