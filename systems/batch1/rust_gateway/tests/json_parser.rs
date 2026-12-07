@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use super::{Json, parse};
+    use unfold_rust_gateway::json::{parse, Json};
 
     #[test]
     fn parses_nested_audience_and_unicode() {
