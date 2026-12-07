@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.20)
+project(unfold_gguf_loader LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(unfold_gguf STATIC gguf.cpp)
+target_compile_options(unfold_gguf PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
+target_include_directories(unfold_gguf PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_executable(unfold-gguf-inspect main.cpp)
+target_link_libraries(unfold-gguf-inspect PRIVATE unfold_gguf)
+target_compile_options(unfold-gguf-inspect PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(gguf-selftest gguf_selftest.cpp)
+    target_link_libraries(gguf-selftest PRIVATE unfold_gguf)
+    target_compile_options(gguf-selftest PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME gguf-v3-parser COMMAND gguf-selftest)
+endif()
