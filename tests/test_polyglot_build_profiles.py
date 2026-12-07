@@ -4,7 +4,7 @@ import pytest
 from pathlib import Path
 
 from app.build_worker import _stage_snapshot
-from scripts.build_runner import _verify_rust, _verify_solidity
+from scripts.build_runner import _verify_default, _verify_rust, _verify_solidity
 from app.project_schema import ProjectFile
 
 
@@ -160,3 +160,10 @@ def test_rust_crypto_profile_rejects_unpinned_or_unknown_crates(tmp_path):
     )
     with pytest.raises(ValueError, match="exactly 0.11.3"):
         _verify_rust(tmp_path)
+
+
+@pytest.mark.parametrize("filename", ["schema.sql", "pipeline.yaml", "pipeline.yml"])
+def test_default_profile_fails_closed_for_unverified_source_formats(tmp_path, filename):
+    (tmp_path / filename).write_text("not validated by a registered analyzer", encoding="utf-8")
+    with pytest.raises(ValueError, match="No reviewed Build & Verify analyzer"):
+        _verify_default(tmp_path)
