@@ -24,5 +24,6 @@ build Dockerfile.build-runner-go unfold-build-runner-go:1
 build Dockerfile.build-runner-rust unfold-build-runner-rust:1
 build Dockerfile.build-runner-typescript unfold-build-runner-typescript:1
 build Dockerfile.build-runner-solidity unfold-build-runner-solidity:1
+build Dockerfile.build-runner-zig unfold-build-runner-zig:1
 
 echo "All UNFOLD Build & Verify runner images were built."
