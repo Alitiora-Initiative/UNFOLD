@@ -19,6 +19,9 @@ def _response_schema() -> dict:
     """Return only model-authored fields; provenance belongs to the trusted API."""
     schema = AppDocument.model_json_schema()
     schema.get("properties", {}).pop("source_provenance", None)
+    definitions = schema.get("$defs", {})
+    definitions.pop("SourceProvenance", None)
+    definitions.pop("SourceSegment", None)
     return schema
 
 
