@@ -37,9 +37,17 @@ class ExtractionResult:
     provenance: dict
 
 
+def safe_source_filename(filename: str) -> str:
+    """Reduce client-supplied upload metadata to a safe display filename."""
+    candidate = (filename or "source").replace("\\", "/")
+    basename = Path(candidate).name
+    cleaned = "".join(char for char in basename if ord(char) >= 32 and ord(char) != 127)
+    return cleaned[:180] or "source"
+
+
 def _base_provenance(filename: str, source_type: str, content: bytes) -> dict:
     return {
-        "filename": Path(filename or "source").name[:180],
+        "filename": safe_source_filename(filename),
         "source_type": source_type,
         "sha256": hashlib.sha256(content).hexdigest(),
         "byte_length": len(content),
