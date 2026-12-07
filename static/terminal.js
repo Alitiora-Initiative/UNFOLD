@@ -123,6 +123,14 @@
         updateState("stopped");
         showNotice("Shell exited", "The Ubuntu shell session has closed. Start a new session to continue.", "ready");
       });
+      await listen("unfl-terminal-output-limit", (event) => {
+        updateState("stopped");
+        showNotice(
+          "Terminal output limit reached",
+          "This session exceeded the 16 MiB output limit and was stopped to protect the desktop app. Your workspace files remain available.",
+          "error",
+        );
+      });
     }
 
     if (typeof ResizeObserver !== "undefined") {
