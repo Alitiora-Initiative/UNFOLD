@@ -78,7 +78,7 @@ fn require_terminal_image() -> Result<(), String> {
 
     if !docker.success() {
         return Err(
-            "The UNFL Terminal Ubuntu image is not installed. Build it with scripts/build_unfl_terminal_image.sh from the UNFOLD project folder.".to_string(),
+            "The UNFL Terminal Ubuntu image is not installed. Build it with bash scripts/build_unfl_terminal_image.sh (Linux/macOS) or scripts/build_unfl_terminal_image.ps1 (Windows PowerShell) from the UNFOLD project folder.".to_string(),
         );
     }
     Ok(())
