@@ -90,10 +90,10 @@ impl JwtVerifier {
         {
             return Err(JwtVerifyError::Malformed);
         }
-        if let Json::Object(fields) = &header {
-            if fields.keys().any(|key| key != "alg" && key != "typ") {
-                return Err(JwtVerifyError::Malformed);
-            }
+        if let Json::Object(fields) = &header
+            && fields.keys().any(|key| key != "alg" && key != "typ")
+        {
+            return Err(JwtVerifyError::Malformed);
         }
         let signing_input = format!("{header_part}.{payload_part}");
         verify_signature(algorithm, signing_input.as_bytes(), &signature, &self.public_key_pem)
