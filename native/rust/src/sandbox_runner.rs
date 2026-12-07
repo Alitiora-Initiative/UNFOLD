@@ -343,6 +343,7 @@ fn run_linux(
     unsafe {
         command.pre_exec(move || {
             libc::close(release_write);
+            close_inherited_fds(release_read)?;
             if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
             let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
@@ -501,6 +502,48 @@ fn validate_rootfs(rootfs: &Path, workspace: &Path, executable: &Path) -> io::Re
 }
 
 #[cfg(target_os = "linux")]
+fn close_inherited_fds(keep_fd: libc::c_int) -> io::Result<()> {
+    if keep_fd < 3 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox release pipe descriptor is invalid"));
+    }
+    let first_result = if keep_fd > 3 {
+        unsafe { libc::syscall(libc::SYS_close_range, 3u32, (keep_fd - 1) as u32, 0u32) }
+    } else {
+        0
+    };
+    let second_result = unsafe {
+        libc::syscall(libc::SYS_close_range, (keep_fd + 1) as u32, u32::MAX, 0u32)
+    };
+    if first_result == 0 && second_result == 0 {
+        return Ok(());
+    }
+    let first_error = if first_result != 0 { io::Error::last_os_error() } else { io::Error::from_raw_os_error(0) };
+    let second_error = if second_result != 0 { io::Error::last_os_error() } else { io::Error::from_raw_os_error(0) };
+    let unsupported = first_error.raw_os_error() == Some(libc::ENOSYS)
+        || first_error.raw_os_error() == Some(libc::EINVAL)
+        || second_error.raw_os_error() == Some(libc::ENOSYS)
+        || second_error.raw_os_error() == Some(libc::EINVAL);
+    if (first_result != 0 && !unsupported) || (second_result != 0 && !unsupported) {
+        return Err(if first_result != 0 { first_error } else { second_error });
+    }
+    let mut descriptor_limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut descriptor_limit) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let maximum = if descriptor_limit.rlim_cur == libc::RLIM_INFINITY {
+        1_048_576u64
+    } else {
+        (descriptor_limit.rlim_cur as u64).min(1_048_576)
+    };
+    for descriptor in 3..maximum {
+        if descriptor as libc::c_int != keep_fd {
+            unsafe { libc::close(descriptor as libc::c_int); }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn setup_linux_rootfs(rootfs: &Path, workspace: &Path) -> io::Result<()> {
     use std::ffi::CString;
     fn path_string(path: &Path) -> io::Result<CString> {
@@ -556,6 +599,9 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     if unsafe { libc::mount(std::ptr::null(), sandbox_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC) as libc::c_ulong, sandbox_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::chdir(root.as_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
     if unsafe { libc::syscall(libc::SYS_pivot_root, root.as_ptr(), old_root.as_ptr()) } != 0 {
