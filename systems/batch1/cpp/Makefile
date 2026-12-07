@@ -1,18 +1,21 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror
 INCLUDES = -I.
+BINDIR ?= $(if $(TMPDIR),$(TMPDIR),/tmp)
 
 .PHONY: all test clean
-all: gguf-mmap-loader gguf-parser-test
+all: $(BINDIR)/gguf-mmap-loader $(BINDIR)/gguf-parser-test
 
-gguf-mmap-loader: gguf_mmap_loader.cpp gguf_parser.hpp
+$(BINDIR)/gguf-mmap-loader: gguf_mmap_loader.cpp gguf_parser.hpp
+	mkdir -p $(BINDIR)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) gguf_mmap_loader.cpp -o $@
 
-gguf-parser-test: gguf_parser_test.cpp gguf_parser.hpp ../include/unfold_ipc.h
+$(BINDIR)/gguf-parser-test: gguf_parser_test.cpp gguf_parser.hpp unfold_ipc.h
+	mkdir -p $(BINDIR)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) gguf_parser_test.cpp -o $@
 
 test: all
-	./gguf-parser-test
+	$(BINDIR)/gguf-parser-test
 
 clean:
-	rm -f gguf-mmap-loader gguf-parser-test
+	rm -f $(BINDIR)/gguf-mmap-loader $(BINDIR)/gguf-parser-test
