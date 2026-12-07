@@ -1,32 +1,31 @@
-# Pinned Foundry and Solidity compiler toolchain on Ubuntu 24.04 LTS.
-# SHA-256 is verified for both upstream release archives before installation.
+# Pinned Solidity compiler + Foundry tools; execution remains network-isolated.
+FROM ghcr.io/argotorg/solc:0.8.39 AS solc
+
 FROM ubuntu:24.04
+ARG FOUNDRY_VERSION=v1.10.1
+ARG FOUNDRY_LINUX_AMD64_SHA256=577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    HOME=/sandbox-tmp \
-    TMPDIR=/build-tmp \
     FOUNDRY_OFFLINE=true \
-    FOUNDRY_DISABLE_NIGHTLY_WARNING=1 \
-    XDG_CACHE_HOME=/build-tmp/cache
+    HOME=/sandbox-tmp \
+    TMPDIR=/build-tmp
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git python3 tar \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl --fail --location --retry 5 \
-       https://github.com/foundry-rs/foundry/releases/download/v1.10.1/foundry_v1.10.1_linux_amd64.tar.gz \
+    && apt-get install -y --no-install-recommends python3 ca-certificates curl libssl3 libgcc-s1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=solc /usr/bin/solc /usr/local/bin/solc
+RUN chmod 0555 /usr/local/bin/solc \
+    && curl --fail --location --proto '=https' --tlsv1.2 \
+       "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz" \
        --output /tmp/foundry.tar.gz \
-    && echo "577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc  /tmp/foundry.tar.gz" | sha256sum --check - \
-    && tar -xzf /tmp/foundry.tar.gz -C /usr/local/bin \
-    && curl --fail --location --retry 5 \
-       https://github.com/argotorg/solidity/releases/download/v0.8.39/solc-static-linux \
-       --output /usr/local/bin/solc \
-    && echo "b8b0642d46838575d3177628b685564b52f51f2aee546cb4dce781951d23c666  /usr/local/bin/solc" | sha256sum --check - \
-    && chmod 0755 /usr/local/bin/solc \
-    && forge --version \
-    && solc --version | grep -F "0.8.39" \
-    && rm -f /tmp/foundry.tar.gz
+    && echo "${FOUNDRY_LINUX_AMD64_SHA256}  /tmp/foundry.tar.gz" | sha256sum --check --status \
+    && tar -xzf /tmp/foundry.tar.gz -C /usr/local/bin forge cast anvil chisel \
+    && rm -f /tmp/foundry.tar.gz \
+    && solc --version \
+    && forge --version
 
 WORKDIR /workspace
 COPY scripts/build_runner.py /opt/unfold-runner.py
