@@ -19,7 +19,7 @@ RUN apt-get update \
 COPY --from=solc /usr/bin/solc /usr/local/bin/solc
 RUN chmod 0555 /usr/local/bin/solc \
     && curl --fail --location --proto '=https' --tlsv1.2 \
-       "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION#v}_linux_amd64.tar.gz" \
+       "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz" \
        --output /tmp/foundry.tar.gz \
     && echo "${FOUNDRY_LINUX_AMD64_SHA256}  /tmp/foundry.tar.gz" | sha256sum --check --status \
     && tar -xzf /tmp/foundry.tar.gz -C /usr/local/bin forge cast anvil chisel \
