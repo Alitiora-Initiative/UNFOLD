@@ -80,7 +80,8 @@ def test_crypto_runner_profiles_are_selected_from_manifests():
     assert detect_runner_profile(["Cargo.toml", "src/lib.rs"]) == "rust"
     assert detect_runner_profile(["tsconfig.json", "src/crypto.ts"]) == "typescript"
     assert detect_runner_profile(["foundry.toml", "src/Counter.sol"]) == "solidity"
-    assert detect_runner_profile(["foundry.toml", "src/Counter.sol", "Cargo.toml"]) == "solidity"
+    with pytest.raises(ValueError, match="multiple language toolchain families"):
+        detect_runner_profile(["foundry.toml", "src/Counter.sol", "Cargo.toml"])
 
 
 def test_crypto_snapshot_files_stage_safely(tmp_path):
