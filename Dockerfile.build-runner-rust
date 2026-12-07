@@ -21,7 +21,8 @@ RUN cargo generate-lockfile \
     && cargo vendor /opt/unfold-rust-vendor > /tmp/unfold-cargo-config.toml \
     && mkdir -p /opt/unfold-cargo-home \
     && cp /tmp/unfold-cargo-config.toml /opt/unfold-cargo-home/config.toml \
-    && cp -a /usr/local/cargo/registry/index /opt/unfold-cargo-home/registry-index \
+    && mkdir -p /opt/unfold-cargo-home/registry \
+    && cp -a /usr/local/cargo/registry/index /opt/unfold-cargo-home/registry/ \
     && CARGO_HOME=/opt/unfold-cargo-home CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=/tmp/rust-template-target cargo test --locked --offline
 
 ENV CARGO_NET_OFFLINE=true
