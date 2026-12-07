@@ -171,7 +171,6 @@ def _reject_unverified_sources(work: Path) -> None:
 
 def _verify_default(work: Path) -> int:
     _check_manifest(work)
-    _reject_unverified_sources(work)
     checked = 0
 
     unsupported = sorted(
@@ -626,6 +625,7 @@ def verify(source: Path) -> int:
     if work.exists():
         shutil.rmtree(work)
     shutil.copytree(root, work)
+    _reject_unverified_sources(work)
     profile = _detect_profile(work)
     emit("UNFOLD runner profile: " + profile)
     if profile == "native":
