@@ -42,3 +42,17 @@ def test_postgres_statement_splitter_supports_named_and_empty_dollar_tags():
     assert len(statements) == 2
     assert "PERFORM 1; PERFORM 2;" in statements[0]
     assert "PERFORM 3;" in statements[1]
+
+
+def test_postgres_statement_splitter_rejects_unterminated_lexical_regions():
+    import pytest
+
+    malformed_scripts = [
+        "SELECT 'unterminated",
+        'SELECT "unterminated',
+        "/* unterminated block comment",
+        "DO $body$ BEGIN PERFORM 1;",
+    ]
+    for script in malformed_scripts:
+        with pytest.raises(ValueError, match="unterminated"):
+            split_sql_statements(script)
