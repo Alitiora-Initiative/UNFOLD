@@ -183,23 +183,30 @@ EXTENSION_KINDS = {
 
 
 def detect_runner_profile(source_paths: list[str]) -> str:
+    """Select exactly one trusted toolchain family; mixed projects fail closed."""
     names = {Path(value).name.lower() for value in source_paths}
     suffixes = {Path(value).suffix.lower() for value in source_paths}
+    candidates = set()
     if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
-        return "dotnet"
+        candidates.add("dotnet")
     if "foundry.toml" in names or ".sol" in suffixes:
-        return "solidity"
+        candidates.add("solidity")
     if "cargo.toml" in names or ".rs" in suffixes:
-        return "rust"
+        candidates.add("rust")
     if "tsconfig.json" in names or ".ts" in suffixes:
-        return "typescript"
+        candidates.add("typescript")
     if "go.mod" in names or ".go" in suffixes:
-        return "go"
+        candidates.add("go")
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
         {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
     ):
-        return "native"
-    return "default"
+        candidates.add("native")
+    if len(candidates) > 1:
+        raise ValueError(
+            "This build request contains multiple language toolchain families. "
+            "Submit each language component as a separate Build & Verify job."
+        )
+    return next(iter(candidates), "default")
 
 
 def runner_image(profile: str) -> str:
