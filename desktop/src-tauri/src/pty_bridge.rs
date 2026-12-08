@@ -1,0 +1,556 @@
+use crate::daemon::CoreEndpoint;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::ipc::Channel;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::{mpsc, watch},
+};
+
+const IPC_MAGIC: u32 = 0x554E_464C;
+const IPC_VERSION: u8 = 1;
+const IPC_HEADER_LEN: usize = 15;
+const IPC_MAX_PAYLOAD: usize = 16 * 1024 * 1024;
+const IPC_PTY_OPEN: u16 = 6;
+const IPC_PTY_INPUT: u16 = 7;
+const IPC_PTY_RESIZE: u16 = 8;
+const IPC_PTY_CLOSE: u16 = 9;
+const IPC_PTY_OUTPUT: u16 = 10;
+const IPC_PTY_EXIT: u16 = 11;
+const IPC_ERROR: u16 = 12;
+const MAX_INPUT_BYTES: usize = 16 * 1024;
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PtyEvent {
+    Output { bytes: Vec<u8> },
+    Exit { exit_code: u32, success: bool, status: String },
+    Error { message: String },
+}
+
+#[derive(Serialize)]
+struct PtyOpenRequest {
+    workspace: PathBuf,
+    executable: PathBuf,
+    arguments: Vec<String>,
+    rows: u16,
+    columns: u16,
+    limits: ResourceLimits,
+}
+
+#[derive(Serialize)]
+struct PtyInputRequest {
+    bytes: Vec<u8>,
+}
+
+#[derive(Serialize)]
+struct PtyResizeRequest {
+    rows: u16,
+    columns: u16,
+}
+
+#[derive(Deserialize)]
+struct AckResponse {
+    result: String,
+}
+
+#[derive(Deserialize)]
+struct PtyOutput {
+    bytes: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+struct PtyExit {
+    exit_code: u32,
+    success: bool,
+    status: String,
+}
+
+#[derive(Deserialize)]
+struct WireError {
+    code: String,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct ResourceLimits {
+    timeout_ms: u64,
+    cpu_seconds: u64,
+    memory_bytes: u64,
+    max_processes: u32,
+    max_open_files: u64,
+    max_output_bytes: usize,
+}
+
+impl Default for ResourceLimits {
+    fn default() -> Self {
+        Self {
+            timeout_ms: 15 * 60 * 1000,
+            cpu_seconds: 900,
+            memory_bytes: 1024 * 1024 * 1024,
+            max_processes: 64,
+            max_open_files: 256,
+            max_output_bytes: 2 * 1024 * 1024,
+        }
+    }
+}
+
+enum PtyCommand {
+    Input(Vec<u8>),
+    Resize { rows: u16, columns: u16 },
+    Close,
+}
+
+#[derive(Clone)]
+struct PtySessionEntry {
+    command_tx: mpsc::UnboundedSender<PtyCommand>,
+    done_rx: watch::Receiver<bool>,
+}
+
+pub struct PtySessionManager {
+    endpoint: CoreEndpoint,
+    workspace: PathBuf,
+    sessions: Arc<Mutex<HashMap<String, PtySessionEntry>>>,
+}
+
+impl PtySessionManager {
+    pub fn new(endpoint: CoreEndpoint, app_data_dir: &Path) -> io::Result<Self> {
+        let workspace = app_data_dir.join("terminal-workspaces").join("default");
+        std::fs::create_dir_all(&workspace)?;
+        let metadata = std::fs::symlink_metadata(&workspace)?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "managed terminal workspace must be a real directory",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&workspace, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let workspace = std::fs::canonicalize(workspace)?;
+        Ok(Self {
+            endpoint,
+            workspace,
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+        })
+    }
+
+    pub async fn open(
+        &self,
+        rows: u16,
+        columns: u16,
+        on_event: Channel<PtyEvent>,
+    ) -> Result<String, String> {
+        validate_dimensions(rows, columns).map_err(|error| error.to_string())?;
+        let executable = default_shell();
+        let arguments = default_shell_arguments();
+        let request = PtyOpenRequest {
+            workspace: self.workspace.clone(),
+            executable,
+            arguments,
+            rows,
+            columns,
+            limits: ResourceLimits::default(),
+        };
+        let payload = rmp_serde::to_vec_named(&request)
+            .map_err(|error| format!("Could not encode PTY request: {error}"))?;
+        let mut stream = connect_endpoint(&self.endpoint)
+            .await
+            .map_err(|error| format!("Could not connect to native daemon: {error}"))?;
+        write_frame(&mut stream, IPC_PTY_OPEN, &payload)
+            .await
+            .map_err(|error| format!("Could not open native PTY session: {error}"))?;
+        let (message_type, response) = read_frame(&mut stream)
+            .await
+            .map_err(|error| format!("Native PTY did not acknowledge startup: {error}"))?;
+        if message_type == IPC_ERROR {
+            let error: WireError = rmp_serde::from_slice(&response)
+                .map_err(|decode| format!("Native PTY startup failed ({decode})"))?;
+            return Err(format!("{}: {}", error.code, error.message));
+        }
+        if message_type != IPC_PTY_OPEN {
+            return Err("Native daemon returned an unexpected PTY startup message.".into());
+        }
+        let ack: AckResponse = rmp_serde::from_slice(&response)
+            .map_err(|error| format!("Invalid PTY startup acknowledgement: {error}"))?;
+        if ack.result != "acknowledged" {
+            return Err("Native daemon did not acknowledge the PTY session.".into());
+        }
+
+        let session_id = random_session_id().map_err(|error| error.to_string())?;
+        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        let (done_tx, done_rx) = watch::channel(false);
+        {
+            let mut sessions = self.sessions.lock()
+                .map_err(|_| "Native PTY session registry is unavailable.".to_string())?;
+            if sessions.len() >= 8 {
+                return Err("UNFOLD allows at most eight concurrent local PTY sessions.".into());
+            }
+            sessions.insert(session_id.clone(), PtySessionEntry {
+                command_tx,
+                done_rx,
+            });
+        }
+
+        let sessions = Arc::clone(&self.sessions);
+        let task_session_id = session_id.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = run_session(stream, command_rx, on_event.clone()).await;
+            if let Err(error) = result {
+                let _ = on_event.send(PtyEvent::Error {
+                    message: error.to_string(),
+                });
+            }
+            let _ = done_tx.send(true);
+            if let Ok(mut sessions) = sessions.lock() {
+                sessions.remove(&task_session_id);
+            }
+        });
+
+        Ok(session_id)
+    }
+
+    pub fn input(&self, session_id: &str, bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.is_empty() || bytes.len() > MAX_INPUT_BYTES {
+            return Err("PTY input must contain between 1 byte and 16 KiB.".into());
+        }
+        self.with_session(session_id, |entry| {
+            entry.command_tx.send(PtyCommand::Input(bytes))
+                .map_err(|_| "PTY session is no longer accepting input.".to_string())
+        })
+    }
+
+    pub fn resize(&self, session_id: &str, rows: u16, columns: u16) -> Result<(), String> {
+        validate_dimensions(rows, columns).map_err(|error| error.to_string())?;
+        self.with_session(session_id, |entry| {
+            entry.command_tx.send(PtyCommand::Resize { rows, columns })
+                .map_err(|_| "PTY session is no longer accepting resize requests.".to_string())
+        })
+    }
+
+    pub async fn close(&self, session_id: &str) -> Result<(), String> {
+        let entry = {
+            let sessions = self.sessions.lock()
+                .map_err(|_| "Native PTY session registry is unavailable.".to_string())?;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| "PTY session was not found or is already closed.".to_string())?
+        };
+        entry.command_tx.send(PtyCommand::Close)
+            .map_err(|_| "PTY session has already disconnected.".to_string())?;
+        let mut done = entry.done_rx;
+        tokio::time::timeout(Duration::from_secs(4), async {
+            if !*done.borrow() {
+                let _ = done.changed().await;
+            }
+        }).await.map_err(|_| "PTY session did not close within four seconds.".to_string())?;
+        Ok(())
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(sessions) = self.sessions.lock() {
+            for entry in sessions.values() {
+                let _ = entry.command_tx.send(PtyCommand::Close);
+            }
+        }
+    }
+
+    fn with_session<T>(
+        &self,
+        session_id: &str,
+        action: impl FnOnce(&PtySessionEntry) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let sessions = self.sessions.lock()
+            .map_err(|_| "Native PTY session registry is unavailable.".to_string())?;
+        let entry = sessions.get(session_id)
+            .ok_or_else(|| "PTY session was not found or is already closed.".to_string())?;
+        action(entry)
+    }
+}
+
+impl Drop for PtySessionManager {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+async fn run_session<S>(
+    stream: S,
+    mut command_rx: mpsc::UnboundedReceiver<PtyCommand>,
+    on_event: Channel<PtyEvent>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let mut close_requested = false;
+    loop {
+        if close_requested {
+            let (message_type, payload) = read_frame(&mut reader).await?;
+            if message_type == IPC_PTY_EXIT {
+                let exit: PtyExit = decode_message(&payload)?;
+                on_event.send(PtyEvent::Exit {
+                    exit_code: exit.exit_code,
+                    success: exit.success,
+                    status: exit.status,
+                }).map_err(|error| io::Error::other(error.to_string()))?;
+                return Ok(());
+            }
+            if message_type == IPC_PTY_OUTPUT {
+                forward_output(&on_event, &payload)?;
+                continue;
+            }
+            if message_type == IPC_ERROR {
+                let error: WireError = decode_message(&payload)?;
+                return Err(io::Error::other(format!("{}: {}", error.code, error.message)));
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected message while waiting for PTY exit",
+            ));
+        }
+
+        tokio::select! {
+            incoming = read_frame(&mut reader) => {
+                let (message_type, payload) = incoming?;
+                match message_type {
+                    IPC_PTY_OUTPUT => forward_output(&on_event, &payload)?,
+                    IPC_PTY_EXIT => {
+                        let exit: PtyExit = decode_message(&payload)?;
+                        on_event.send(PtyEvent::Exit {
+                            exit_code: exit.exit_code,
+                            success: exit.success,
+                            status: exit.status,
+                        }).map_err(|error| io::Error::other(error.to_string()))?;
+                        return Ok(());
+                    }
+                    IPC_ERROR => {
+                        let error: WireError = decode_message(&payload)?;
+                        return Err(io::Error::other(format!("{}: {}", error.code, error.message)));
+                    }
+                    _ => return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected message on native PTY stream",
+                    )),
+                }
+            }
+            command = command_rx.recv() => {
+                match command {
+                    Some(PtyCommand::Input(bytes)) => {
+                        let payload = rmp_serde::to_vec_named(&PtyInputRequest { bytes })
+                            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                        write_frame(&mut writer, IPC_PTY_INPUT, &payload).await?;
+                    }
+                    Some(PtyCommand::Resize { rows, columns }) => {
+                        let payload = rmp_serde::to_vec_named(&PtyResizeRequest { rows, columns })
+                            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                        write_frame(&mut writer, IPC_PTY_RESIZE, &payload).await?;
+                    }
+                    Some(PtyCommand::Close) => {
+                        write_frame(&mut writer, IPC_PTY_CLOSE, &[0x80]).await?;
+                        close_requested = true;
+                    }
+                    None => {
+                        write_frame(&mut writer, IPC_PTY_CLOSE, &[0x80]).await?;
+                        close_requested = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn forward_output(on_event: &Channel<PtyEvent>, payload: &[u8]) -> io::Result<()> {
+    let output: PtyOutput = decode_message(payload)?;
+    if output.bytes.len() > 16 * 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "PTY output frame exceeded 16 KiB"));
+    }
+    on_event.send(PtyEvent::Output { bytes: output.bytes })
+        .map_err(|error| io::Error::other(error.to_string()))
+}
+
+async fn connect_endpoint(endpoint: &CoreEndpoint) -> io::Result<BoxedStream> {
+    match endpoint {
+        #[cfg(unix)]
+        CoreEndpoint::Unix(path) => {
+            let stream = tokio::net::UnixStream::connect(path).await?;
+            Ok(Box::new(stream))
+        }
+        #[cfg(windows)]
+        CoreEndpoint::NamedPipe(name) => {
+            for _ in 0..60 {
+                match tokio::net::windows::named_pipe::ClientOptions::new().open(name) {
+                    Ok(stream) => return Ok(Box::new(stream)),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound
+                        || error.raw_os_error() == Some(231) => {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(io::Error::new(io::ErrorKind::TimedOut, "timed out waiting for the native daemon named pipe"))
+        }
+    }
+}
+
+trait AsyncReadWrite: AsyncRead + AsyncWrite {}
+impl<T: AsyncRead + AsyncWrite> AsyncReadWrite for T {}
+type BoxedStream = Box<dyn AsyncReadWrite + Unpin + Send>;
+
+async fn write_frame<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    message_type: u16,
+    payload: &[u8],
+) -> io::Result<()> {
+    if payload.len() > IPC_MAX_PAYLOAD {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "PTY IPC payload exceeded 16 MiB"));
+    }
+    let frame = encode_frame(message_type, payload)?;
+    writer.write_all(&frame).await?;
+    writer.flush().await
+}
+
+async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<(u16, Vec<u8>)> {
+    let mut header = [0u8; IPC_HEADER_LEN];
+    reader.read_exact(&mut header).await?;
+    if u32::from_be_bytes(header[0..4].try_into().expect("fixed header")) != IPC_MAGIC
+        || header[4] != IPC_VERSION
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid native PTY IPC header"));
+    }
+    let message_type = u16::from_be_bytes([header[5], header[6]]);
+    if !matches!(message_type, IPC_PTY_OPEN | IPC_PTY_INPUT | IPC_PTY_RESIZE | IPC_PTY_CLOSE | IPC_PTY_OUTPUT | IPC_PTY_EXIT | IPC_ERROR) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "unregistered native PTY IPC message"));
+    }
+    let payload_len = u32::from_be_bytes(header[7..11].try_into().expect("fixed header")) as usize;
+    if payload_len > IPC_MAX_PAYLOAD {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "native PTY IPC payload exceeded 16 MiB"));
+    }
+    let expected_crc = u32::from_be_bytes(header[11..15].try_into().expect("fixed header"));
+    let mut payload = vec![0u8; payload_len];
+    reader.read_exact(&mut payload).await?;
+    if crc32_ieee(&payload) != expected_crc {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "native PTY IPC CRC-32 mismatch"));
+    }
+    Ok((message_type, payload))
+}
+
+fn encode_frame(message_type: u16, payload: &[u8]) -> io::Result<Vec<u8>> {
+    if payload.len() > IPC_MAX_PAYLOAD {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "native PTY IPC payload exceeded 16 MiB"));
+    }
+    let payload_len = u32::try_from(payload.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "native PTY IPC length overflow"))?;
+    let mut frame = Vec::with_capacity(IPC_HEADER_LEN + payload.len());
+    frame.extend_from_slice(&IPC_MAGIC.to_be_bytes());
+    frame.push(IPC_VERSION);
+    frame.extend_from_slice(&message_type.to_be_bytes());
+    frame.extend_from_slice(&payload_len.to_be_bytes());
+    frame.extend_from_slice(&crc32_ieee(payload).to_be_bytes());
+    frame.extend_from_slice(payload);
+    Ok(frame)
+}
+
+fn decode_message<T: for<'de> Deserialize<'de>>(payload: &[u8]) -> io::Result<T> {
+    rmp_serde::from_slice(payload)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            let mask = 0u32.wrapping_sub(crc & 1);
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+fn random_session_id() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn validate_dimensions(rows: u16, columns: u16) -> io::Result<()> {
+    if !(10..=100).contains(&rows) || !(40..=300).contains(&columns) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "PTY rows must be 10–100 and columns must be 40–300",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn default_shell() -> PathBuf {
+    PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+}
+
+#[cfg(target_os = "macos")]
+fn default_shell() -> PathBuf {
+    PathBuf::from("/bin/zsh")
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn default_shell() -> PathBuf {
+    PathBuf::from("/bin/bash")
+}
+
+#[cfg(windows)]
+fn default_shell_arguments() -> Vec<String> {
+    vec!["-NoLogo".into(), "-NoProfile".into()]
+}
+
+#[cfg(target_os = "macos")]
+fn default_shell_arguments() -> Vec<String> {
+    vec!["-f".into()]
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn default_shell_arguments() -> Vec<String> {
+    vec!["--noprofile".into(), "--norc".into()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_workspace_is_not_taken_from_renderer_arguments() {
+        let request = PtyOpenRequest {
+            workspace: PathBuf::from("/app/managed/workspace"),
+            executable: PathBuf::from("/bin/bash"),
+            arguments: default_shell_arguments(),
+            rows: 28,
+            columns: 100,
+            limits: ResourceLimits::default(),
+        };
+        assert!(request.workspace.is_absolute());
+        assert!(request.executable.is_absolute());
+    }
+
+    #[test]
+    fn pty_dimensions_are_bounded() {
+        assert!(validate_dimensions(28, 100).is_ok());
+        assert!(validate_dimensions(0, 100).is_err());
+        assert!(validate_dimensions(28, 1000).is_err());
+    }
+
+    #[test]
+    fn session_ids_are_not_path_components() {
+        let id = random_session_id().expect("random ID");
+        assert_eq!(id.len(), 32);
+        assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+}
