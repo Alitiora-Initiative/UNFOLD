@@ -61,9 +61,11 @@ The app-data directory contains private local workspace/project data and must
 inherit operating-system user permissions. The native host owns the backend
 process and terminates it on application exit. Remote MCP is not required.
 
-The shared native execution core has PTY, shell, snapshot and sandbox implementations under [`../native/rust/`](../native/rust/README.md). The desktop host now bundles the matching `unfold-core-daemon` and `unfold-sandbox-exec` binaries, creates a per-launch local IPC endpoint, waits for a matching version-1 Ping response, exposes an IPC-only `core_engine_status` Tauri command, and sends an acknowledged Shutdown message before terminating the child process. Unix socket files and the runtime directory are owner-only; Windows uses a unique per-launch named pipe and rejects remote clients.
+The shared native execution core has PTY, shell, snapshot and sandbox implementations under [`../native/rust/`](../native/rust/README.md). The desktop host bundles the matching `unfold-core-daemon` and `unfold-sandbox-exec` binaries, creates a per-launch local IPC endpoint, verifies a matching version-1 Ping response, and sends acknowledged Shutdown before terminating the daemon. Unix socket files and the runtime directory are owner-only; Windows uses a unique per-launch named pipe that rejects remote clients.
 
-This completes process lifecycle supervision, **not** the full desktop terminal. No visible PTY terminal or desktop Build & Verify bridge is shipped yet. A successful Ping proves only that the daemon is responding over IPC. It does not prove the current host can execute a sandboxed job. On Linux, actual execution still requires a dedicated cgroup-v2 delegation and provisioned runner rootfs profiles. macOS Seatbelt and Windows AppContainer/Job Object paths still need dedicated real-host execution tests. The UI must not silently fall back to unsandboxed execution. Auto-updates, code signing, notarization, clean-machine install/upgrade/uninstall tests and signed update metadata remain separate release gates.
+The desktop now exposes a managed native PTY console at [`/static/terminal.html`](../static/terminal.html), linked from the main workspace. Tauri commands open, send input to, resize and close sessions. Output is delivered over a per-session typed Tauri Channel. The renderer cannot select an executable or a host filesystem path: the native host selects the platform shell and a managed per-user workspace, and the daemon launches it through `unfold-sandbox-exec`. Linux workspace ownership is aligned to the configured sandbox UID/GID when the desktop is launched as root.
+
+This is an **early text console**, not a complete VT/xterm emulator: terminal colour, cursor addressing, alternate screen buffers and full-screen applications are not supported yet. The visible console also does not route Build & Verify jobs through the daemon. A successful Ping proves only that the daemon is responding over IPC; it does not prove that the current host can execute a sandboxed job. Linux PTY execution still requires cgroup-v2 delegation and a provisioned `default` rootfs profile containing the requested shell. macOS Seatbelt and Windows AppContainer/Job Object paths still need dedicated real-host execution tests. The UI must not fall back to unsandboxed host execution. Auto-updates, code signing, notarization, clean-machine install/upgrade/uninstall tests and signed update metadata remain separate release gates.
 
 
 ## Phase 6 local API security
@@ -111,11 +113,11 @@ user's local IPC resources. Do not put long-lived secrets in IPC payloads.
 The shutdown deadline is a process-cleanup bound, not a guarantee that an
 uncooperative or kernel-stuck child can be safely reaped before the host timeout.
 
-The next desktop milestone is a separately reviewed Tauri-to-daemon PTY bridge
-and truthful runtime capability reporting. Until then, the IPC status command
-is diagnostic only: the product UI does not yet expose a working native
-terminal, and no claim is made that arbitrary project source can run safely on
-a developer's normal desktop host.
+The next desktop milestone is a full VT-compatible terminal layer,
+stronger output flow control, terminal reconnect/session recovery, and truthful
+per-platform sandbox readiness reporting. The IPC status command remains
+diagnostic only. The early console does not certify that arbitrary project source
+can run safely on a developer's normal desktop host.
 
 The hosted MCP HTTP gateway is deliberately disabled when
 UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration
