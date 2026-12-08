@@ -75,7 +75,7 @@ provision_profile() {
         return 1
     fi
     install -d -m 0755 "$cleanup_stage/dev/pts"
-    for device in null zero random urandom tty; do
+    for device in null zero random urandom; do
         device_path="$cleanup_stage/dev/$device"
         if [[ -L "$device_path" ]]; then
             printf 'Rootfs device placeholder /dev/%s must not be a symlink.\n' "$device" >&2
@@ -85,6 +85,15 @@ provision_profile() {
             : > "$device_path"
         fi
     done
+    tty_path="$cleanup_stage/dev/tty"
+    if [[ -e "$tty_path" || -L "$tty_path" ]]; then
+        if [[ ! -c "$tty_path" || "$(stat -c '%t:%T' "$tty_path")" != "5:0" ]]; then
+            rm -f -- "$tty_path"
+        fi
+    fi
+    if [[ ! -c "$tty_path" ]]; then
+        mknod -m 0666 "$tty_path" c 5 0
+    fi
     ptmx_path="$cleanup_stage/dev/ptmx"
     if [[ -e "$ptmx_path" || -L "$ptmx_path" ]]; then
         if [[ -d "$ptmx_path" && ! -L "$ptmx_path" ]]; then

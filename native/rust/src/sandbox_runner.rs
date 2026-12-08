@@ -564,13 +564,11 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
     let dev_zero_target = path_string(&rootfs.join("dev/zero"))?;
     let dev_random_target = path_string(&rootfs.join("dev/random"))?;
     let dev_urandom_target = path_string(&rootfs.join("dev/urandom"))?;
-    let dev_tty_target = path_string(&rootfs.join("dev/tty"))?;
     let dev_pts_target = path_string(&rootfs.join("dev/pts"))?;
     let dev_null_source = CString::new("/dev/null").expect("static device path");
     let dev_zero_source = CString::new("/dev/zero").expect("static device path");
     let dev_random_source = CString::new("/dev/random").expect("static device path");
     let dev_urandom_source = CString::new("/dev/urandom").expect("static device path");
-    let dev_tty_source = CString::new("/dev/tty").expect("static controlling tty path");
     let devpts_fs = CString::new("devpts").expect("static filesystem name");
     let devpts_options = CString::new(format!("newinstance,ptmxmode=0666,mode=0600,uid={sandbox_uid},gid={sandbox_gid},max=64"))
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid devpts mount options"))?;
@@ -597,9 +595,6 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
         }
     }
     if attach_terminal {
-        if unsafe { libc::mount(dev_tty_source.as_ptr(), dev_tty_target.as_ptr(), std::ptr::null(), libc::MS_BIND as libc::c_ulong, std::ptr::null()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
         if unsafe { libc::mount(std::ptr::null(), dev_pts_target.as_ptr(), devpts_fs.as_ptr(),
             (libc::MS_NOSUID | libc::MS_NOEXEC) as libc::c_ulong,
             devpts_options.as_ptr() as *const libc::c_void) } != 0 {

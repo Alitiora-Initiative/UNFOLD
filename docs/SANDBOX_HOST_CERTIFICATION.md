@@ -27,7 +27,7 @@ The helper `scripts/sandbox_host_smoke.py` builds no production deployment and p
 - a native PTY probe verifies controlling-terminal setup, standard descriptors, `/dev/tty` and `/dev/ptmx` on Unix, and a two-way shell input/output handshake;
 - the daemon shuts down cleanly after the test.
 
-Linux additionally requires a provisioned default rootfs and cgroup v2 with `cpu`, `memory` and `pids` controllers delegated to the configured cgroup directory. The cgroup implementation verifies the delegated controllers and enables them in the empty UNFOLD subtree; it fails closed when the host cannot provide them.
+Linux additionally requires a provisioned default rootfs with `/dev/tty` as a character device (major 5, minor 0), a `/dev/pts` mountpoint, a `pts/ptmx` symlink and cgroup v2 with `cpu`, `memory` and `pids` controllers delegated to the configured cgroup directory. The cgroup implementation verifies the delegated controllers and enables them in the empty UNFOLD subtree; it fails closed when the host cannot provide them.
 
 ## Reproduce on a Linux host
 
