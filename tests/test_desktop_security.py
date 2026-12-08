@@ -96,3 +96,47 @@ def test_desktop_readiness_probe_is_available_before_webview_bootstrap(monkeypat
     with _desktop_client(monkeypatch, tmp_path) as client:
         response = client.get("/api/ready")
     assert response.status_code == 200
+
+
+def test_desktop_readiness_proof_is_hmac_bound_to_challenge(monkeypatch):
+    import hashlib
+    import hmac
+    from app.desktop_security import desktop_readiness_proof
+
+    monkeypatch.setenv("UNFOLD_DESKTOP_MODE", "1")
+    monkeypatch.setenv("UNFOLD_DESKTOP_PORT", "43127")
+    monkeypatch.setenv("UNFOLD_LOCAL_AUTH_TOKEN", TOKEN)
+    challenge = "b" * 64
+    expected = hmac.new(TOKEN.encode(), challenge.encode(), hashlib.sha256).hexdigest()
+    assert desktop_readiness_proof(challenge) == expected
+    assert desktop_readiness_proof("c" * 64) != expected
+
+
+def test_desktop_handshake_endpoint_returns_proof_without_exposing_launch_secret(monkeypatch, tmp_path):
+    challenge = "b" * 64
+    with _desktop_client(monkeypatch, tmp_path) as client:
+        response = client.get(
+            "/api/desktop/handshake",
+            headers={"X-UNFOLD-Desktop-Challenge": challenge},
+        )
+    assert response.status_code == 200
+    assert response.json()["proof"] != TOKEN
+    assert len(response.json()["proof"]) == 64
+
+
+def test_desktop_handshake_endpoint_rejects_invalid_origin_and_challenge(monkeypatch, tmp_path):
+    with _desktop_client(monkeypatch, tmp_path) as client:
+        bad_origin = client.get(
+            "/api/desktop/handshake",
+            headers={
+                "X-UNFOLD-Desktop-Challenge": "b" * 64,
+                "Origin": "http://attacker.invalid",
+            },
+        )
+        bad_challenge = client.get(
+            "/api/desktop/handshake",
+            headers={"X-UNFOLD-Desktop-Challenge": "not-a-nonce"},
+        )
+    assert bad_origin.status_code == 403
+    assert bad_challenge.status_code == 400
+
