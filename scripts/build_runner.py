@@ -419,10 +419,10 @@ def _verify_typescript(work: Path) -> int:
 
     output = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-typescript-output"
     output.mkdir(parents=True, exist_ok=True)
-    emit("Type-checking TypeScript with runner-owned strict settings and the ES2022/Web Crypto libraries...")
+    emit("Type-checking TypeScript with runner-owned strict settings, Node 18 module semantics and the ES2022/Web Crypto libraries...")
     _run([
         "tsc", "--ignoreConfig", "--strict", "--noEmitOnError", "--target", "ES2022",
-        "--module", "commonjs", "--moduleResolution", "node",
+        "--module", "Node18",
         "--lib", "ES2022,DOM", "--skipLibCheck",
         "--rootDir", str(work), "--outDir", str(output),
         *[str(path) for path in sources],
