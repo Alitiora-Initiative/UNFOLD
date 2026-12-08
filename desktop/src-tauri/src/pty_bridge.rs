@@ -1,7 +1,7 @@
 use crate::daemon::CoreEndpoint;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -26,11 +26,12 @@ const IPC_PTY_EXIT: u16 = 11;
 const IPC_ERROR: u16 = 12;
 const MAX_INPUT_BYTES: usize = 16 * 1024;
 const MAX_PENDING_COMMANDS: usize = 64;
+const MAX_PENDING_OUTPUT_EVENTS: usize = 32;
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PtyEvent {
-    Output { bytes: Vec<u8> },
+    Output { sequence: u64, bytes: Vec<u8> },
     Exit { exit_code: u32, success: bool, status: String },
     Error { message: String },
 }
@@ -105,6 +106,7 @@ impl Default for ResourceLimits {
 enum PtyCommand {
     Input(Vec<u8>),
     Resize { rows: u16, columns: u16 },
+    AcknowledgeOutput(u64),
     Close,
 }
 
@@ -260,6 +262,16 @@ impl PtySessionManager {
         })
     }
 
+    pub fn acknowledge_output(&self, session_id: &str, sequence: u64) -> Result<(), String> {
+        self.with_session(session_id, |entry| {
+            entry.command_tx.try_send(PtyCommand::AcknowledgeOutput(sequence))
+                .map_err(|error| match error {
+                    mpsc::error::TrySendError::Full(_) => "PTY acknowledgement queue is full.".to_string(),
+                    mpsc::error::TrySendError::Closed(_) => "PTY session is no longer accepting acknowledgements.".to_string(),
+                })
+        })
+    }
+
     pub async fn close(&self, session_id: &str) -> Result<(), String> {
         let entry = {
             let sessions = self.sessions.lock()
@@ -323,6 +335,8 @@ where
 {
     let (mut reader, mut writer) = tokio::io::split(stream);
     let mut close_requested = false;
+    let mut pending_output = HashSet::<u64>::new();
+    let mut next_output_sequence = 1u64;
     loop {
         if close_requested {
             let (message_type, payload) = read_frame(&mut reader).await?;
@@ -336,7 +350,9 @@ where
                 return Ok(());
             }
             if message_type == IPC_PTY_OUTPUT {
-                forward_output(&on_event, &payload)?;
+                let sequence = next_output_sequence;
+                next_output_sequence = next_output_sequence.saturating_add(1);
+                forward_output(&on_event, &payload, sequence)?;
                 continue;
             }
             if message_type == IPC_PTY_RESIZE {
@@ -354,10 +370,15 @@ where
         }
 
         tokio::select! {
-            incoming = read_frame(&mut reader) => {
+            incoming = read_frame(&mut reader), if pending_output.len() < MAX_PENDING_OUTPUT_EVENTS => {
                 let (message_type, payload) = incoming?;
                 match message_type {
-                    IPC_PTY_OUTPUT => forward_output(&on_event, &payload)?,
+                    IPC_PTY_OUTPUT => {
+                        let sequence = next_output_sequence;
+                        next_output_sequence = next_output_sequence.saturating_add(1);
+                        pending_output.insert(sequence);
+                        forward_output(&on_event, &payload, sequence)?;
+                    },
                     IPC_PTY_RESIZE => validate_ack(&payload)?,
                     IPC_PTY_EXIT => {
                         let exit: PtyExit = decode_message(&payload)?;
@@ -390,6 +411,9 @@ where
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                         write_frame(&mut writer, IPC_PTY_RESIZE, &payload).await?;
                     }
+                    Some(PtyCommand::AcknowledgeOutput(sequence)) => {
+                        pending_output.remove(&sequence);
+                    }
                     Some(PtyCommand::Close) => {
                         write_frame(&mut writer, IPC_PTY_CLOSE, &[0x80]).await?;
                         close_requested = true;
@@ -415,13 +439,15 @@ fn validate_ack(payload: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn forward_output(on_event: &Channel<PtyEvent>, payload: &[u8]) -> io::Result<()> {
+fn forward_output(on_event: &Channel<PtyEvent>, payload: &[u8], sequence: u64) -> io::Result<()> {
     let output: PtyOutput = decode_message(payload)?;
     if output.bytes.len() > 16 * 1024 {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "PTY output frame exceeded 16 KiB"));
     }
-    on_event.send(PtyEvent::Output { bytes: output.bytes })
-        .map_err(|error| io::Error::other(error.to_string()))
+    on_event.send(PtyEvent::Output {
+        sequence,
+        bytes: output.bytes,
+    }).map_err(|error| io::Error::other(error.to_string()))
 }
 
 async fn connect_endpoint(endpoint: &CoreEndpoint) -> io::Result<BoxedStream> {
