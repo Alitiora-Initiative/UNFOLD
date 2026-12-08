@@ -166,7 +166,7 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 
 ## M11 — First-party Ubuntu terminal
 
-**Status: native desktop PTY, xterm.js renderer and webview-reload recovery implemented; real-host probes are wired, with Linux and Windows failures under active remediation; security certification and remote hosted terminal remain pending**
+**Status: native desktop PTY, xterm.js renderer and webview-reload recovery implemented; Linux tmpfs and Windows smoke-probe corrections are committed, with real-host revalidation pending; security certification and remote hosted terminal remain pending**
 
 - The delivered terminal is a desktop-local PTY launched by the Rust daemon through the registered sandbox adapter; the renderer uses xterm.js with bounded output, a 32 MiB session output budget, a 2 MiB reconnect replay window and webview-reload recovery.
 - A separate future hosted terminal remains a disposable Ubuntu LTS container per user session with PTY/WebSocket I/O, resource limits, non-root identity, network isolation, no host mounts or production secrets, and owner-scoped session controls.

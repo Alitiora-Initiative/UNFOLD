@@ -115,15 +115,16 @@ readiness can be claimed.
 
 ## Current implementation boundary
 
-The Tauri host now supervises both the packaged Python service and the Rust
-core daemon, including local IPC health verification and bounded shutdown.
-The desktop has an early native PTY console but still lacks a full VT
-terminal emulator and a desktop Build & Verify bridge to the daemon. Native
-packaging and clean-machine install/upgrade/uninstall testing remain release
-gates. Cross-platform compilation
-does not prove sandbox behavior on actual Windows or macOS hosts; dedicated
-Linux sandbox execution also needs a configured cgroup-v2 subtree and runner
-rootfs provisioning. Green CI does not certify these host-level gates.
+The Tauri host supervises the packaged Python service and Rust core daemon,
+including local IPC health verification and bounded shutdown. The desktop
+includes an xterm.js 6 VT terminal, bounded PTY channels, a 2 MiB replay ring
+and webview-reload reattachment. It renders ANSI colour, cursor movement,
+alternate screens, Unicode and supported full-screen applications; this does
+not claim every terminal application's quirks are certified. Desktop
+Build & Verify is not yet bridged into the daemon, and Docker remains the
+default build backend. Native packaging, clean-machine installation tests,
+real-host sandbox probes and adversarial isolation testing remain release
+gates.
 
 
 ## Phase 6 — local API trust boundary

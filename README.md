@@ -8,8 +8,6 @@ UNFOLD is desktop-first, open-source systems software for Windows, macOS and Lin
 
 The engineering core is the product: the native host, Rust runtime, Python orchestration engine, sandboxed language toolchains, project history and build evidence are designed as one connected software environment. Online services and browser access are adapters, not dependencies for the identity of UNFOLD.
 
-The engineering core is the product: the native host, Rust runtime, Python orchestration engine, sandboxed language toolchains, project history and build evidence are designed as one connected software environment. Online services and browser access are adapters, not dependencies for the identity of UNFOLD.
-
 UNFOLD is a **portable software engineering and systems-development environment**. It brings together the mechanisms needed to create, inspect, build, test, preserve and distribute real software from one connected workspace.
 
 The architecture combines:
