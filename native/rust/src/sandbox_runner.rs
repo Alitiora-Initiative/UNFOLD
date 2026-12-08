@@ -351,7 +351,7 @@ fn run_linux(
             }
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
             let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
-            if libc::unshare(namespaces) != 0 { return Err(io::Error::last_os_error()); }
+            if libc::unshare(namespaces) != 0 { return Err(sandbox_stage_error("create Linux namespaces", io::Error::last_os_error())); }
             if libc::mount(
                 std::ptr::null(),
                 b"/\0".as_ptr() as *const libc::c_char,
@@ -360,12 +360,12 @@ fn run_linux(
                 std::ptr::null(),
             ) != 0 { return Err(io::Error::last_os_error()); }
             let rootfs_path = rootfs_for_child.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "filesystem-isolation rootfs is missing"))?;
-            setup_linux_rootfs(rootfs_path, &workspace_for_child, sandbox_uid, sandbox_gid, attach_terminal)?;
-            if set_linux_limits(&limits) != 0 { return Err(io::Error::last_os_error()); }
+            setup_linux_rootfs(rootfs_path, &workspace_for_child, sandbox_uid, sandbox_gid, attach_terminal).map_err(|error| sandbox_stage_error("prepare isolated runner rootfs", error))?;
+            if set_linux_limits(&limits) != 0 { return Err(sandbox_stage_error("apply Linux resource limits", io::Error::last_os_error())); }
             set_linux_identity(sandbox_uid, sandbox_gid)?;
             if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
             if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
-            if install_network_seccomp() != 0 { return Err(io::Error::last_os_error()); }
+            if install_network_seccomp() != 0 { return Err(sandbox_stage_error("install network seccomp policy", io::Error::last_os_error())); }
             let mut release = 0u8;
             let read_count = libc::read(release_read, &mut release as *mut u8 as *mut libc::c_void, 1);
             libc::close(release_read);
@@ -586,6 +586,11 @@ fn mark_inherited_fds_close_on_exec(keep_fd: libc::c_int) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
+fn sandbox_stage_error(stage: &str, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{stage}: {error}"))
+}
+
+#[cfg(target_os = "linux")]
 fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox_gid: u32, attach_terminal: bool) -> io::Result<()> {
     use std::ffi::CString;
     fn path_string(path: &Path) -> io::Result<CString> {
@@ -617,10 +622,10 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
     let sandbox_tmp_options = CString::new("size=67108864,nosuid,nodev,noexec,mode=1777").expect("static string");
 
     if unsafe { libc::mount(root.as_ptr(), root.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("bind-mount runner rootfs", io::Error::last_os_error()));
     }
     if unsafe { libc::mount(std::ptr::null(), root.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("remount runner rootfs read-only", io::Error::last_os_error()));
     }
     for (source, target) in [
         (&dev_null_source, &dev_null_target),
@@ -629,48 +634,48 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
         (&dev_urandom_source, &dev_urandom_target),
     ] {
         if unsafe { libc::mount(source.as_ptr(), target.as_ptr(), std::ptr::null(), libc::MS_BIND as libc::c_ulong, std::ptr::null()) } != 0 {
-            return Err(io::Error::last_os_error());
+            return Err(sandbox_stage_error("bind-mount runner device", io::Error::last_os_error()));
         }
     }
     if attach_terminal {
         if unsafe { libc::mount(std::ptr::null(), dev_pts_target.as_ptr(), devpts_fs.as_ptr(),
             (libc::MS_NOSUID | libc::MS_NOEXEC) as libc::c_ulong,
             devpts_options.as_ptr() as *const libc::c_void) } != 0 {
-            return Err(io::Error::last_os_error());
+            return Err(sandbox_stage_error("mount private devpts", io::Error::last_os_error()));
         }
     }
     if unsafe { libc::mount(workspace_source.as_ptr(), workspace_target.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("bind-mount project workspace", io::Error::last_os_error()));
     }
     if unsafe { libc::mount(std::ptr::null(), workspace_target.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REMOUNT | libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, std::ptr::null()) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("remount project workspace", io::Error::last_os_error()));
     }
     if unsafe { libc::mount(std::ptr::null(), tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, tmp_options.as_ptr() as *const libc::c_void) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("mount private /tmp", io::Error::last_os_error()));
     }
     if unsafe { libc::mount(std::ptr::null(), build_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, build_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("mount private /build-tmp", io::Error::last_os_error()));
     }
     if unsafe { libc::mount(std::ptr::null(), sandbox_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC) as libc::c_ulong, sandbox_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("mount private /sandbox-tmp", io::Error::last_os_error()));
     }
     if unsafe { libc::chdir(root.as_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("change directory to runner rootfs", io::Error::last_os_error()));
     }
     if unsafe { libc::syscall(libc::SYS_pivot_root, root.as_ptr(), old_root.as_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("pivot_root into runner filesystem", io::Error::last_os_error()));
     }
     if unsafe { libc::chdir(b"/\0".as_ptr() as *const libc::c_char) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("change directory to new root", io::Error::last_os_error()));
     }
     if unsafe { libc::umount2(b"/.oldroot\0".as_ptr() as *const libc::c_char, libc::MNT_DETACH) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("detach old root mount", io::Error::last_os_error()));
     }
     if unsafe { libc::rmdir(b"/.oldroot\0".as_ptr() as *const libc::c_char) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("remove old root mountpoint", io::Error::last_os_error()));
     }
     if unsafe { libc::chdir(b"/workspace\0".as_ptr() as *const libc::c_char) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(sandbox_stage_error("change directory to project workspace", io::Error::last_os_error()));
     }
     Ok(())
 }
