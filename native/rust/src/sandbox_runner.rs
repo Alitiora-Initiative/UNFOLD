@@ -330,6 +330,8 @@ fn run_linux(
         (None, false) => None,
     };
     let (release_read, release_write) = create_release_pipe().map_err(|error| sandbox_stage_error("create sandbox release pipe", error))?;
+    let (diagnostic_read, diagnostic_write) = create_release_pipe()
+        .map_err(|error| sandbox_stage_error("create sandbox diagnostic pipe", error))?;
     let mut command = base_command(&request);
     match output_mode {
         OutputMode::Capture => { command.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null()); }
@@ -343,6 +345,7 @@ fn run_linux(
     let workspace_for_child = fs::canonicalize(&request.workspace).map_err(|error| sandbox_stage_error("canonicalize sandbox workspace", error))?;
     unsafe {
         command.pre_exec(move || {
+            let setup_result = (|| -> io::Result<()> {
             libc::close(release_write);
             mark_inherited_fds_close_on_exec(release_read).map_err(|error| sandbox_stage_error("mark inherited descriptors close-on-exec", error))?;
             if libc::setsid() != 0 { return Err(sandbox_stage_error("create sandbox session", io::Error::last_os_error())); }
@@ -378,17 +381,56 @@ fn run_linux(
                 return Err(sandbox_stage_error("wait for parent-authorized sandbox release", error));
             }
             Ok(())
+            })();
+            if let Err(error) = setup_result {
+                // std::process::Command reports only errno from pre_exec over its
+                // private exec-error pipe. Preserve the actual setup stage through
+                // a separate CLOEXEC diagnostic pipe so the daemon can report it.
+                let message = error.to_string();
+                let _ = libc::write(
+                    diagnostic_write,
+                    message.as_ptr() as *const libc::c_void,
+                    message.len(),
+                );
+                return Err(error);
+            }
+            Ok(())
         });
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            unsafe { libc::close(release_read); libc::close(release_write); }
+            unsafe {
+                libc::close(release_read);
+                libc::close(release_write);
+                libc::close(diagnostic_write);
+            }
+            let mut diagnostic = [0u8; 512];
+            let diagnostic_length = unsafe {
+                libc::read(
+                    diagnostic_read,
+                    diagnostic.as_mut_ptr() as *mut libc::c_void,
+                    diagnostic.len(),
+                )
+            };
+            unsafe { libc::close(diagnostic_read); }
             drop(cgroup);
-            return Err(sandbox_stage_error("spawn sandbox command (pre-exec/execve)", error));
+            let stage = if diagnostic_length > 0 {
+                String::from_utf8_lossy(&diagnostic[..diagnostic_length as usize]).into_owned()
+            } else {
+                "pre-exec stage unavailable (failure may have occurred before pre_exec)".to_owned()
+            };
+            return Err(io::Error::new(
+                error.kind(),
+                format!("sandbox child setup failed at {stage}: {error}"),
+            ));
         }
     };
-    unsafe { libc::close(release_read); }
+    unsafe {
+        libc::close(release_read);
+        libc::close(diagnostic_read);
+        libc::close(diagnostic_write);
+    }
     if let Some(group) = &cgroup {
         if let Err(error) = group.attach(child.id()).map_err(|error| sandbox_stage_error("attach sandbox process to cgroup-v2 job", error)) {
             unsafe { libc::close(release_write); }
