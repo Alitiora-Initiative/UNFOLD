@@ -677,6 +677,9 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
     let tmp_options = CString::new("size=134217728,nosuid,nodev,mode=1777").expect("static string");
     let build_tmp_options = CString::new("size=536870912,nosuid,nodev,mode=1777").expect("static string");
     let sandbox_tmp_options = CString::new("size=67108864,nosuid,nodev,noexec,mode=1777").expect("static string");
+    // Supplying the filesystem name as both source and type keeps tmpfs
+    // and devpts mount requests valid on the Linux mount API (a NULL source
+    // is not accepted by every kernel/filesystem combination).
 
     if unsafe { libc::mount(root.as_ptr(), root.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REC) as libc::c_ulong, std::ptr::null()) } != 0 {
         return Err(sandbox_stage_error("bind-mount runner rootfs", io::Error::last_os_error()));
@@ -695,7 +698,7 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
         }
     }
     if attach_terminal {
-        if unsafe { libc::mount(std::ptr::null(), dev_pts_target.as_ptr(), devpts_fs.as_ptr(),
+        if unsafe { libc::mount(devpts_fs.as_ptr(), dev_pts_target.as_ptr(), devpts_fs.as_ptr(),
             (libc::MS_NOSUID | libc::MS_NOEXEC) as libc::c_ulong,
             devpts_options.as_ptr() as *const libc::c_void) } != 0 {
             return Err(sandbox_stage_error("mount private devpts", io::Error::last_os_error()));
@@ -707,13 +710,13 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
     if unsafe { libc::mount(std::ptr::null(), workspace_target.as_ptr(), std::ptr::null(), (libc::MS_BIND | libc::MS_REMOUNT | libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, std::ptr::null()) } != 0 {
         return Err(sandbox_stage_error("remount project workspace", io::Error::last_os_error()));
     }
-    if unsafe { libc::mount(std::ptr::null(), tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, tmp_options.as_ptr() as *const libc::c_void) } != 0 {
+    if unsafe { libc::mount(filesystem.as_ptr(), tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, tmp_options.as_ptr() as *const libc::c_void) } != 0 {
         return Err(sandbox_stage_error("mount private /tmp", io::Error::last_os_error()));
     }
-    if unsafe { libc::mount(std::ptr::null(), build_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, build_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
+    if unsafe { libc::mount(filesystem.as_ptr(), build_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV) as libc::c_ulong, build_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
         return Err(sandbox_stage_error("mount private /build-tmp", io::Error::last_os_error()));
     }
-    if unsafe { libc::mount(std::ptr::null(), sandbox_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC) as libc::c_ulong, sandbox_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
+    if unsafe { libc::mount(filesystem.as_ptr(), sandbox_tmp_target.as_ptr(), filesystem.as_ptr(), (libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC) as libc::c_ulong, sandbox_tmp_options.as_ptr() as *const libc::c_void) } != 0 {
         return Err(sandbox_stage_error("mount private /sandbox-tmp", io::Error::last_os_error()));
     }
     if unsafe { libc::chdir(root.as_ptr()) } != 0 {
