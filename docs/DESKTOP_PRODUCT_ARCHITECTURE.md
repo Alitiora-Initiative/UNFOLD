@@ -77,13 +77,16 @@ The desktop now exposes a managed native PTY console through a typed
 Tauri-to-daemon bridge. The first UI supports ordinary shell input/output,
 resize, interrupt and close; it is not a full VT/xterm emulator and does not
 support colour/cursor control, alternate screens or full-screen terminal
-applications. PTY output currently uses ordered channel events without an
-explicit frontend acknowledgement window, so stronger flow control remains
-a release-quality improvement. Desktop Build & Verify jobs are still not
-routed through the daemon; the existing web worker remains Docker-first.
-Linux PTY execution still requires dedicated cgroup-v2 delegation and a
-provisioned default runner rootfs containing the requested shell. macOS and
-Windows require real-host sandbox tests.
+applications. Output delivery is windowed to 32 unacknowledged Tauri events
+per session. The daemon's socket writer has a bounded 64-frame queue, and the
+desktop session manager has a bounded 64-command queue; saturated input and
+resize requests return a busy error. The daemon keeps accepting input while
+socket output is congested. Stress testing under slow-renderer and disconnect
+conditions remains required. Desktop Build & Verify jobs are still not routed
+through the daemon; the existing web worker remains Docker-first. Linux PTY
+execution still requires dedicated cgroup-v2 delegation and a provisioned
+default runner rootfs containing the requested shell. macOS and Windows
+require real-host sandbox tests.
 
 ## Installer and release gates
 
