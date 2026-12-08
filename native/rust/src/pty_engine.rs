@@ -73,6 +73,9 @@ impl PtySession {
         command.cwd(&request.workspace);
         command.env_clear();
         command.env("PATH", if cfg!(windows) { r"C:\Windows\System32;C:\Windows" } else { "/usr/local/bin:/usr/bin:/bin" });
+        #[cfg(target_os = "linux")]
+        command.env("HOME", "/workspace");
+        #[cfg(not(target_os = "linux"))]
         command.env("HOME", &request.workspace);
         command.env("UNFOLD_PTY_SESSION", "1");
         #[cfg(windows)]
