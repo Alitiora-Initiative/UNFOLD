@@ -3,7 +3,7 @@ name: UNFOLD native Batch 1
 on:
   push:
     branches: [main, "feature/**"]
-    paths: ["native/**", "desktop/**", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
+    paths: ["native/**", "desktop/**", "static/terminal*", "tests/terminal/**", "scripts/build_terminal_assets.mjs", "package.json", "package-lock.json", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
   pull_request:
     branches: [main, "feature/**"]
     paths: ["native/**", "desktop/**", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
@@ -76,6 +76,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up Node.js 22 for the desktop terminal
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build offline desktop terminal assets
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test:terminal
+          npm run build:terminal
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

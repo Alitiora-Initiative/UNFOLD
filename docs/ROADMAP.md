@@ -166,14 +166,14 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 
 ## M11 — First-party Ubuntu terminal
 
-**Status: architecture specified; interactive terminal implementation pending**
+**Status: native desktop PTY and xterm.js VT renderer implemented; real-host certification and remote workspace broker remain pending**
 
-- The existing isolated Build & Verify worker is the first execution boundary, not a general-purpose terminal.
-- Target design is a disposable Ubuntu LTS container per user session with PTY/WebSocket I/O, resource limits, non-root identity, network isolation, no host mounts or production secrets, and owner-scoped session controls.
+- The delivered terminal is a desktop-local PTY launched by the Rust daemon through the registered sandbox adapter; the renderer uses xterm.js with bounded output, a 32 MiB session output budget, a 2 MiB reconnect replay window and webview-reload recovery.
+- A separate future hosted terminal remains a disposable Ubuntu LTS container per user session with PTY/WebSocket I/O, resource limits, non-root identity, network isolation, no host mounts or production secrets, and owner-scoped session controls.
 - Agent terminal tools will create/read/write/close sessions through the same permission model as human users.
 - Terminal filesystem writes will land in a versioned workspace or agent proposal branch.
 
-**Remaining:** terminal session queue/broker, Ubuntu runtime image, WebSocket gateway, PTY lifecycle, resource quotas, session audit, cancellation/expiry, browser terminal UI, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
+**Remaining:** dedicated Linux/macOS/Windows real-host tests for namespace/Seatbelt/AppContainer behavior; VT compatibility and resize tests on target shells; crash/reload/reconnect and output-overflow tests; operator-facing sandbox readiness diagnostics; then, separately, a hosted Ubuntu terminal broker, WebSocket gateway, per-user containers, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
 
 **Acceptance:** a user can open an Ubuntu shell, edit and test only their own workspace, preserve work as a new version, and close/expire the session without leaving a running container or leaking resources.
 

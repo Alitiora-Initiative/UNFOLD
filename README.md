@@ -53,16 +53,17 @@ core daemon through versioned local IPC, including a nonce-checked health probe
 and acknowledged shutdown. Both child services start with cleared, allowlisted environments; only the
 Python sidecar receives explicitly supported model-provider settings. The daemon
 cancels registered shell/build processes and terminates active PTY children
-during shutdown. The desktop includes an early native PTY console for
-ordinary shell commands, using per-session Tauri streaming channels and a
-managed workspace. Output is flow-controlled with a 32-event acknowledgement
-window; native socket output and per-session command queues are bounded too.
-The loopback webview is pinned to port 43829; only the exact
-`/static/terminal.html` document receives the six native PTY/health commands
-through a least-privilege Tauri capability. A challenge-response HMAC verifies
-the local API sidecar before the webview opens. This is not yet a
-full VT/xterm emulator, and it does not certify sandbox execution on a user's
-normal desktop. Desktop installer artifacts are not yet
+during shutdown. The desktop includes an xterm.js VT-compatible terminal backed by
+the native PTY engine. It uses per-session Tauri streaming channels, bounded
+output queues, a 32 MiB cumulative output budget and a 2 MiB replay window.
+A webview reload restores its local transcript and reattaches to the still-
+running shell; a desktop process restart deliberately terminates PTYs while
+preserving the last local transcript. The loopback webview is pinned to port
+43829; only the exact `/static/terminal.html` document receives the seven
+native PTY/health commands through a least-privilege Tauri capability. A
+challenge-response HMAC verifies the local API sidecar before the webview opens.
+This provides VT emulation, not a guarantee that every terminal application is
+compatible, and it does not certify sandbox execution on a user's desktop. Desktop installer artifacts are not yet
 a verified public release: code signing, macOS notarization, clean-machine
 installation, upgrade/uninstall tests, per-platform sandbox execution and
 signed auto-updates remain release gates.
@@ -80,7 +81,7 @@ signed auto-updates remain release gates.
 - **Request and AI budgets:** configurable per-minute limits, optional shared Redis sliding windows, and per-owner monthly request/token reservations for all four model generation/refinement routes. The authenticated usage endpoint and sidebar show allowance and whether token totals are provider-reported or include estimates.
 - **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
 - **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
-- **Native desktop runtime:** the Tauri host supervises the bundled Rust core daemon and Python sidecar, exposes an early native PTY console, and uses a pinned loopback origin with a challenge-response HMAC check before opening the webview. Remote Tauri IPC is limited to the main window and the six terminal/core-status commands. This is not a full VT/xterm emulator and does not mean host sandbox execution has passed release certification.
+- **Native desktop runtime:** the Tauri host supervises the bundled Rust core daemon and Python sidecar, exposes an xterm.js native PTY terminal with webview-reload recovery, and uses a pinned loopback origin with a challenge-response HMAC check before opening the webview. Remote Tauri IPC is limited to the main window and the seven terminal/core-status commands. This provides VT emulation but does not certify every terminal application or mean host sandbox execution has passed release certification.
 - **Offline polyglot Build & Verify:** trusted Ubuntu containers support Python/JavaScript, C/C++, Go, .NET, Rust, TypeScript and Solidity profiles. The Rust profile covers approved SHA-2, Keccak/SHA-3, Ed25519 verification and zeroization crates; TypeScript exposes Node Web Crypto; Solidity uses a pinned compiler and Foundry local-EVM tests. Jobs run without network access, wallet secrets, RPC endpoints or transaction broadcasting.
   See [the cryptography development guide](docs/CRYPTO_DEVELOPMENT.md) for supported primitives and security boundaries.
 

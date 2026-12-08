@@ -117,7 +117,7 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 
 **Goal:** make systems tasks inspectable without attempting to recreate every existing IDE.
 
-- Upgrade the existing native PTY console to full VT compatibility, bounded output flow-control and resumable session lifecycle.
+- Complete real-host sandbox certification for the native PTY, and verify VT compatibility, bounded output handling and webview-reload recovery on all three desktop operating systems.
 - Add a unified run panel for compile, test, lint, static analysis, sandbox diagnostics and artifact inspection.
 - Add project health checks for missing compilers, incorrect target architecture, stale lockfiles, unavailable rootfs profiles, cgroup delegation and unsupported host features.
 - Make logs searchable and link diagnostics to exact source files/line locations where the tool provides that information.
@@ -170,7 +170,7 @@ AI should reduce friction around the engineering workflow, not become the produc
 |---|---|---|---|
 | 1 | Stabilise daemon supervisor, shutdown and cross-platform CI | Prevent orphaned processes and broken desktop startup | CI passes; Linux IPC lifecycle smoke; Windows/macOS compile and host tests |
 | 2 | Real-host sandbox certification | Execution is the most security-sensitive capability | Adversarial test reports per OS and runner profile |
-| 3 | Full VT terminal, output flow control and session recovery | Completes the first delivered PTY console | ANSI/VT, resize, back-pressure, disconnect and lifecycle tests |
+| 3 | Real-host PTY sandbox and VT compatibility certification | Proves the delivered console works within the host security boundary | ANSI/VT, resize, back-pressure, replay gaps, disconnect and lifecycle tests on Linux, macOS and Windows |
 | 4 | Versioned project manifest and environment lock | Makes projects portable and build plans explicit | Same project resolves consistently on a clean second host |
 | 5 | Build evidence/provenance and artifact verification | Makes results trustworthy and auditable | Run records link immutable inputs to outputs |
 | 6 | Security and supply-chain hardening | Protects users as capability and contributor count grows | Secret-leak, fuzz, signing, SBOM and egress tests |

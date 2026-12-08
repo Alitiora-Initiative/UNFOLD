@@ -46,6 +46,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up Node.js 22 for the desktop terminal
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install terminal frontend dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Test terminal recovery and build offline VT assets
+        run: |
+          npm run test:terminal
+          npm run build:terminal
+          node --check static/terminal.bundle.js
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -148,6 +160,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Node.js 22 for the desktop terminal
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build offline desktop terminal assets
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:terminal
       - name: Install Tauri Linux build dependencies
         run: |
           sudo apt-get update
