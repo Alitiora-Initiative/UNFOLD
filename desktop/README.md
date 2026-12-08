@@ -27,12 +27,20 @@ From the repository root:
     pyinstaller --clean --noconfirm desktop/pyinstaller/unfold-server.spec
     cargo build --manifest-path native/rust/Cargo.toml --release --bin unfold-core-daemon --bin unfold-sandbox-exec
 
-Stage the generated dist/unfold-server executable in
-desktop/src-tauri/resources/unfold-server/ (use unfold-server.exe on Windows).
-Stage the two native binaries together in desktop/src-tauri/resources/unfold-core/
-(use the .exe suffix on Windows):
-    - unfold-core-daemon
-    - unfold-sandbox-exec
+From the repository root, stage the files with:
+
+    # Linux / macOS
+    mkdir -p desktop/src-tauri/resources/unfold-server desktop/src-tauri/resources/unfold-core
+    cp dist/unfold-server desktop/src-tauri/resources/unfold-server/unfold-server
+    cp native/rust/target/release/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-core-daemon
+    cp native/rust/target/release/unfold-sandbox-exec desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
+    chmod 755 desktop/src-tauri/resources/unfold-server/unfold-server desktop/src-tauri/resources/unfold-core/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
+
+    # Windows PowerShell (after the same PyInstaller and Cargo build steps)
+    New-Item -ItemType Directory -Force desktop/src-tauri/resources/unfold-server,desktop/src-tauri/resources/unfold-core
+    Copy-Item dist/unfold-server.exe desktop/src-tauri/resources/unfold-server/unfold-server.exe
+    Copy-Item native/rust/target/release/unfold-core-daemon.exe desktop/src-tauri/resources/unfold-core/unfold-core-daemon.exe
+    Copy-Item native/rust/target/release/unfold-sandbox-exec.exe desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec.exe
 
 The native daemon and sandbox launcher must be built for the same OS and CPU
 architecture as the Tauri host. Then run:
