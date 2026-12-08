@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::mpsc,
+    sync::{mpsc, watch},
 };
 #[cfg(unix)]
 use crate::ipc_protocol::bind_unix;
@@ -30,10 +30,11 @@ pub struct CoreState {
     pub snapshots: Arc<SnapshotStore>,
     pub sandbox_launcher: PathBuf,
     active_executions: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    shutdown: watch::Sender<bool>,
 }
 
 impl CoreState {
-    pub fn from_environment() -> io::Result<Self> {
+    pub fn from_environment(shutdown: watch::Sender<bool>) -> io::Result<Self> {
         let database = std::env::var_os("UNFOLD_CORE_DATABASE")
             .map(PathBuf::from)
             .unwrap_or_else(default_database_path);
@@ -61,6 +62,7 @@ impl CoreState {
             snapshots: Arc::new(snapshots),
             sandbox_launcher,
             active_executions: Arc::new(Mutex::new(HashMap::new())),
+            shutdown,
         })
     }
 }
@@ -189,12 +191,18 @@ where
         return handle_pty_connection(frame, reader, writer, state).await;
     }
     let response_type = frame.msg_type;
-    let response = dispatch(frame, state).await;
+    let requests_shutdown = response_type == MessageType::Shutdown;
+    let response = dispatch(frame, Arc::clone(&state)).await;
     let response_frame = match response {
         Ok(response) => encode_message(response_type, &response)?,
         Err(error) => encode_message(MessageType::Error, &CoreResponse::Error(error))?,
     };
-    write_frame(&mut writer, &response_frame).await
+    write_frame(&mut writer, &response_frame).await?;
+    // Signal only after the acknowledgement has been flushed to the client.
+    if requests_shutdown {
+        let _ = state.shutdown.send(true);
+    }
+    Ok(())
 }
 
 async fn dispatch(frame: Frame, state: Arc<CoreState>) -> Result<CoreResponse, ErrorResponse> {
@@ -301,6 +309,7 @@ async fn dispatch(frame: Frame, state: Arc<CoreState>) -> Result<CoreResponse, E
                 .map_err(|error| execution_error(error.to_string()))?;
             Ok(CoreResponse::SnapshotRestored(result))
         }
+        MessageType::Shutdown => Ok(CoreResponse::Acknowledged),
         _ => Err(ErrorResponse {
             code: "message_not_supported".into(),
             message: "message type is valid on the wire but is not a one-shot core operation".into(),
@@ -431,7 +440,8 @@ fn internal_error(message: String) -> ErrorResponse {
 }
 
 pub async fn run_daemon() -> io::Result<()> {
-    let state = Arc::new(CoreState::from_environment()?);
+    let (shutdown, mut shutdown_rx) = watch::channel(false);
+    let state = Arc::new(CoreState::from_environment(shutdown)?);
     #[cfg(unix)]
     {
         let path = std::env::var_os("UNFOLD_CORE_SOCKET")
@@ -452,6 +462,11 @@ pub async fn run_daemon() -> io::Result<()> {
                     signal?;
                     break;
                 }
+                changed = shutdown_rx.changed() => {
+                    if changed.is_ok() && *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
             }
         }
         let _ = tokio::fs::remove_file(path).await;
@@ -471,13 +486,18 @@ pub async fn run_daemon() -> io::Result<()> {
                     let state = Arc::clone(&state);
                     tokio::spawn(async move {
                         if let Err(error) = handle_connection(server, state).await {
-                            tracing::warn!(%error, "UNFOLD core named-pipe connection closed");
+                            tracing::warn!(%error, "UNFOLD core IPC connection closed");
                         }
                     });
                 }
                 signal = tokio::signal::ctrl_c() => {
                     signal?;
                     break;
+                }
+                changed = shutdown_rx.changed() => {
+                    if changed.is_ok() && *shutdown_rx.borrow() {
+                        break;
+                    }
                 }
             }
         }
