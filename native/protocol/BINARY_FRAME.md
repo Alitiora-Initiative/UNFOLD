@@ -42,3 +42,4 @@ Writers must encode the header in the order above and write the header and paylo
 - Linux/macOS: Unix-domain socket, default `/tmp/unfold.sock`, created with owner-only mode `0600`.
 - Windows: byte-mode named pipe, default `\\.\pipe\unfold-core`, first-instance ownership enabled by the daemon.
 - Linux/macOS socket paths are local IPC only. The Rust client library exposes bounded frame read/write routines for internal TCP links, but no public TCP listener is enabled by the daemon.
+- Tauri desktop host: creates a fresh Unix socket under a per-launch 0700 runtime directory, or a unique per-launch Windows named pipe. It checks the daemon with a random-nonce Ping before opening the main window. The host requests Shutdown on application exit; the daemon acknowledges before leaving its accept loop.
