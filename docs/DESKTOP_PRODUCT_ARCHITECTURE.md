@@ -61,9 +61,10 @@ match tested artifacts, not merely Rust cross-compilation.
   application-data directory. The host waits for a version-1 Ping with a
   matching random nonce before it considers daemon IPC ready.
 - The external main webview receives a Tauri remote capability only
-  for `http://127.0.0.1:43829/**`. Its permission file allows the six
-  PTY/core-status commands only; `build.rs` also registers only that custom
-  command allowlist. The backend child is monitored and an unexpected exit
+  for `http://127.0.0.1:43829/static/terminal.html`. The workspace and
+  Engineering Lab routes do not match this capability. Its permission file
+  allows the six PTY/core-status commands only; `build.rs` also registers
+  only that custom command allowlist. The backend child is monitored and an unexpected exit
   closes the desktop process rather than leaving a trusted-origin takeover
   window.
 - A Tauri diagnostic command reports IPC readiness only. It does not claim
