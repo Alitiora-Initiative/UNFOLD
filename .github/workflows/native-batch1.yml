@@ -80,6 +80,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      - name: Set up Python for desktop resources
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Generate desktop app icon
+        run: python scripts/generate_desktop_icon.py
       - name: Prepare resource paths for compile-time configuration
         shell: bash
         run: |
