@@ -57,8 +57,11 @@ during shutdown. The desktop includes an early native PTY console for
 ordinary shell commands, using per-session Tauri streaming channels and a
 managed workspace. Output is flow-controlled with a 32-event acknowledgement
 window; native socket output and per-session command queues are bounded too.
-This is not yet a full VT/xterm emulator, and it does not certify sandbox
-execution on a user's normal desktop. Desktop installer artifacts are not yet
+The loopback webview is pinned to port 43829 and receives only six native PTY/
+health commands through a least-privilege Tauri capability. A challenge-response
+HMAC verifies the local API sidecar before the webview opens. This is not yet a
+full VT/xterm emulator, and it does not certify sandbox execution on a user's
+normal desktop. Desktop installer artifacts are not yet
 a verified public release: code signing, macOS notarization, clean-machine
 installation, upgrade/uninstall tests, per-platform sandbox execution and
 signed auto-updates remain release gates.
