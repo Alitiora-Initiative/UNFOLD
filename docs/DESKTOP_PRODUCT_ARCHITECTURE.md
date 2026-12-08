@@ -52,10 +52,12 @@ match tested artifacts, not merely Rust cross-compilation.
 - A Tauri diagnostic command reports IPC readiness only. It does not claim
   that the OS sandbox can run on the current machine or that a terminal UI is
   present.
-- On normal exit, the host requests an acknowledged daemon shutdown, waits for
-  a bounded period and terminates the daemon if it does not exit. Tracked
-  isolated executions receive cancellation and the daemon waits briefly for
-  them to settle before exiting.
+- On normal exit, the host requests an acknowledged daemon shutdown and
+  allows up to 12 seconds for bounded cleanup before terminating the daemon.
+  The daemon closes its admission gate under the same lock used to register
+  SandboxExecute/ShellExecute work, cancels registered process operations,
+  notifies PTY handlers to terminate and reap children, and joins IPC handlers
+  before removing the Unix socket.
 - The Python service is also terminated on desktop exit. The desktop UI uses
   the same-origin local API; neither local service is exposed as a public
   network listener.
