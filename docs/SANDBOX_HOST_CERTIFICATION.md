@@ -24,6 +24,7 @@ The helper `scripts/sandbox_host_smoke.py` builds no production deployment and p
 - the host-selected sandbox launcher exists;
 - the default registered runner profile accepts a bounded command;
 - the command can write and read a marker inside the supplied workspace;
+- a native PTY probe verifies controlling-terminal setup, standard descriptors, `/dev/tty` and `/dev/ptmx` on Unix, and a two-way shell input/output handshake;
 - the daemon shuts down cleanly after the test.
 
 Linux additionally requires a provisioned default rootfs and cgroup v2 with `cpu`, `memory` and `pids` controllers delegated to the configured cgroup directory. The cgroup implementation verifies the delegated controllers and enables them in the empty UNFOLD subtree; it fails closed when the host cannot provide them.
@@ -49,7 +50,7 @@ Build and run:
 
 ```sh
 cargo build --manifest-path native/rust/Cargo.toml \
-  --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec
+  --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec --bin unfold-pty-host-smoke
 sudo -E python3 scripts/sandbox_host_smoke.py native/rust/target/debug
 ```
 
@@ -57,7 +58,7 @@ The runner process needs permission to create a cgroup beneath the delegated dir
 
 ## Reproduce on macOS or Windows
 
-Build the same three binaries natively for the current operating system, then run:
+Build the daemon, control client, sandbox launcher and PTY host-smoke binary natively for the current operating system, then run:
 
 ```sh
 python scripts/sandbox_host_smoke.py native/rust/target/debug
@@ -76,4 +77,4 @@ The smoke test does not yet prove:
 - that separate OS users or concurrent tenants cannot access one another's workspaces;
 - that the PTY's xterm/VT behavior is compatible with every full-screen terminal program.
 
-Those tests need a dedicated threat model, hostile fixtures, fault injection, target-host review and an independent security assessment. Docker remains the default Build & Verify backend; the desktop PTY smoke test does not switch queued builds to the native daemon.
+Those tests need a dedicated threat model, hostile fixtures, fault injection, target-host review and an independent security assessment. The PTY host probe is a functional smoke test for TTY setup and input/output; it does not establish complete xterm/VT compatibility or prove resistance to malicious terminal programs. Docker remains the default Build & Verify backend; the desktop PTY smoke test does not switch queued builds to the native daemon.

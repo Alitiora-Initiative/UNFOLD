@@ -88,7 +88,7 @@ jobs:
       - name: Provision the default Build & Verify rootfs
         run: sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs scripts/provision_core_rootfs.sh default
       - name: Build native daemon, control client and sandbox launcher
-        run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec
+        run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec --bin unfold-pty-host-smoke
       - name: Run real-host Linux sandbox probe
         run: |
           sudo env \
@@ -159,7 +159,7 @@ jobs:
       - name: Generate desktop app icon
         run: python scripts/generate_desktop_icon.py
       - name: Build native sandbox binaries for host execution test
-        run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec
+        run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec --bin unfold-pty-host-smoke
       - name: Execute native sandbox on this Windows/macOS host
         run: python scripts/sandbox_host_smoke.py native/rust/target/debug
       - name: Prepare resource paths for compile-time configuration

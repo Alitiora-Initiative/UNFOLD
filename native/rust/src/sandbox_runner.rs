@@ -891,7 +891,7 @@ fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
         path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
     }
     format!(
-        "(version 1)\n(deny default)\n(allow process*)\n(allow file-read* (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/Library/Developer\") (subpath \"/Applications/Xcode.app\") (subpath \"{}\") (subpath \"{}\"))\n(allow file-write* (subpath \"{}\") (subpath \"{}\") (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\"))\n(deny network*)\n(allow sysctl-read)\n",
+        "(version 1)\n(deny default)\n(allow process*)\n(allow file-read* (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/Library/Developer\") (subpath \"/Applications/Xcode.app\") (subpath \"{}\") (subpath \"{}\") (literal \"/dev/tty\") (literal \"/dev/ptmx\"))\n(allow file-write* (subpath \"{}\") (subpath \"{}\") (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\"))\n(deny network*)\n(allow sysctl-read)\n",
         quote(workspace), quote(temp), quote(workspace), quote(temp)
     )
 }
