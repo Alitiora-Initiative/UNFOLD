@@ -124,6 +124,8 @@ def test_native_terminal_is_wired_to_tauri_pty_channels_and_not_browser_process_
     assert 'invoke("pty_close"' in javascript
     assert 'invoke("pty_ack_output"' in javascript
     assert "pendingOutputAcks" in javascript
+    assert "pendingTerminalEvent" in javascript
+    assert "finishSession(pendingTerminalEvent)" in javascript
     assert "event.sequence" in javascript
     assert "onEvent: streamChannel" in javascript
     assert "managed sandbox workspace" in javascript
