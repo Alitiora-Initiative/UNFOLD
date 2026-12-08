@@ -63,7 +63,7 @@ def main() -> int:
             raise SystemExit("macOS sandbox-exec is unavailable on this host.")
     else:
         system_root = Path(env.get("SystemRoot", r"C:\Windows"))
-        require_file(system_root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe", "Windows PowerShell")
+        require_file(system_root / "System32" / "cmd.exe", "Windows command processor")
 
     with tempfile.TemporaryDirectory(prefix="unfold-sandbox-host-") as temporary:
         root = Path(temporary).resolve()
@@ -77,12 +77,17 @@ def main() -> int:
 
         if system == "windows":
             env["UNFOLD_CORE_PIPE"] = r"\\.\pipe\unfold-core-" + uuid.uuid4().hex
-            shell = Path(env.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-            escaped_path = str(proof_file).replace("'", "''")
-            command = [
-                str(shell), "-NoProfile", "-NonInteractive", "-Command",
-                f"Set-Content -LiteralPath '{escaped_path}' -Value '{marker}' -NoNewline; Get-Content -Raw -LiteralPath '{escaped_path}'",
-            ]
+            shell = Path(env.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
+            batch_file = workspace / "sandbox-host-smoke.cmd"
+            batch_file.write_text(
+                "@echo off\r\n"
+                f">\"{proof_file}\" <nul set /p \"={marker}\"\r\n"
+                f"<\"{proof_file}\" set /p \"observed=\"\r\n"
+                f"if not \"%observed%\"==\"{marker}\" exit /b 24\r\n"
+                "echo %observed%\r\n",
+                encoding="ascii",
+            )
+            command = [str(shell), "/d", "/q", "/c", str(batch_file)]
         else:
             env["UNFOLD_CORE_SOCKET"] = str(root / "core.sock")
             if system == "linux":
@@ -134,7 +139,19 @@ def main() -> int:
                 if not proof_file.is_file() or proof_file.read_text(encoding="utf-8") != marker:
                     raise SystemExit("Sandbox did not create the expected file in its assigned workspace.")
                 print(f"PASS: {system} native sandbox executed, returned output and wrote the test workspace.")
-                run_command([str(pty_smoke), str(sandbox_exec), str(pty_workspace)], env, timeout=90)
+                pty_command = [str(pty_smoke), str(sandbox_exec), str(pty_workspace)]
+                if system == "windows":
+                    pty_script = pty_workspace / "pty-host-smoke.cmd"
+                    pty_script.write_text(
+                        "@echo off\r\n"
+                        "echo UNFOLD_PTY_READY\r\n"
+                        "set /p \"response=\"\r\n"
+                        'if /I not "%response%"=="UNFOLD_PTY_INPUT_OK" exit /b 24\r\n'
+                        "echo UNFOLD_PTY_OK\r\n",
+                        encoding="ascii",
+                    )
+                    pty_command.append(str(pty_script))
+                run_command(pty_command, env, timeout=90)
                 run_command([str(corectl), "shutdown"], env, timeout=15)
                 daemon_process.wait(timeout=15)
                 return 0

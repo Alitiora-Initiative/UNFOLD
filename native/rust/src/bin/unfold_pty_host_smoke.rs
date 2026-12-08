@@ -34,11 +34,14 @@ async fn receive_until(
 }
 
 #[cfg(windows)]
-fn shell_command() -> (PathBuf, Vec<String>, Vec<u8>) {
+fn shell_command(script_path: PathBuf) -> (PathBuf, Vec<String>, Vec<u8>) {
     let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let shell = PathBuf::from(root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
-    let script = "Write-Output 'UNFOLD_PTY_READY'; $response = [Console]::ReadLine(); if ($response -ne 'UNFOLD_PTY_INPUT_OK') { exit 24 }; Write-Output 'UNFOLD_PTY_OK'";
-    (shell, vec!["-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), script.into()], b"UNFOLD_PTY_INPUT_OK\r\n".to_vec())
+    let shell = PathBuf::from(root).join("System32").join("cmd.exe");
+    (
+        shell,
+        vec!["/d".into(), "/q".into(), "/c".into(), script_path.to_string_lossy().into_owned()],
+        b"UNFOLD_PTY_INPUT_OK\r\n".to_vec(),
+    )
 }
 
 #[cfg(not(windows))]
@@ -53,6 +56,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
     let launcher = PathBuf::from(args.next().ok_or("missing sandbox launcher")?).canonicalize()?;
     let workspace = PathBuf::from(args.next().ok_or("missing workspace")?).canonicalize()?;
+    #[cfg(windows)]
+    let (executable, arguments, input) = {
+        let script_path = PathBuf::from(args.next().ok_or("missing Windows PTY test script")?);
+        shell_command(script_path)
+    };
+    #[cfg(not(windows))]
     let (executable, arguments, input) = shell_command();
     let mut limits = ResourceLimits::default();
     limits.timeout_ms = 25_000;
