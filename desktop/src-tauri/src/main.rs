@@ -2,10 +2,9 @@
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     net::{SocketAddr, TcpListener, TcpStream},
     process::{Child, Command, Stdio},
-    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
@@ -124,14 +123,15 @@ fn stop_core_daemon(handle: &tauri::AppHandle) {
 
 impl Drop for BackendProcess {
     fn drop(&mut self) {
-        if let Ok(child) = self.0.get_mut() {
+        self.stop_monitor.store(true, Ordering::Release);
+        if let Ok(child) = self.child.get_mut() {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
 }
 
-fn service_ready(address: &str) -> bool {
+fn service_ready(address: &str, local_token: &str) -> bool {
     let Ok(socket_address) = address.parse::<SocketAddr>() else {
         return false;
     };
@@ -140,24 +140,73 @@ fn service_ready(address: &str) -> bool {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-    if stream
-        .write_all(b"GET /api/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        .is_err()
-    {
+    let Ok(challenge) = launch_secret() else {
+        return false;
+    };
+    let request = format!(
+        "GET /api/desktop/handshake HTTP/1.1\\r\\nHost: {address}\\r\\nX-UNFOLD-Desktop-Challenge: {challenge}\\r\\nConnection: close\\r\\n\\r\\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
         return false;
     }
-    let mut status = String::new();
-    BufReader::new(stream).read_line(&mut status).is_ok()
-        && (status.starts_with("HTTP/1.1 200") || status.starts_with("HTTP/1.0 200"))
+    let mut response_bytes = Vec::new();
+    if BufReader::new(stream).read_to_end(&mut response_bytes).is_err() {
+        return false;
+    }
+    let response = String::from_utf8_lossy(&response_bytes);
+    let Some((headers, body)) = response.split_once("\\r\\n\\r\\n") else {
+        return false;
+    };
+    let Some(status) = headers.lines().next() else {
+        return false;
+    };
+    if !status.starts_with("HTTP/1.1 200") && !status.starts_with("HTTP/1.0 200") {
+        return false;
+    }
+    let Ok(payload) = serde_json::from_str::<DesktopHandshakeResponse>(body.trim()) else {
+        return false;
+    };
+    let Ok(proof) = hex::decode(payload.proof) else {
+        return false;
+    };
+    let Ok(mut mac) = HmacSha256::new_from_slice(local_token.as_bytes()) else {
+        return false;
+    };
+    mac.update(challenge.as_bytes());
+    mac.verify_slice(&proof).is_ok()
 }
 
-fn free_loopback_port() -> Result<u16, String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|_| "Could not reserve a local service port".to_string())?;
-    listener
-        .local_addr()
-        .map(|address| address.port())
-        .map_err(|_| "Could not read the local service port".to_string())
+fn desktop_backend_port() -> Result<u16, String> {
+    let listener = TcpListener::bind(("127.0.0.1", DESKTOP_BACKEND_PORT))
+        .map_err(|_| "The UNFOLD desktop loopback port is already in use.".to_string())?;
+    drop(listener);
+    Ok(DESKTOP_BACKEND_PORT)
+}
+
+fn monitor_backend(handle: tauri::AppHandle, stop_monitor: Arc<AtomicBool>) {
+    thread::spawn(move || {
+        while !stop_monitor.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(250));
+            if stop_monitor.load(Ordering::Acquire) {
+                break;
+            }
+            let Some(state) = handle.try_state::<BackendProcess>() else {
+                break;
+            };
+            let exited = match state.child.lock() {
+                Ok(mut child) => match child.try_wait() {
+                    Ok(Some(_)) | Err(_) => true,
+                    Ok(None) => false,
+                },
+                Err(_) => true,
+            };
+            if exited {
+                stop_monitor.store(true, Ordering::Release);
+                handle.exit(1);
+                break;
+            }
+        }
+    });
 }
 
 fn backend_path(app: &tauri::App) -> Result<std::path::PathBuf, String> {
