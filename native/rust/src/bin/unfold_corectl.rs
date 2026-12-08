@@ -98,6 +98,7 @@ async fn run() -> io::Result<i32> {
                 return Err(invalid("shell command string is required"));
             }
             (encode_message(MessageType::ShellExecute, &ShellExecuteRequest {
+                request_id: Some(new_request_id()?),
                 workspace,
                 source,
                 limits: ResourceLimits::default(),
