@@ -43,7 +43,10 @@ impl CoreState {
     }
 
     fn active_execution_count(&self) -> usize {
-        self.active_executions.lock().map(|active| active.len()).unwrap_or(0)
+        self.active_executions
+            .lock()
+            .map(|active| active.len())
+            .unwrap_or(usize::MAX)
     }
 
     pub fn from_environment(shutdown: watch::Sender<bool>) -> io::Result<Self> {
