@@ -546,9 +546,33 @@ fn execute_linux_sandbox_child(config: LinuxSandboxChildConfig) -> io::Result<()
     let workspace = fs::canonicalize(&request.workspace)
         .map_err(|error| sandbox_stage_error("canonicalize sandbox workspace in child", error))?;
     unsafe {
-        create_process_session().map_err(|error| sandbox_stage_error("create sandbox session", error))?;
-        if config.attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
-            return Err(sandbox_stage_error("claim inherited PTY as controlling terminal", io::Error::last_os_error()));
+        if config.attach_terminal {
+            // portable-pty already started the outer unfold-sandbox-exec
+            // process as the PTY session leader and assigned the slave as its
+            // controlling terminal. This helper inherits that session and
+            // foreground process group. Calling setsid/TIOCSCTTY again would
+            // try to steal a terminal still owned by the live parent and fail
+            // with EPERM. Verify the inherited terminal instead.
+            for descriptor in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+                if libc::isatty(descriptor) != 1 {
+                    return Err(sandbox_stage_error(
+                        "verify inherited PTY descriptor",
+                        io::Error::new(io::ErrorKind::NotConnected, format!("file descriptor {descriptor} is not a terminal")),
+                    ));
+                }
+            }
+            let foreground_group = libc::tcgetpgrp(libc::STDIN_FILENO);
+            if foreground_group < 0 {
+                return Err(sandbox_stage_error("read inherited PTY foreground process group", io::Error::last_os_error()));
+            }
+            if foreground_group != libc::getpgrp() {
+                return Err(sandbox_stage_error(
+                    "verify inherited PTY foreground process group",
+                    io::Error::new(io::ErrorKind::PermissionDenied, "sandbox helper is not in the inherited terminal's foreground process group"),
+                ));
+            }
+        } else {
+            create_process_session().map_err(|error| sandbox_stage_error("create non-interactive sandbox session", error))?;
         }
         if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
             return Err(sandbox_stage_error("set parent-death signal", io::Error::last_os_error()));
