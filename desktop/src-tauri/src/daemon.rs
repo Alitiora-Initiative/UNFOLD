@@ -35,7 +35,7 @@ const RUNNER_CONFIGURATION_ENV: &[&str] = &[
 ];
 
 #[derive(Clone)]
-enum CoreEndpoint {
+pub(crate) enum CoreEndpoint {
     #[cfg(unix)]
     Unix(PathBuf),
     #[cfg(windows)]
@@ -231,6 +231,10 @@ impl CoreDaemonProcess {
 
     fn exchange(&self, message_type: u16, payload: &[u8]) -> io::Result<(u16, Vec<u8>)> {
         exchange_endpoint(&self.endpoint, message_type, payload)
+    }
+
+    pub(crate) fn endpoint(&self) -> CoreEndpoint {
+        self.endpoint.clone()
     }
 
     pub fn status(&self) -> CoreEngineStatus {
