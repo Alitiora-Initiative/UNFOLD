@@ -1,6 +1,6 @@
 # UNFOLD shared core engine
 
-This Rust crate is the shared headless execution core for UNFOLD's native execution architecture. One framed IPC protocol connects the daemon, terminal client, snapshots and job execution. The Python worker has an opt-in `core-daemon` transport; Docker remains the default backend until a dedicated host has passed operational sandbox tests. The packaged Tauri desktop host has not yet completed its daemon lifecycle integration. For the overall component map, see [the native core guide](../README.md).
+This Rust crate is the shared headless execution core for UNFOLD's native execution architecture. One framed IPC protocol connects the daemon, terminal client, snapshots and job execution. The Python worker has an opt-in `core-daemon` transport; Docker remains the default backend until a dedicated host has passed operational sandbox tests. The Tauri desktop host now bundles the matching daemon and sandbox launcher, starts the daemon on a per-launch local IPC endpoint, waits for a protocol Ping, and requests acknowledged shutdown on application exit. This is process lifecycle supervision only; a visible desktop PTY terminal and real-host sandbox certification remain release gates. For the overall component map, see [the native core guide](../README.md).
 
 ## Build
 
@@ -29,7 +29,7 @@ The sandbox does not silently switch to an unsandboxed subprocess when a platfor
 
 ## Shared IPC
 
-See [the binary frame contract](../protocol/BINARY_FRAME.md) for the 15-byte big-endian frame header, CRC-32, message registry and socket/pipe endpoints. The Rust library exposes typed MessagePack helpers and bounded async frame readers/writers. Long-running `SandboxExecute` requests carry a unique `request_id`; a second connection sends `CancelExecution`, and the daemon atomically sets the execution's cancellation flag before the platform runner terminates the process tree. Unix sockets are owner-only; the Windows named pipe rejects remote clients.
+See [the binary frame contract](../protocol/BINARY_FRAME.md) for the 15-byte big-endian frame header, CRC-32, message registry and socket/pipe endpoints. The Rust library exposes typed MessagePack helpers and bounded async frame readers/writers. Message type 14 is the owner-local `Shutdown` request; the daemon flushes its acknowledgement before signalling its accept loop to exit. Long-running `SandboxExecute` requests carry a unique `request_id`; a second connection sends `CancelExecution`, and the daemon atomically sets the execution's cancellation flag before the platform runner terminates the process tree. Unix sockets are owner-only; the Windows named pipe rejects remote clients.
 
 ## Snapshots
 
@@ -47,4 +47,4 @@ Docker remains the default Build & Verify backend. On a dedicated Linux executio
 
 ## Product integration boundary
 
-The learner-facing entry point is [Learn & Build](../../static/learn.html). Its starter briefs use registered project types and the existing Build & Verify queue; they do not start a PTY or select an arbitrary runner image. The Rust daemon remains a separate native component until the Tauri host provisions, authenticates and supervises its lifecycle on each supported operating system.
+The learner-facing entry point is [Learn & Build](../../static/learn.html). Its starter briefs use registered project types and the existing Build & Verify queue; they do not start a PTY or select an arbitrary runner image. The Tauri host now supervises the daemon process and exposes an IPC health command, but it does not yet expose a native PTY terminal or bridge desktop project checks into the daemon.
