@@ -63,6 +63,10 @@ provision_profile() {
     rm -f -- "$cleanup_archive"
     cleanup_archive=""
 
+    # mktemp creates the stage with mode 0700. The sandbox drops to a dedicated
+    # UID before exec, so the rootfs mount point itself must be traversable.
+    chmod 0755 "$cleanup_stage"
+
     for directory in workspace tmp build-tmp sandbox-tmp .oldroot dev; do
         install -d -m 0755 "$cleanup_stage/$directory"
     done
@@ -110,12 +114,22 @@ provision_profile() {
     printf 'UNFOLD_SANDBOX_ROOTFS_%s=%s\n' "$(printf '%s' "$profile" | tr '[:lower:]' '[:upper:]')" "$target"
 }
 
-provision_profile default Dockerfile.build-runner unfold-build-runner:1 /usr/local/bin/python
-provision_profile native Dockerfile.build-runner-native unfold-build-runner-native:1 /usr/bin/python3
-provision_profile go Dockerfile.build-runner-go unfold-build-runner-go:1 /usr/bin/python3
-provision_profile dotnet Dockerfile.build-runner-dotnet unfold-build-runner-dotnet:1 /usr/bin/python3
-provision_profile rust Dockerfile.build-runner-rust unfold-build-runner-rust:1 /usr/bin/python3
-provision_profile typescript Dockerfile.build-runner-typescript unfold-build-runner-typescript:1 /usr/bin/python3
-provision_profile solidity Dockerfile.build-runner-solidity unfold-build-runner-solidity:1 /usr/bin/python3
+requested_profiles=("$@")
+if [[ "${#requested_profiles[@]}" -eq 0 ]]; then
+    requested_profiles=(default native go dotnet rust typescript solidity)
+fi
 
-printf '%s\n' "Rootfs provisioning complete. Configure the printed UNFOLD_SANDBOX_ROOTFS_* variables on unfold-core-daemon."
+for profile in "${requested_profiles[@]}"; do
+    case "$profile" in
+        default) provision_profile default Dockerfile.build-runner unfold-build-runner:1 /usr/local/bin/python ;;
+        native) provision_profile native Dockerfile.build-runner-native unfold-build-runner-native:1 /usr/bin/python3 ;;
+        go) provision_profile go Dockerfile.build-runner-go unfold-build-runner-go:1 /usr/bin/python3 ;;
+        dotnet) provision_profile dotnet Dockerfile.build-runner-dotnet unfold-build-runner-dotnet:1 /usr/bin/python3 ;;
+        rust) provision_profile rust Dockerfile.build-runner-rust unfold-build-runner-rust:1 /usr/bin/python3 ;;
+        typescript) provision_profile typescript Dockerfile.build-runner-typescript unfold-build-runner-typescript:1 /usr/bin/python3 ;;
+        solidity) provision_profile solidity Dockerfile.build-runner-solidity unfold-build-runner-solidity:1 /usr/bin/python3 ;;
+        *) printf 'Unsupported runner profile: %s\\n' "$profile" >&2; exit 64 ;;
+    esac
+done
+
+printf '%s\\n' "Rootfs provisioning complete. Configure the printed UNFOLD_SANDBOX_ROOTFS_* variables on unfold-core-daemon."

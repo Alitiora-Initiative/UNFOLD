@@ -649,20 +649,40 @@ struct Cgroup {
 #[cfg(target_os = "linux")]
 impl Cgroup {
     fn create(root: &Path, limits: &ResourceLimits) -> io::Result<Self> {
-        let controllers = Path::new("/sys/fs/cgroup/cgroup.controllers");
-        if !controllers.is_file() {
+        if !Path::new("/sys/fs/cgroup/cgroup.controllers").is_file() {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "host does not expose cgroup v2"));
-        }
-        let available = fs::read_to_string(controllers)?;
-        for required in ["cpu", "memory", "pids"] {
-            if !available.split_whitespace().any(|controller| controller == required) {
-                return Err(io::Error::new(io::ErrorKind::Unsupported, format!("cgroup v2 controller {required} is unavailable")));
-            }
         }
         fs::create_dir_all(root)?;
         let root_metadata = fs::symlink_metadata(root)?;
         if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cgroup root must be a real delegated directory"));
+        }
+        let required = ["cpu", "memory", "pids"];
+        let available = fs::read_to_string(root.join("cgroup.controllers"))
+            .map_err(|error| io::Error::new(error.kind(), format!("delegated cgroup root is unavailable: {error}")))?;
+        for controller in required {
+            if !available.split_whitespace().any(|item| item == controller) {
+                return Err(io::Error::new(io::ErrorKind::Unsupported, format!("delegated cgroup root does not provide the {controller} controller")));
+            }
+        }
+        let subtree_control = root.join("cgroup.subtree_control");
+        let enabled = fs::read_to_string(&subtree_control)?;
+        let missing = required
+            .into_iter()
+            .filter(|controller| !enabled.split_whitespace().any(|item| item == *controller))
+            .map(|controller| format!("+{controller}"))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            let update = format!("{}\\n", missing.join(" "));
+            write_control(&subtree_control, update.as_bytes()).map_err(|error| {
+                io::Error::new(error.kind(), format!("cannot enable delegated cgroup controllers: {error}"))
+            })?;
+        }
+        let enabled = fs::read_to_string(&subtree_control)?;
+        for controller in required {
+            if !enabled.split_whitespace().any(|item| item == controller) {
+                return Err(io::Error::new(io::ErrorKind::Unsupported, format!("delegated cgroup root did not enable the {controller} controller")));
+            }
         }
         let id = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let path = root.join(format!("job-{}-{id}", std::process::id()));
