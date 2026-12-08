@@ -297,7 +297,12 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            core_engine_status, pty_open, pty_input, pty_resize, pty_close, pty_ack_output
+            core_engine_status,
+            pty_open,
+            pty_input,
+            pty_resize,
+            pty_close,
+            pty_ack_output
         ])
         .build(tauri::generate_context!())
         .expect("UNFOLD desktop host could not initialize");
