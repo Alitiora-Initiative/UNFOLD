@@ -32,6 +32,8 @@ Each track opens Code Studio with a concrete source-project brief. The user revi
 
 The wider community vision—education, reviewed extensions, game tooling, hackathons and collaborative engineering—extends this systems foundation. It does not replace it. See [the engineering track guide](docs/LEARN_AND_BUILD.md).
 
+For the next engineering milestones, release gates and research-backed improvements, see [Technical Recommendations and Engineering Priorities](docs/TECHNICAL_RECOMMENDATIONS.md). It prioritises native sandbox certification, desktop PTY integration, portable project environments, build provenance and security before optional remote-workspace or AI layers.
+
 ## Privacy and community direction
 
 The roadmap includes explicit local/private, invite-only and public sharing choices; a separate protected place for credentials; downloadable project and build evidence; and an opt-in developer community for project discovery, learning, peer review and hackathons. These are product goals, not claims that a public community, encrypted cloud vault or hackathon platform is already live.
