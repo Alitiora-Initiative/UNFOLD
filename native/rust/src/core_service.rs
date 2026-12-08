@@ -450,6 +450,7 @@ where
         mpsc::channel::<(Frame, Option<tokio::sync::oneshot::Sender<bool>>)>(64);
     let (writer_space_tx, mut writer_space_rx) = watch::channel(0u64);
     let writer_task = tokio::spawn(async move {
+        let mut writer = writer;
         let mut space_epoch = 0u64;
         while let Some((frame, completion)) = outbound_rx.recv().await {
             space_epoch = space_epoch.wrapping_add(1);
