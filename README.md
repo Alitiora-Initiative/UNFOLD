@@ -53,8 +53,10 @@ core daemon through versioned local IPC, including a nonce-checked health probe
 and acknowledged shutdown. Both child services start with cleared, allowlisted environments; only the
 Python sidecar receives explicitly supported model-provider settings. The daemon
 cancels registered shell/build processes and terminates active PTY children
-during shutdown. This does not yet provide a visible native
-terminal or certify sandbox execution on a user's normal desktop. Desktop installer
+during shutdown. The desktop includes an early native PTY console for
+ordinary shell commands, using per-session Tauri streaming channels and a
+managed workspace. It is not yet a full VT/xterm emulator, and it does not
+certify sandbox execution on a user's normal desktop. Desktop installer
 artifacts are not yet a verified public release: code signing, macOS
 notarization, clean-machine installation, upgrade/uninstall tests, per-platform
 sandbox execution and signed auto-updates remain release gates.
