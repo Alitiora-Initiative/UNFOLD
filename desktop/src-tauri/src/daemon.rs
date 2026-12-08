@@ -19,6 +19,20 @@ const IPC_HEADER_LEN: usize = 15;
 const IPC_MAX_CONTROL_PAYLOAD: usize = 4096;
 const MSG_PING: u16 = 1;
 const MSG_SHUTDOWN: u16 = 14;
+const RUNNER_CONFIGURATION_ENV: &[&str] = &[
+    "UNFOLD_SANDBOX_ROOTFS",
+    "UNFOLD_SANDBOX_ROOTFS_DEFAULT",
+    "UNFOLD_SANDBOX_ROOTFS_NATIVE",
+    "UNFOLD_SANDBOX_ROOTFS_GO",
+    "UNFOLD_SANDBOX_ROOTFS_DOTNET",
+    "UNFOLD_SANDBOX_ROOTFS_RUST",
+    "UNFOLD_SANDBOX_ROOTFS_TYPESCRIPT",
+    "UNFOLD_SANDBOX_ROOTFS_SOLIDITY",
+    "UNFOLD_CGROUP_ROOT",
+    "UNFOLD_REQUIRE_CGROUP_V2",
+    "UNFOLD_SANDBOX_UID",
+    "UNFOLD_SANDBOX_GID",
+];
 
 #[derive(Clone)]
 enum CoreEndpoint {
@@ -116,12 +130,22 @@ impl CoreDaemonProcess {
 
         let mut command = Command::new(&daemon_path);
         command
+            .env_clear()
             .env("UNFOLD_CORE_DATABASE", &database_path)
             .env("UNFOLD_SANDBOX_EXEC", &launcher_path)
             .env("RUST_LOG", "info")
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(log));
+        for key in RUNNER_CONFIGURATION_ENV {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", system_root);
+        }
 
         match &endpoint {
             #[cfg(unix)]
