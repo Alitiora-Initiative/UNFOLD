@@ -19,11 +19,12 @@ through local IPC.
 ## Build prerequisites
 
 Install Rust stable, Node.js 22+, platform Tauri system dependencies, Python 3.12.x (the version pinned in `.python-version`),
-and requirements.txt. Install Tauri CLI 2 and PyInstaller. The terminal frontend dependencies are pinned in `package-lock.json`.
+and requirements.txt. Install Tauri CLI 2 and PyInstaller. Direct terminal frontend dependency versions are pinned in `package.json`; npm generates a lockfile for each clean build.
 
 From the repository root:
 
-    npm ci
+    npm install --no-audit --no-fund
+    npm run test:terminal
     npm run build:terminal
     python -m pip install -r requirements.txt
     python -m pip install pyinstaller
@@ -70,7 +71,7 @@ The shared native execution core has PTY, shell, snapshot and sandbox implementa
 
 The desktop now exposes a managed xterm.js native PTY terminal at [`/static/terminal.html`](../static/terminal.html), linked from the main workspace. Tauri commands open, reattach to, send input to, resize and close sessions. Webview reload preserves a locally serialized terminal screen and reattaches to the still-running PTY by its random per-session identifier. A bounded 2 MiB output replay buffer fills any recent output gap; when older output has been evicted the UI displays an explicit gap notice. Closing or restarting the desktop intentionally terminates the PTY and leaves the saved transcript available. Output is delivered over a per-session typed Tauri Channel with an acknowledgement window capped at 32 unacknowledged events, a separate 32-entry acknowledgement queue and a 32 MiB cumulative PTY output budget. The native daemon also uses a 64-frame socket-writer queue and a 64-chunk PTY reader queue, while each desktop PTY session has a separate 64-command input/resize/close queue; overloaded input/resize calls return a busy error instead of accumulating indefinitely. The renderer cannot select an executable or a host filesystem path: the native host selects the platform shell and a managed per-user workspace, and the daemon launches it through `unfold-sandbox-exec`. Linux workspace ownership is aligned to the configured sandbox UID/GID when the desktop is launched as root.
 
-The remote Tauri capability matches only `http://127.0.0.1:43829/static/terminal.html` in the `main` window; the workspace and Engineering Lab pages do not receive PTY IPC access. It exposes only the PTY lifecycle and core IPC status commands; a build-time app manifest restricts the registered custom-command allowlist to those same six commands. The backend does not receive the launch token in its readiness probe: the host sends a fresh 256-bit challenge, verifies a returned HMAC-SHA256 proof with its launch secret, and only then opens the webview. The backend sidecar is monitored and the desktop exits if it dies, preventing a replacement process from silently inheriting the trusted origin. This narrows the IPC origin and command surface, but a compromised script already running in the trusted main webview can still invoke its permitted commands.
+The remote Tauri capability matches only `http://127.0.0.1:43829/static/terminal.html` in the `main` window; the workspace and Engineering Lab pages do not receive PTY IPC access. It exposes only the PTY lifecycle and core IPC status commands; a build-time app manifest restricts the registered custom-command allowlist to those same seven commands. The backend does not receive the launch token in its readiness probe: the host sends a fresh 256-bit challenge, verifies a returned HMAC-SHA256 proof with its launch secret, and only then opens the webview. The backend sidecar is monitored and the desktop exits if it dies, preventing a replacement process from silently inheriting the trusted origin. This narrows the IPC origin and command surface, but a compromised script already running in the trusted main webview can still invoke its permitted commands.
 
 The renderer now uses the MIT-licensed xterm.js VT emulator with its Fit and Serialize addons. It supports ANSI colour, cursor addressing, alternate-screen buffers, Unicode input and full-screen terminal applications supported by the emulator. The host PTY advertises `xterm-256color` and true-colour capabilities. This is terminal emulation compatibility, not a claim that every TTY feature or every application's terminal quirks have been certified. The visible console also does not route Build & Verify jobs through the daemon. A successful Ping proves only that the daemon is responding over IPC; it does not prove that the current host can execute a sandboxed job. Linux PTY execution still requires cgroup-v2 delegation and a provisioned `default` rootfs profile containing the requested shell. macOS Seatbelt and Windows AppContainer/Job Object paths still need dedicated real-host execution tests. The UI must not fall back to unsandboxed host execution. Auto-updates, code signing, notarization, clean-machine install/upgrade/uninstall tests and signed update metadata remain separate release gates.
 
@@ -124,11 +125,11 @@ user's local IPC resources. Do not put long-lived secrets in IPC payloads.
 The shutdown deadline is a process-cleanup bound, not a guarantee that an
 uncooperative or kernel-stuck child can be safely reaped before the host timeout.
 
-The next desktop milestone is a full VT-compatible terminal layer,
-stronger output flow control, terminal reconnect/session recovery, and truthful
-per-platform sandbox readiness reporting. The IPC status command remains
-diagnostic only. The early console does not certify that arbitrary project source
-can run safely on a developer's normal desktop host.
+The remaining terminal milestone is real-host sandbox certification and
+compatibility testing of full-screen applications across the supported shells.
+The implementation now has VT emulation, bounded output, session replay and
+webview-reload reattachment. The IPC status command remains diagnostic only;
+this does not certify arbitrary project code as safe on a desktop host.
 
 The hosted MCP HTTP gateway is deliberately disabled when
 UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration
