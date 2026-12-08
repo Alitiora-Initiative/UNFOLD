@@ -1,8 +1,9 @@
 # UNFOLD desktop application
 
 UNFOLD is being delivered as a standalone desktop product. The native host is
-Tauri 2 (Rust); it starts the existing Python/FastAPI engine as a bundled local
-sidecar and opens the product UI from a loopback-only HTTP origin.
+Tauri 2 (Rust). It starts the bundled Python/FastAPI engine on a loopback-only
+HTTP origin and separately supervises the bundled Rust shared-core daemon
+through local IPC.
 
 ## Current Phase 5 scope
 
@@ -24,10 +25,17 @@ From the repository root:
     python -m pip install -r requirements.txt
     python -m pip install pyinstaller
     pyinstaller --clean --noconfirm desktop/pyinstaller/unfold-server.spec
+    cargo build --manifest-path native/rust/Cargo.toml --release --bin unfold-core-daemon --bin unfold-sandbox-exec
 
 Stage the generated dist/unfold-server executable in
-desktop/src-tauri/resources/unfold-server/ (use unfold-server.exe on Windows),
-then run:
+desktop/src-tauri/resources/unfold-server/ (use unfold-server.exe on Windows).
+Stage the two native binaries together in desktop/src-tauri/resources/unfold-core/
+(use the .exe suffix on Windows):
+    - unfold-core-daemon
+    - unfold-sandbox-exec
+
+The native daemon and sandbox launcher must be built for the same OS and CPU
+architecture as the Tauri host. Then run:
 
     cargo install tauri-cli --version "^2"
     cd desktop/src-tauri
@@ -44,7 +52,9 @@ The app-data directory contains private local workspace/project data and must
 inherit operating-system user permissions. The native host owns the backend
 process and terminates it on application exit. Remote MCP is not required.
 
-The shared native execution core now has PTY, shell, snapshot and sandbox implementations under [`../../native/rust/`](../native/rust/README.md). However, the Tauri host does not yet bundle, start, authenticate and shut down that daemon as part of the desktop application. Therefore, those core capabilities must not be described as a working desktop terminal until the host bridge and clean-machine tests are complete. Auto-updates, code signing and notarization are also separate release gates.
+The shared native execution core has PTY, shell, snapshot and sandbox implementations under [`../native/rust/`](../native/rust/README.md). The desktop host now bundles the matching `unfold-core-daemon` and `unfold-sandbox-exec` binaries, creates a per-launch local IPC endpoint, waits for a matching version-1 Ping response, exposes an IPC-only `core_engine_status` Tauri command, and sends an acknowledged Shutdown message before terminating the child process. Unix socket files and the runtime directory are owner-only; Windows uses a unique per-launch named pipe and rejects remote clients.
+
+This completes process lifecycle supervision, **not** the full desktop terminal. No visible PTY terminal or desktop Build & Verify bridge is shipped yet. A successful Ping proves only that the daemon is responding over IPC. It does not prove the current host can execute a sandboxed job. On Linux, actual execution still requires a dedicated cgroup-v2 delegation and provisioned runner rootfs profiles. macOS Seatbelt and Windows AppContainer/Job Object paths still need dedicated real-host execution tests. The UI must not silently fall back to unsandboxed execution. Auto-updates, code signing, notarization, clean-machine install/upgrade/uninstall tests and signed update metadata remain separate release gates.
 
 
 ## Phase 6 local API security
@@ -61,9 +71,26 @@ This credential is ephemeral and is not an OS keychain replacement. It is kept i
 database encryption and native IPC hardening remain future release gates.
 
 
-## Shared-core integration gate
+## Shared-core integration status
 
-The Tauri application currently packages the Python/FastAPI engine as its local sidecar. The Rust daemon is a separate native subsystem at this stage. Before enabling it in desktop builds, the host must provision its per-user socket or named-pipe path, start the matching daemon, authenticate local IPC, coordinate graceful shutdown, handle stale processes, and verify per-platform sandbox behavior. The UI must report an unavailable capability rather than silently execute a project without the sandbox.
+The Tauri host now owns the daemon process lifecycle. The daemon database and log
+are stored under the per-user application-data directory. On Unix, the host
+creates a fresh private runtime directory and a mode-0600 socket; on Windows,
+it uses a per-launch named pipe that rejects remote clients. Startup fails if
+the daemon or adjacent sandbox launcher is missing, if the daemon exits during
+startup, or if the versioned Ping handshake does not return the matching nonce.
+On normal application exit, the host requests Shutdown, waits briefly for the
+daemon to exit, and force-terminates it only if the graceful path fails.
+
+The native endpoint is local IPC, not a network API or a cross-user security
+boundary. A process running as the same OS user may be able to access that
+user's local IPC resources. Do not put long-lived secrets in IPC payloads.
+
+The next desktop milestone is a separately reviewed Tauri-to-daemon PTY bridge
+and truthful runtime capability reporting. Until then, the IPC status command
+is diagnostic only: the product UI does not yet expose a working native
+terminal, and no claim is made that arbitrary project source can run safely on
+a developer's normal desktop host.
 
 The hosted MCP HTTP gateway is deliberately disabled when
 UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration
