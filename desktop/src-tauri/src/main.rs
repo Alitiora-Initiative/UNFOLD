@@ -240,7 +240,7 @@ fn launch_secret() -> Result<String, Box<dyn std::error::Error>> {
 }
 
 fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let port = free_loopback_port().map_err(std::io::Error::other)?;
+    let port = desktop_backend_port().map_err(std::io::Error::other)?;
     let local_token = launch_secret()?;
     let executable = backend_path(app).map_err(std::io::Error::other)?;
     let data_dir = app.path().app_data_dir()?;
@@ -268,12 +268,17 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         command.env("SystemRoot", system_root);
     }
     let child = command.spawn()?;
-    app.manage(BackendProcess(Mutex::new(child)));
+    let stop_monitor = Arc::new(AtomicBool::new(false));
+    app.manage(BackendProcess {
+        child: Mutex::new(child),
+        stop_monitor: Arc::clone(&stop_monitor),
+    });
+    monitor_backend(app.handle().clone(), stop_monitor);
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let address = format!("127.0.0.1:{port}");
     loop {
-        if service_ready(&address) {
+        if service_ready(&address, &local_token) {
             let endpoint = url::Url::parse(&format!("http://{address}/"))?;
             let bootstrap = format!(
                 r#"(() => {{
@@ -310,7 +315,7 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
             return Ok(());
         }
         if let Some(state) = app.try_state::<BackendProcess>() {
-            if let Ok(mut child) = state.0.lock() {
+            if let Ok(mut child) = state.child.lock() {
                 if child.try_wait()?.is_some() {
                     return Err("UNFOLD local service exited during startup".into());
                 }
@@ -325,7 +330,8 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
 
 fn stop_backend(handle: &tauri::AppHandle) {
     if let Some(state) = handle.try_state::<BackendProcess>() {
-        if let Ok(mut child) = state.0.lock() {
+        state.stop_monitor.store(true, Ordering::Release);
+        if let Ok(mut child) = state.child.lock() {
             let _ = child.kill();
             let _ = child.wait();
         }
