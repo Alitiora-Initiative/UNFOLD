@@ -104,3 +104,26 @@ def test_workspace_exposes_engineering_lab_navigation():
     assert 'href="/static/learn.html"' in html
     assert "Build systems software across language toolchains" in html
 
+
+def test_native_terminal_is_wired_to_tauri_pty_channels_and_not_browser_process_access():
+    client = TestClient(app)
+    page = client.get("/static/terminal.html")
+    javascript = client.get("/static/terminal.js").text
+    workspace = client.get("/").text
+
+    assert page.status_code == 200
+    assert 'href="/static/terminal.html"' in workspace
+    assert "window.__TAURI__" in javascript
+    assert "new core.Channel()" in javascript
+    assert 'invoke("pty_open"' in javascript
+    assert 'invoke("pty_input"' in javascript
+    assert 'invoke("pty_resize"' in javascript
+    assert 'invoke("pty_close"' in javascript
+    assert "onEvent: streamChannel" in javascript
+    assert "managed sandbox workspace" in javascript
+    assert "cannot open a shell in a normal browser" in javascript
+    assert "window.__TAURI_INTERNALS__" not in javascript
+    assert "WebSocket" not in javascript
+    assert 'id="terminal-output"' in page.text
+    assert 'id="terminal-input"' in page.text
+
