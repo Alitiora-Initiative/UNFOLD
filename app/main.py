@@ -1,10 +1,8 @@
 """FastAPI application and HTTP API for UNFOLD."""
 import asyncio
 import base64
-import io
 import os
 import re
-import zipfile
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -23,6 +21,7 @@ from app.core.result import Failure
 from app.observability.telemetry_logger import configure_logging, flush_handlers
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
+from app.project_export import build_project_archive
 from app.extensions import ExtensionCommandRequest, ExtensionCreateRequest, ExtensionFormulaRequest, ExtensionReviewRequest
 from app.schema import AppDocument, RefineRequest
 
@@ -636,13 +635,19 @@ def download_code_project(
     record = storage.get_code_project(project_id, owner_id=owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Code project not found.")
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for file in record["files"]:
-            archive.writestr(file["path"], file["content"])
-    buffer.seek(0)
+    try:
+        archive = build_project_archive(record)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="The saved project no longer passes source validation, so no export was created.",
+        ) from exc
     safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", record["name"]).strip("-").lower() or "unfold-project"
-    return StreamingResponse(buffer, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{safe_name}.zip"'})
+    return StreamingResponse(
+        iter([archive]),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.zip"'},
+    )
 
 
 @app.post("/api/projects/{project_id}/refine")

@@ -119,7 +119,7 @@ End-to-end encryption is a separate, higher-complexity design decision. Do not c
 
 Downloads should become evidence-bearing artefacts, not just loose archives.
 
-**Near-term export format:** a ZIP containing the saved source snapshot, project manifest, README, tests and a SHA-256 checksum manifest. Preserve the current owner-scoped project download path and add export validation before expanding the format.
+**Available now on the development branch:** Code Studio ZIP downloads preserve the owner-scoped source snapshot and include a versioned `UNFOLD_EXPORT_MANIFEST.json`, per-file SHA-256 values, and a `UNFOLD_EXPORT_SHA256SUMS.txt` verification list. Export re-validates stored files, preserves user files that happen to use the metadata filenames, and writes stable ZIP metadata so the same source snapshot produces a reproducible archive. A checksum detects accidental changes; it does not authenticate the publisher or prove that the archive is signed.
 
 **Next:** build receipts that identify the exact source snapshot, runner profile, toolchain versions, checks run, timestamps and output digest. Add SBOM and signed provenance once a signing and key-management design has been reviewed.
 
