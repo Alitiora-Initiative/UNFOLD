@@ -344,7 +344,7 @@ fn run_linux(
     unsafe {
         command.pre_exec(move || {
             libc::close(release_write);
-            close_inherited_fds(release_read)?;
+            mark_inherited_fds_close_on_exec(release_read)?;
             if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
             if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
                 return Err(io::Error::last_os_error());
@@ -506,42 +506,80 @@ fn validate_rootfs(rootfs: &Path, workspace: &Path, executable: &Path) -> io::Re
 }
 
 #[cfg(target_os = "linux")]
-fn close_inherited_fds(keep_fd: libc::c_int) -> io::Result<()> {
+/// Mark inherited descriptors close-on-exec without closing them in the
+/// pre-exec child. Rust's Command keeps a private CLOEXEC pipe open until
+/// execve succeeds; closing it here makes a real exec error abort with
+/// "output.write(&bytes).is_ok()" and can make spawn report false success.
+fn mark_inherited_fds_close_on_exec(keep_fd: libc::c_int) -> io::Result<()> {
     if keep_fd < 3 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox release pipe descriptor is invalid"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "sandbox release pipe descriptor is invalid",
+        ));
     }
+
+    // Linux close_range flag: set FD_CLOEXEC instead of closing descriptors.
+    // The release pipe remains usable until the parent releases the child.
+    const CLOSE_RANGE_CLOEXEC: u32 = 1 << 2;
     let first_result = if keep_fd > 3 {
-        unsafe { libc::syscall(libc::SYS_close_range, 3u32, (keep_fd - 1) as u32, 0u32) }
+        unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                3u32,
+                (keep_fd - 1) as u32,
+                CLOSE_RANGE_CLOEXEC,
+            )
+        }
     } else {
         0
     };
     let second_result = unsafe {
-        libc::syscall(libc::SYS_close_range, (keep_fd + 1) as u32, u32::MAX, 0u32)
+        libc::syscall(
+            libc::SYS_close_range,
+            (keep_fd + 1) as u32,
+            u32::MAX,
+            CLOSE_RANGE_CLOEXEC,
+        )
     };
     if first_result == 0 && second_result == 0 {
         return Ok(());
     }
-    let first_error = if first_result != 0 { io::Error::last_os_error() } else { io::Error::from_raw_os_error(0) };
-    let second_error = if second_result != 0 { io::Error::last_os_error() } else { io::Error::from_raw_os_error(0) };
-    let unsupported = first_error.raw_os_error() == Some(libc::ENOSYS)
-        || first_error.raw_os_error() == Some(libc::EINVAL)
-        || second_error.raw_os_error() == Some(libc::ENOSYS)
-        || second_error.raw_os_error() == Some(libc::EINVAL);
-    if (first_result != 0 && !unsupported) || (second_result != 0 && !unsupported) {
-        return Err(if first_result != 0 { first_error } else { second_error });
-    }
-    let mut descriptor_limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+
+    // Older kernels may not implement close_range(CLOSE_RANGE_CLOEXEC).
+    // Fall back to fcntl(FD_CLOEXEC); do not close any descriptor before exec.
+    let mut descriptor_limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut descriptor_limit) } != 0 {
         return Err(io::Error::last_os_error());
     }
     let maximum = if descriptor_limit.rlim_cur == libc::RLIM_INFINITY {
         1_048_576u64
     } else {
-        (descriptor_limit.rlim_cur as u64).min(1_048_576)
+        descriptor_limit.rlim_cur as u64
     };
+    if maximum > 1_048_576 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "file descriptor limit is too high for the safe close-on-exec fallback",
+        ));
+    }
     for descriptor in 3..maximum {
-        if descriptor as libc::c_int != keep_fd {
-            unsafe { libc::close(descriptor as libc::c_int); }
+        let descriptor = descriptor as libc::c_int;
+        if descriptor == keep_fd {
+            continue;
+        }
+        let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFD) };
+        if flags < 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::EBADF) {
+                continue;
+            }
+            return Err(error);
+        }
+        if unsafe { libc::fcntl(descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+            return Err(io::Error::last_os_error());
         }
     }
     Ok(())
@@ -1559,6 +1597,30 @@ fn windows_environment(request: &SandboxExecRequest) -> io::Result<Vec<u16>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn descriptor_cleanup_preserves_rust_exec_error_reporting_pipe() {
+        use std::os::unix::process::CommandExt;
+
+        let mut pipe_fds = [-1; 2];
+        assert_eq!(unsafe { libc::pipe(pipe_fds.as_mut_ptr()) }, 0);
+        let keep_fd = pipe_fds[0];
+        let mut command = std::process::Command::new(
+            "/unfold-test-path-that-does-not-exist/sandbox-child",
+        );
+        unsafe {
+            command.pre_exec(move || mark_inherited_fds_close_on_exec(keep_fd));
+        }
+        let error = command
+            .spawn()
+            .expect_err("an absent executable must return its real spawn error");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        unsafe {
+            libc::close(pipe_fds[0]);
+            libc::close(pipe_fds[1]);
+        }
+    }
 
     #[test]
     fn request_validation_rejects_relative_executables_and_invalid_limits() {
