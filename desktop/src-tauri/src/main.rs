@@ -10,7 +10,27 @@ use std::{
 };
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
+mod daemon;
+use daemon::{CoreDaemonProcess, CoreEngineStatus};
+
 struct BackendProcess(Mutex<Child>);
+
+#[tauri::command]
+fn core_engine_status(state: tauri::State<'_, CoreDaemonProcess>) -> CoreEngineStatus {
+    state.status()
+}
+
+fn start_core_daemon(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let daemon = CoreDaemonProcess::start(app)?;
+    app.manage(daemon);
+    Ok(())
+}
+
+fn stop_core_daemon(handle: &tauri::AppHandle) {
+    if let Some(state) = handle.try_state::<CoreDaemonProcess>() {
+        state.stop();
+    }
+}
 
 impl Drop for BackendProcess {
     fn drop(&mut self) {
@@ -165,15 +185,18 @@ fn stop_backend(handle: &tauri::AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .setup(|app| {
+            start_core_daemon(app)?;
             start_backend(app)?;
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![core_engine_status])
         .build(tauri::generate_context!())
         .expect("UNFOLD desktop host could not initialize");
 
     app.run(|handle, event| {
         if matches!(event, RunEvent::Exit) {
             stop_backend(handle);
+            stop_core_daemon(handle);
         }
     });
 }
