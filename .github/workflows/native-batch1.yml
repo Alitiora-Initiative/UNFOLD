@@ -3,10 +3,10 @@ name: UNFOLD native Batch 1
 on:
   push:
     branches: [main, "feature/**"]
-    paths: ["native/**", ".github/workflows/native-batch1.yml"]
+    paths: ["native/**", "desktop/**", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
   pull_request:
     branches: [main, "feature/**"]
-    paths: ["native/**", ".github/workflows/native-batch1.yml"]
+    paths: ["native/**", "desktop/**", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
   workflow_dispatch:
 
 permissions:
@@ -64,3 +64,30 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Compile all core targets for Windows
         run: cargo check --manifest-path native/rust/Cargo.toml --all-targets
+
+  desktop-host-cross-platform:
+    name: Tauri desktop host tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Prepare resource paths for compile-time configuration
+        shell: bash
+        run: |
+          mkdir -p desktop/src-tauri/resources/unfold-server desktop/src-tauri/resources/unfold-core
+          touch desktop/src-tauri/resources/unfold-server/.keep desktop/src-tauri/resources/unfold-core/.keep
+      - name: Check formatting
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
+      - name: Compile and test Tauri desktop host
+        run: |
+          cargo check --manifest-path desktop/src-tauri/Cargo.toml
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml
