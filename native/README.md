@@ -14,7 +14,7 @@ The main shared runtime is in [rust/](rust/README.md). It contains:
 - Content-addressed snapshot storage, SHA-256 blob verification, Merkle-root checks and staged restore
 - Platform sandbox implementations: Linux namespaces/seccomp/cgroup v2, macOS Seatbelt and Windows restricted-token/AppContainer/Job Object controls
 
-The shell is intentionally not marketed as a complete Bash/Zsh compatibility layer. Structured process-table pipelines are implemented; other commands use the configured sandboxed native command path. The desktop Tauri host has not yet completed the packaging and lifecycle integration needed to expose this engine as a released desktop terminal.
+The shell is intentionally not marketed as a complete Bash/Zsh compatibility layer. Structured process-table pipelines are implemented; other commands use the configured sandboxed native command path. The desktop Tauri host now bundles the shared daemon and sandbox launcher and exposes the xterm.js native PTY terminal with webview-reload recovery. Desktop installers, signing/notarization and clean-machine upgrade/uninstall are still release gates; the configured Linux/macOS/Windows host smoke jobs have not yet been verified green in this branch.
 
 ## Native Batch 1 algorithms
 

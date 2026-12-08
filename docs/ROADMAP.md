@@ -166,14 +166,14 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 
 ## M11 — First-party Ubuntu terminal
 
-**Status: native desktop PTY and xterm.js VT renderer implemented; real-host certification and remote workspace broker remain pending**
+**Status: native desktop PTY, xterm.js renderer and webview-reload recovery implemented; three-OS smoke jobs are wired but awaiting results; security certification and remote hosted terminal remain pending**
 
 - The delivered terminal is a desktop-local PTY launched by the Rust daemon through the registered sandbox adapter; the renderer uses xterm.js with bounded output, a 32 MiB session output budget, a 2 MiB reconnect replay window and webview-reload recovery.
 - A separate future hosted terminal remains a disposable Ubuntu LTS container per user session with PTY/WebSocket I/O, resource limits, non-root identity, network isolation, no host mounts or production secrets, and owner-scoped session controls.
 - Agent terminal tools will create/read/write/close sessions through the same permission model as human users.
 - Terminal filesystem writes will land in a versioned workspace or agent proposal branch.
 
-**Remaining:** dedicated Linux/macOS/Windows real-host tests for namespace/Seatbelt/AppContainer behavior; VT compatibility and resize tests on target shells; crash/reload/reconnect and output-overflow tests; operator-facing sandbox readiness diagnostics; then, separately, a hosted Ubuntu terminal broker, WebSocket gateway, per-user containers, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
+**Remaining:** review and fix the queued Linux/macOS/Windows PTY smoke results; run adversarial namespace/Seatbelt/AppContainer escape and resource-limit tests; test VT compatibility and resize behavior on target shells; fault-inject crash/reload/reconnect and output-overflow cases; add operator-facing sandbox readiness diagnostics; then, separately, a hosted Ubuntu terminal broker, WebSocket gateway, per-user containers, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
 
 **Acceptance:** a user can open an Ubuntu shell, edit and test only their own workspace, preserve work as a new version, and close/expire the session without leaving a running container or leaking resources.
 

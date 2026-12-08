@@ -33,18 +33,19 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 
 **Goal:** desktop lifecycle and execution safety should be dependable before expanding the desktop feature surface.
 
-1. **Harden the delivered Tauri-to-daemon PTY bridge.**
-   - The first bridge is implemented: the native host opens a daemon PTY, forwards input and resize messages, streams typed output events, and closes sessions. The host chooses the platform shell and managed workspace; the renderer cannot choose an executable or host path.
-   - Upgrade the first text console to a full VT/xterm-compatible terminal with colour, cursor addressing, alternate screen buffers, keyboard protocol and full-screen application support.
-   - A bounded initial flow-control path is now implemented: 32 unacknowledged Tauri output events per session with a separate 32-entry ACK queue, a 64-frame daemon socket-writer queue, a 64-chunk PTY reader queue and a separate 64-command session input/resize/close queue. Stress-test it with slow renderers, dropped acknowledgements, disconnects, resize storms and forced shutdown; instrument queue saturation and ensure control/input remains responsive.
-   - Make app exit, renderer reload, daemon restart, lost IPC, terminal page navigation and window close close sessions and reap child processes. Add reconnection or clear terminal-expired states.
-   - Keep executable paths, workspace roots and resource limits validated by the native service. The UI must never be allowed to bypass the sandbox launcher.
-   - Add end-to-end session tests for open, input, resize, interrupt, output, natural exit, explicit close, disconnect, app shutdown and session-limit enforcement.
+1. **Harden and certify the delivered Tauri-to-daemon PTY terminal.**
+   - **Implemented:** xterm.js 6 with Fit and Serialize addons renders VT control sequences locally; the terminal bundle and stylesheet are built from pinned npm dependencies and do not require a runtime CDN. The PTY advertises `xterm-256color` and true-colour environment settings.
+   - **Implemented:** the host chooses the platform shell and managed workspace; the renderer cannot choose an executable or host path. PTY input, paste, resize, interrupt, close and output use bounded Tauri channels and queues. Each session has a 32 MiB cumulative output cap; exceeding it terminates the child.
+   - **Implemented:** a 2 MiB native output replay ring, monotonically sequenced output acknowledgements and a serialized local screen allow a renderer reload to reattach to the still-running desktop PTY. A replay-gap notice is explicit when older output has been evicted. A desktop process restart deliberately terminates the PTY and preserves only the last local transcript; it does not pretend the shell process survived.
+   - **Implemented:** inherited PTY children create a session and claim the PTY as their controlling terminal. Linux provisions a 5:0 `/dev/tty` character device and mounts a private `devpts` instance for interactive sessions. The non-interactive Build & Verify capture path does not receive a PTY device namespace.
+   - **Verification wired:** the native CI workflow builds a PTY smoke binary and invokes it on Ubuntu 24.04, macOS 15 and Windows Server 2022. It checks terminal descriptors/device access and a two-way shell input/output handshake. At this commit the jobs are queued; results must be inspected before reporting a host pass.
+   - Stress-test slow renderers, dropped acknowledgements, replay gaps, disconnects, resize storms, noisy child processes, cancellation and forced shutdown. The bounded queues and output limit need adversarial fault-injection coverage.
+   - Keep executable paths, workspace roots and resource limits validated by the native service. The UI must never bypass the sandbox launcher.
 
 2. **Make runtime readiness explicit and multi-dimensional.**
    - Keep **ipc_ready** separate from **sandbox_ready**, **pty_ready**, **rootfs_ready** and **cgroup_ready**.
    - A successful Ping proves only that the daemon is alive and speaking the expected protocol.
-   - The Python sidecar startup proof now uses a fresh challenge and HMAC-SHA256 response; the launch secret is not sent to the candidate listener. The Tauri remote capability matches only `http://127.0.0.1:43829/static/terminal.html`, is attached to the main window, and exposes six PTY/core-status commands; other webview routes do not match it.
+   - The Python sidecar startup proof now uses a fresh challenge and HMAC-SHA256 response; the launch secret is not sent to the candidate listener. The Tauri remote capability matches only `http://127.0.0.1:43829/static/terminal.html`, is attached to the main window, and exposes seven PTY/core-status commands; other webview routes do not match it.
    - Monitor the sidecar after launch and terminate the desktop if the trusted backend exits; do not leave the fixed origin available for a replacement process.
    - Return structured diagnostic codes with remediation steps. A missing runner rootfs, delegated cgroup, platform policy or sidecar must be visible and fail closed.
    - Never silently substitute an unsandboxed host subprocess.
@@ -61,7 +62,7 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
    - Sign installers and binaries; add macOS notarization; publish checksums, SBOMs and signed update metadata.
    - Test update signature verification before replacing any executable. Do not allow an update channel to change the daemon independently of its IPC protocol compatibility contract.
 
-**Exit criteria:** all CI checks pass; real-host adversarial suites pass for each claimed platform/profile; no silent host-execution fallback; signed installers install and uninstall cleanly; full terminal session and flow-control tests pass. A working console or compile-only job is not a sandbox certification.
+**Exit criteria:** general/native CI and offline terminal-asset tests pass; the three host PTY smoke jobs pass on their named runner images; adversarial sandbox suites pass for each claimed platform/profile; no silent host-execution fallback; signed installers install and uninstall cleanly; VT compatibility and terminal session/flow-control tests pass. A smoke pass is not a security certification. A working console or compile-only job is not a sandbox certification.
 
 ### P1 — make project environments portable and reproducible
 

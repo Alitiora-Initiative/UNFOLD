@@ -10,9 +10,9 @@ This document distinguishes three different kinds of evidence:
 
 The `UNFOLD native Batch 1` workflow now exercises:
 
-- Ubuntu 24.04: provisions the default offline runner rootfs, configures a delegated cgroup-v2 subtree, starts the daemon, executes a write/read command inside the Linux namespace/seccomp/cgroup path and confirms the output and workspace artifact.
-- macOS 15: starts the daemon and runs the same harmless probe through the Seatbelt and POSIX resource-limit path.
-- Windows Server 2022: starts the daemon and runs the probe through the restricted-token/AppContainer and Job Object path.
+- Ubuntu 24.04: provisions the default offline runner rootfs, configures a delegated cgroup-v2 subtree, starts the daemon, executes a write/read command inside the Linux namespace/seccomp/cgroup path and confirms the output and workspace artifact; it then opens an interactive PTY, claims the controlling terminal, checks terminal descriptors and exchanges a line of input/output.
+- macOS 15: starts the daemon and runs the harmless sandbox probe and interactive PTY handshake through the Seatbelt and POSIX resource-limit path.
+- Windows Server 2022: starts the daemon and runs the sandbox probe and ConPTY input/output handshake through the restricted-token/AppContainer and Job Object path.
 
 The jobs use GitHub-hosted OS virtual machines, not the contributor's personal desktop. Their results are real-host smoke evidence for those runner images and that commit; they do not certify every supported host configuration.
 
@@ -37,7 +37,7 @@ Use a dedicated test machine or disposable VM. The rootfs provisioning script mu
 sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs scripts/provision_core_rootfs.sh default
 ```
 
-Create an empty delegated cgroup directory and ensure the kernel exposes cgroup v2 with the required controllers. Set the runtime variables:
+Create an empty delegated cgroup directory and ensure the kernel exposes cgroup v2 with the required controllers. The rootfs provisioning script creates a real `/dev/tty` character device (major 5, minor 0), a private `/dev/pts` mountpoint and the `/dev/ptmx -> pts/ptmx` symlink. Set the runtime variables:
 
 ```sh
 export UNFOLD_CGROUP_ROOT=/sys/fs/cgroup/unfold-core
