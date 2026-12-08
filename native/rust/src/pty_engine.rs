@@ -75,6 +75,10 @@ impl PtySession {
         command.env("PATH", if cfg!(windows) { r"C:\Windows\System32;C:\Windows" } else { "/usr/local/bin:/usr/bin:/bin" });
         command.env("HOME", &request.workspace);
         command.env("UNFOLD_PTY_SESSION", "1");
+        #[cfg(windows)]
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", system_root);
+        }
         for key in [
             "UNFOLD_SANDBOX_ROOTFS",
             "UNFOLD_SANDBOX_ROOTFS_DEFAULT",
