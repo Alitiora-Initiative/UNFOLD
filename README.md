@@ -59,7 +59,7 @@ The current migration creates the core workspace, project, version, embedding-ca
 
 ## Run locally
 
-Requirements: Python 3.12 or newer. Python 3.12 is the verified local, container and hosted baseline.
+Requirements: Python 3.12 or newer. Python 3.12 is the verified local, container and hosted baseline. See [Dependency Management](docs/DEPENDENCY_MANAGEMENT.md) for the locked environment and update process.
 
     python -m venv .venv
     # Windows PowerShell:

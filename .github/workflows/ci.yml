@@ -51,6 +51,11 @@ jobs:
         with:
           python-version-file: .python-version
           cache: "pip"
+      - name: Verify locked production dependencies
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.13.9
+          uv lock --check
+          uv sync --no-dev --locked --no-install-project
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Run tests
