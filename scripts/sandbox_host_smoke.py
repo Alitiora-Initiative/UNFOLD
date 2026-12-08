@@ -13,6 +13,15 @@ import uuid
 from pathlib import Path
 
 
+def windows_cmd_compatible_path(path: str) -> str:
+    """Remove the Win32 extended prefix that cmd.exe cannot parse."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    if path.startswith("\\\\?\\"):
+        return path[4:]
+    return path
+
+
 def require_file(path: Path, label: str) -> Path:
     resolved = path.expanduser().resolve()
     if not resolved.is_file():
@@ -78,7 +87,8 @@ def main() -> int:
         if system == "windows":
             env["UNFOLD_CORE_PIPE"] = r"\\.\pipe\unfold-core-" + uuid.uuid4().hex
             shell = Path(env.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
-            command_text = f'echo {marker} > "{proof_file}" & type "{proof_file}"'
+            command_path = windows_cmd_compatible_path(str(proof_file))
+            command_text = f'echo {marker} > "{command_path}" & type "{command_path}"'
             command = [str(shell), "/d", "/q", "/c", command_text]
         else:
             env["UNFOLD_CORE_SOCKET"] = str(root / "core.sock")
