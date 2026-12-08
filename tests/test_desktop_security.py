@@ -112,6 +112,12 @@ def test_desktop_readiness_proof_is_hmac_bound_to_challenge(monkeypatch):
     assert desktop_readiness_proof("c" * 64) != expected
 
 
+def test_desktop_handshake_route_is_not_published_in_the_public_openapi_schema():
+    from app.main import app
+
+    assert "/api/desktop/handshake" not in app.openapi()["paths"]
+
+
 def test_desktop_handshake_endpoint_returns_proof_without_exposing_launch_secret(monkeypatch, tmp_path):
     challenge = "b" * 64
     with _desktop_client(monkeypatch, tmp_path) as client:
