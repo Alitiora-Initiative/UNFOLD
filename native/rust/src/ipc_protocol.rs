@@ -23,6 +23,7 @@ pub enum MessageType {
     PtyExit = 11,
     Error = 12,
     CancelExecution = 13,
+    Shutdown = 14,
 }
 
 impl TryFrom<u16> for MessageType {
@@ -43,6 +44,7 @@ impl TryFrom<u16> for MessageType {
             11 => Ok(Self::PtyExit),
             12 => Ok(Self::Error),
             13 => Ok(Self::CancelExecution),
+            14 => Ok(Self::Shutdown),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unregistered UNFOLD IPC message type")),
         }
     }
@@ -259,6 +261,14 @@ mod tests {
         let frame = Frame::new(MessageType::CancelExecution, b"request".to_vec()).expect("valid frame");
         let encoded = frame.encode().expect("encoded");
         assert_eq!(Frame::decode(&encoded).expect("decoded").msg_type, MessageType::CancelExecution);
+    }
+
+    #[test]
+    fn shutdown_message_is_registered_and_round_trips() {
+        let frame = Frame::new(MessageType::Shutdown, vec![0x80]).expect("valid frame");
+        let encoded = frame.encode().expect("encoded");
+        assert_eq!(Frame::decode(&encoded).expect("decoded").msg_type, MessageType::Shutdown);
+        assert_eq!(MessageType::try_from(14).expect("registered"), MessageType::Shutdown);
     }
 
     #[test]
