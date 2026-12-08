@@ -181,7 +181,7 @@ def readiness() -> dict:
         raise HTTPException(status_code=503, detail="The configured database is not ready.") from exc
     return {"status": "ready", "database_backend": database.backend_name()}
 
-@app.get("/api/desktop/handshake")
+@app.get("/api/desktop/handshake", include_in_schema=False)
 def desktop_handshake(request: Request) -> dict:
     challenge = request.headers.get("x-unfold-desktop-challenge", "")
     try:
