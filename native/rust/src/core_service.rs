@@ -19,6 +19,8 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, watch},
 };
+
+static SHELL_REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 #[cfg(unix)]
 use crate::ipc_protocol::bind_unix;
 #[cfg(windows)]
@@ -125,6 +127,8 @@ pub struct CancelExecutionRequest {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ShellExecuteRequest {
+    #[serde(default)]
+    pub request_id: Option<String>,
     pub workspace: PathBuf,
     pub source: String,
     #[serde(default)]
@@ -215,12 +219,19 @@ where
     write_frame(&mut writer, &response_frame).await?;
     // Signal only after the acknowledgement has been flushed to the client.
     if requests_shutdown {
+        state.shutting_down.store(true, Ordering::Release);
         let _ = state.shutdown.send(true);
     }
     Ok(())
 }
 
 async fn dispatch(frame: Frame, state: Arc<CoreState>) -> Result<CoreResponse, ErrorResponse> {
+    if state.shutting_down.load(Ordering::Acquire) && frame.msg_type != MessageType::Shutdown {
+        return Err(ErrorResponse {
+            code: "daemon_shutting_down".into(),
+            message: "The daemon is shutting down and will not accept new work.".into(),
+        });
+    }
     match frame.msg_type {
         MessageType::Ping => {
             let request: PingRequest = decode_message(&frame).map_err(protocol_error)?;
@@ -245,6 +256,12 @@ async fn dispatch(frame: Frame, state: Arc<CoreState>) -> Result<CoreResponse, E
             let cancellation = Arc::new(AtomicBool::new(false));
             {
                 let mut active = state.active_executions.lock().map_err(|_| internal_error("execution registry lock is poisoned".into()))?;
+                if state.shutting_down.load(Ordering::Acquire) {
+                    return Err(ErrorResponse {
+                        code: "daemon_shutting_down".into(),
+                        message: "The daemon is shutting down and will not accept new work.".into(),
+                    });
+                }
                 if active.len() >= 256 {
                     return Err(ErrorResponse {
                         code: "execution_capacity".into(),
@@ -298,11 +315,62 @@ async fn dispatch(frame: Frame, state: Arc<CoreState>) -> Result<CoreResponse, E
             }
         }
         MessageType::ShellExecute => {
-            let request: ShellExecuteRequest = decode_message(&frame).map_err(protocol_error)?;
+            let mut request: ShellExecuteRequest = decode_message(&frame).map_err(protocol_error)?;
+            let request_id = request.request_id.take().unwrap_or_else(|| {
+                format!(
+                    "shell-{}-{}",
+                    std::process::id(),
+                    SHELL_REQUEST_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+                )
+            });
+            if request_id.is_empty()
+                || request_id.len() > 128
+                || !request_id.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                })
+            {
+                return Err(ErrorResponse {
+                    code: "invalid_request_id".into(),
+                    message: "ShellExecute request_id must contain 1 to 128 safe characters.".into(),
+                });
+            }
+            let cancellation = Arc::new(AtomicBool::new(false));
+            {
+                let mut active = state.active_executions.lock()
+                    .map_err(|_| internal_error("execution registry lock is poisoned".into()))?;
+                if state.shutting_down.load(Ordering::Acquire) {
+                    return Err(ErrorResponse {
+                        code: "daemon_shutting_down".into(),
+                        message: "The daemon is shutting down and will not accept new work.".into(),
+                    });
+                }
+                if active.len() >= 256 {
+                    return Err(ErrorResponse {
+                        code: "execution_capacity".into(),
+                        message: "The daemon has reached its concurrent execution limit.".into(),
+                    });
+                }
+                if active.contains_key(&request_id) {
+                    return Err(ErrorResponse {
+                        code: "duplicate_request_id".into(),
+                        message: "An execution with this request_id is already active.".into(),
+                    });
+                }
+                active.insert(request_id.clone(), Arc::clone(&cancellation));
+            }
             let runner = state.runner.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                ShellVm::new(runner, request.limits).execute(&request.workspace, &request.source)
-            }).await.map_err(|error| internal_error(format!("shell worker task failed: {error}")))?
+            let workspace = request.workspace;
+            let source = request.source;
+            let limits = request.limits;
+            let joined = tokio::task::spawn_blocking(move || {
+                ShellVm::new(runner, limits)
+                    .execute_with_cancellation(&workspace, &source, cancellation)
+            }).await;
+            if let Ok(mut active) = state.active_executions.lock() {
+                active.remove(&request_id);
+            }
+            let result = joined
+                .map_err(|error| internal_error(format!("shell worker task failed: {error}")))?
                 .map_err(|error| execution_error(error.to_string()))?;
             Ok(CoreResponse::ShellExecution(result))
         }
