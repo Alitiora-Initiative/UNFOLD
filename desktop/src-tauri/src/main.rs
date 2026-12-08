@@ -1,13 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
+    sync::atomic::{AtomicBool, Ordering},
     net::{SocketAddr, TcpListener, TcpStream},
     process::{Child, Command, Stdio},
     sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
+use hmac::{Hmac, Mac};
+use serde::Deserialize;
+use sha2::Sha256;
 use tauri::{ipc::Channel, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 mod daemon;
@@ -15,7 +19,19 @@ mod pty_bridge;
 use daemon::{CoreDaemonProcess, CoreEngineStatus};
 use pty_bridge::{PtyEvent, PtySessionManager};
 
-struct BackendProcess(Mutex<Child>);
+const DESKTOP_BACKEND_PORT: u16 = 43829;
+
+struct BackendProcess {
+    child: Mutex<Child>,
+    stop_monitor: Arc<AtomicBool>,
+}
+
+#[derive(Deserialize)]
+struct DesktopHandshakeResponse {
+    proof: String,
+}
+
+type HmacSha256 = Hmac<Sha256>;
 
 // Only these optional model settings may cross from the launching desktop
 // process into the Python sidecar. Database/auth/cloud credentials are not
