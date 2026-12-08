@@ -222,7 +222,12 @@ where
     write_frame(&mut writer, &response_frame).await?;
     // Signal only after the acknowledgement has been flushed to the client.
     if requests_shutdown {
-        state.shutting_down.store(true, Ordering::Release);
+        // SandboxExecute and ShellExecute register under this same mutex. Taking
+        // it here makes the shutdown flag a barrier against newly admitted work.
+        match state.active_executions.lock() {
+            Ok(_active) => state.shutting_down.store(true, Ordering::Release),
+            Err(_) => state.shutting_down.store(true, Ordering::Release),
+        }
         let _ = state.shutdown.send(true);
     }
     Ok(())
@@ -547,7 +552,10 @@ fn internal_error(message: String) -> ErrorResponse {
 }
 
 async fn cancel_and_drain_active_executions(state: &CoreState) {
-    state.shutting_down.store(true, Ordering::Release);
+    match state.active_executions.lock() {
+        Ok(_active) => state.shutting_down.store(true, Ordering::Release),
+        Err(_) => state.shutting_down.store(true, Ordering::Release),
+    }
     let _ = state.shutdown.send(true);
     state.cancel_active_executions();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -687,6 +695,41 @@ mod shutdown_tests {
         state.cancel_active_executions();
         assert!(cancelled.load(Ordering::Acquire));
         assert_eq!(state.active_execution_count(), 1);
+
+        drop(state);
+        std::fs::remove_dir_all(directory).expect("remove test data");
+    }
+
+    #[tokio::test]
+    async fn shutdown_barrier_rejects_new_shell_work_before_registration() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unfold-core-shutdown-reject-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("test data directory");
+        let (shutdown, _shutdown_rx) = watch::channel(false);
+        let state = Arc::new(CoreState {
+            runner: SandboxRunner::new(SandboxPolicy::default()),
+            snapshots: Arc::new(SnapshotStore::open(directory.join("snapshots.sqlite3")).expect("snapshot store")),
+            sandbox_launcher: std::env::current_exe().expect("test executable"),
+            active_executions: Arc::new(Mutex::new(HashMap::new())),
+            shutdown,
+            shutting_down: Arc::new(AtomicBool::new(true)),
+        });
+        let request = ShellExecuteRequest {
+            request_id: Some("shutdown-test".to_owned()),
+            workspace: std::env::current_dir().expect("workspace"),
+            source: "ps".to_owned(),
+            limits: ResourceLimits::default(),
+        };
+        let frame = encode_message(MessageType::ShellExecute, &request).expect("shell request");
+        let error = dispatch(frame, Arc::clone(&state)).await.expect_err("shutdown must reject work");
+        assert_eq!(error.code, "daemon_shutting_down");
+        assert_eq!(state.active_execution_count(), 0);
 
         drop(state);
         std::fs::remove_dir_all(directory).expect("remove test data");
