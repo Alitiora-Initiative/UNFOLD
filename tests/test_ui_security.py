@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -129,4 +132,53 @@ def test_native_terminal_is_wired_to_tauri_pty_channels_and_not_browser_process_
     assert "WebSocket" not in javascript
     assert 'id="terminal-output"' in page.text
     assert 'id="terminal-input"' in page.text
+
+def test_tauri_terminal_remote_capability_is_pinned_and_least_privileged():
+    root = Path(__file__).resolve().parents[1]
+    capability = json.loads(
+        (root / "desktop/src-tauri/capabilities/desktop-local-terminal.json").read_text()
+    )
+    tauri_config = json.loads(
+        (root / "desktop/src-tauri/tauri.conf.json").read_text()
+    )
+    permission_text = (root / "desktop/src-tauri/permissions/terminal.toml").read_text()
+    build_manifest = (root / "desktop/src-tauri/build.rs").read_text()
+    desktop_host = (root / "desktop/src-tauri/src/main.rs").read_text()
+
+    assert capability["identifier"] == "desktop-local-terminal"
+    assert capability["windows"] == ["main"]
+    assert capability["local"] is False
+    assert capability["remote"]["urls"] == ["http://127.0.0.1:43829/**"]
+    assert capability["permissions"] == ["core:default", "terminal"]
+    assert "shell:allow-open" not in permission_text
+    assert "http://*:*/" not in permission_text
+    for command in [
+        "core_engine_status",
+        "pty_open",
+        "pty_input",
+        "pty_resize",
+        "pty_close",
+        "pty_ack_output",
+    ]:
+        assert f'"{command}"' in permission_text
+        assert f'"{command}"' in build_manifest
+    assert tauri_config["app"]["security"]["capabilities"] == [
+        "desktop-local-terminal"
+    ]
+    assert "const DESKTOP_BACKEND_PORT: u16 = 43829;" in desktop_host
+    assert "service_ready(&address, &local_token)" in desktop_host
+    assert "mac.verify_slice(&proof).is_ok()" in desktop_host
+    assert "monitor_backend(app.handle().clone(), stop_monitor)" in desktop_host
+
+
+def test_native_terminal_has_no_generic_remote_ipc_capability():
+    root = Path(__file__).resolve().parents[1]
+    capability = json.loads(
+        (root / "desktop/src-tauri/capabilities/desktop-local-terminal.json").read_text()
+    )
+    urls = capability["remote"]["urls"]
+    assert len(urls) == 1
+    assert "*" not in urls[0]
+    assert "localhost" not in urls[0]
+    assert "127.0.0.1:43829" in urls[0]
 
