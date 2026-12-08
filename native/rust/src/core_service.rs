@@ -446,26 +446,19 @@ where
 
     // PTY output can be noisy. Keep socket writes on a bounded writer task so
     // a slow renderer cannot stop this handler from receiving input or close.
-    let (outbound_tx, mut outbound_rx) = mpsc::channel::<Frame>(64);
+    let (outbound_tx, mut outbound_rx) =
+        mpsc::channel::<(Frame, Option<tokio::sync::oneshot::Sender<bool>>)>(64);
     let (writer_space_tx, mut writer_space_rx) = watch::channel(0u64);
     let writer_task = tokio::spawn(async move {
         let mut space_epoch = 0u64;
-        let writer_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            let frame = tokio::select! {
-                _ = tokio::time::sleep_until(writer_deadline) => {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "PTY socket writer drain deadline exceeded"));
-                }
-                frame = outbound_rx.recv() => match frame {
-                    Some(frame) => frame,
-                    None => break,
-                }
-            };
+        while let Some((frame, completion)) = outbound_rx.recv().await {
             space_epoch = space_epoch.wrapping_add(1);
             let _ = writer_space_tx.send(space_epoch);
-            tokio::time::timeout_at(writer_deadline, write_frame(&mut writer, &frame))
-                .await
-                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "PTY socket writer drain deadline exceeded"))??;
+            let result = write_frame(&mut writer, &frame).await;
+            if let Some(completion) = completion {
+                let _ = completion.send(result.is_ok());
+            }
+            result?;
         }
         Ok::<(), io::Error>(())
     });
@@ -478,7 +471,7 @@ where
 
     let open_ack = encode_message(MessageType::PtyOpen, &CoreResponse::Acknowledged)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    outbound_tx.send(open_ack).await
+    outbound_tx.send((open_ack, None)).await
         .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "PTY socket writer has closed"))?;
 
     loop {
@@ -523,7 +516,7 @@ where
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                         // A resize acknowledgement is advisory. Never block the input
                         // loop behind an output backlog just to send it.
-                        let _ = outbound_tx.try_send(ack);
+                        let _ = outbound_tx.try_send((ack, None));
                     }
                     MessageType::PtyClose => {
                         let _ = session.terminate();
@@ -538,14 +531,21 @@ where
                         };
                         let exit_frame = encode_message(MessageType::PtyExit, &exit)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                        // Give a healthy client time to read the exit event; if its
-                        // renderer has disappeared, don't strand the daemon handler.
-                        let _ = tokio::time::timeout(
-                            std::time::Duration::from_secs(2),
-                            outbound_tx.send(exit_frame),
-                        ).await;
-                        // The bounded writer drains asynchronously and has a fixed
-                        // five-second deadline, so a slow peer cannot strand a task.
+                        // Confirm the exit frame was written. A stalled renderer
+                        // gets a bounded flush window; after that, drop the IPC stream.
+                        let (written_tx, written_rx) = tokio::sync::oneshot::channel();
+                        let flushed = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                            outbound_tx.send((exit_frame, Some(written_tx))).await
+                                .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "PTY socket writer has closed"))?;
+                            match written_rx.await {
+                                Ok(true) => Ok(()),
+                                Ok(false) => Err(io::Error::new(io::ErrorKind::BrokenPipe, "PTY exit frame could not be written")),
+                                Err(error) => Err(io::Error::other(error.to_string())),
+                            }
+                        }).await;
+                        if !matches!(flushed, Ok(Ok(()))) {
+                            writer_task.abort();
+                        }
                         output_task.0.abort();
                         return Ok(());
                     }
@@ -563,7 +563,7 @@ where
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                         // The branch is enabled only while the bounded outbound queue
                         // has capacity. try_send keeps this loop non-blocking.
-                        if let Err(error) = outbound_tx.try_send(frame) {
+                        if let Err(error) = outbound_tx.try_send((frame, None)) {
                             if !matches!(error, mpsc::error::TrySendError::Full(_)) {
                                 return Err(io::Error::new(io::ErrorKind::BrokenPipe, "PTY socket writer has closed"));
                             }
@@ -581,12 +581,19 @@ where
                         };
                         let frame = encode_message(MessageType::PtyExit, &exit)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                        let _ = tokio::time::timeout(
-                            std::time::Duration::from_secs(2),
-                            outbound_tx.send(frame),
-                        ).await;
-                        // The bounded writer drains asynchronously and has a fixed
-                        // five-second deadline, so a slow peer cannot strand a task.
+                        let (written_tx, written_rx) = tokio::sync::oneshot::channel();
+                        let flushed = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                            outbound_tx.send((frame, Some(written_tx))).await
+                                .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "PTY socket writer has closed"))?;
+                            match written_rx.await {
+                                Ok(true) => Ok(()),
+                                Ok(false) => Err(io::Error::new(io::ErrorKind::BrokenPipe, "PTY exit frame could not be written")),
+                                Err(error) => Err(io::Error::other(error.to_string())),
+                            }
+                        }).await;
+                        if !matches!(flushed, Ok(Ok(()))) {
+                            writer_task.abort();
+                        }
                         output_task.0.abort();
                         return Ok(());
                     }
