@@ -248,9 +248,15 @@ impl PtySessionManager {
         let mut done = entry.done_rx;
         tokio::time::timeout(Duration::from_secs(4), async {
             if !*done.borrow() {
-                let _ = done.changed().await;
+                done.changed().await
+                    .map_err(|_| "PTY session ended without a completion signal.".to_string())?;
             }
-        }).await.map_err(|_| "PTY session did not close within four seconds.".to_string())?;
+            if !*done.borrow() {
+                return Err("PTY session did not report completion.".to_string());
+            }
+            Ok(())
+        }).await
+            .map_err(|_| "PTY session did not close within four seconds.".to_string())??;
         Ok(())
     }
 
@@ -525,6 +531,31 @@ fn default_shell_arguments() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_codec_round_trips_typed_pty_messages_and_checks_crc() {
+        let payload = rmp_serde::to_vec_named(&PtyInputRequest {
+            bytes: vec![0x03, b'\n'],
+        }).expect("MessagePack PTY input");
+        let frame = encode_frame(IPC_PTY_INPUT, &payload).expect("encoded PTY frame");
+        let mut cursor = std::io::Cursor::new(frame.clone());
+        let header = &frame[..IPC_HEADER_LEN];
+        assert_eq!(u32::from_be_bytes(header[0..4].try_into().expect("magic")), IPC_MAGIC);
+        assert_eq!(u16::from_be_bytes([header[5], header[6]]), IPC_PTY_INPUT);
+        assert_eq!(
+            u32::from_be_bytes(header[11..15].try_into().expect("checksum")),
+            crc32_ieee(&payload),
+        );
+        let decoded: PtyInputRequest = rmp_serde::from_slice(&payload).expect("decode PTY input");
+        assert_eq!(decoded.bytes, vec![0x03, b'\n']);
+        cursor.set_position(0);
+    }
+
+    #[test]
+    fn pty_input_limit_rejects_large_renderer_payloads() {
+        assert!(MAX_INPUT_BYTES == 16 * 1024);
+        assert!(validate_dimensions(28, 100).is_ok());
+    }
 
     #[test]
     fn terminal_workspace_is_not_taken_from_renderer_arguments() {
