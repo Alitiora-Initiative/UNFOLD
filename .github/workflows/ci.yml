@@ -158,11 +158,17 @@ jobs:
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
       - name: Generate desktop app icon
         run: python3 scripts/generate_desktop_icon.py
-      - name: Compile Tauri desktop host
+      - name: Build the shared core desktop sidecars
         run: |
-          mkdir -p desktop/src-tauri/resources/unfold-server
+          cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-sandbox-exec
+          mkdir -p desktop/src-tauri/resources/unfold-server desktop/src-tauri/resources/unfold-core
           touch desktop/src-tauri/resources/unfold-server/.keep
+          cp native/rust/target/debug/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-core-daemon
+          cp native/rust/target/debug/unfold-sandbox-exec desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
+      - name: Compile and test Tauri desktop host
+        run: |
           cargo check --manifest-path desktop/src-tauri/Cargo.toml
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml
       - name: Set up Python for desktop sidecar
         uses: actions/setup-python@v5
         with:
