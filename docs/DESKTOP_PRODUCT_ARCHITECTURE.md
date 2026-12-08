@@ -46,6 +46,11 @@ match tested artifacts, not merely Rust cross-compilation.
 - The host separately creates a per-launch local IPC endpoint for the Rust
   daemon. Unix uses a private runtime directory and owner-only socket; Windows
   uses a unique local named pipe that rejects remote clients.
+- The daemon process starts with a cleared environment. The host passes only
+  its database/launcher/IPC settings, logging level and allowlisted runner
+  configuration (rootfs, cgroup, UID and GID); unrelated API keys and developer
+  environment variables are not inherited. Windows also receives `SystemRoot`
+  for system runtime compatibility.
 - The daemon stores immutable snapshots in its own SQLite database under the
   application-data directory. The host waits for a version-1 Ping with a
   matching random nonce before it considers daemon IPC ready.
