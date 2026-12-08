@@ -15,6 +15,23 @@ use daemon::{CoreDaemonProcess, CoreEngineStatus};
 
 struct BackendProcess(Mutex<Child>);
 
+// Only these optional model settings may cross from the launching desktop
+// process into the Python sidecar. Database/auth/cloud credentials are not
+// inherited; the local desktop backend owns its SQLite database and launch token.
+const MODEL_PROVIDER_ENV: &[&str] = &[
+    "LLM_PROVIDER",
+    "HF_TOKEN",
+    "HF_MODEL",
+    "HF_CODE_MODEL",
+    "HF_VISION_MODEL",
+    "HF_EMBEDDING_MODEL",
+    "QWEN4_BASE_URL",
+    "QWEN4_API_KEY",
+    "QWEN4_MODEL_ALIAS",
+    "QWEN4_CONTEXT_SIZE",
+    "QWEN4_REASONING_EFFORT",
+];
+
 #[tauri::command]
 fn core_engine_status(state: tauri::State<'_, CoreDaemonProcess>) -> CoreEngineStatus {
     state.status()
@@ -106,7 +123,9 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
     let executable = backend_path(app).map_err(std::io::Error::other)?;
     let data_dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
-    let child = Command::new(executable)
+    let mut command = Command::new(executable);
+    command
+        .env_clear()
         .env("APP_ENV", "desktop")
         .env("AUTH_REQUIRED", "false")
         .env("UNFOLD_DESKTOP_MODE", "1")
@@ -116,8 +135,17 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         .env("PYTHONUNBUFFERED", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    for key in MODEL_PROVIDER_ENV {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", system_root);
+    }
+    let child = command.spawn()?;
     app.manage(BackendProcess(Mutex::new(child)));
 
     let deadline = Instant::now() + Duration::from_secs(30);
