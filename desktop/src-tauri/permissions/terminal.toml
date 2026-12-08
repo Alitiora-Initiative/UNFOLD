@@ -4,6 +4,7 @@ description = "Allows the trusted UNFOLD desktop window to manage bounded native
 commands.allow = [
   "core_engine_status",
   "pty_open",
+  "pty_attach",
   "pty_input",
   "pty_resize",
   "pty_close",

@@ -18,6 +18,7 @@ use tauri::{ipc::Channel, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 mod daemon;
 mod pty_bridge;
+mod pty_replay;
 use daemon::{CoreDaemonProcess, CoreEngineStatus};
 use pty_bridge::{PtyEvent, PtySessionManager};
 
@@ -65,6 +66,17 @@ async fn pty_open(
     on_event: Channel<PtyEvent>,
 ) -> Result<String, String> {
     state.open(rows, columns, on_event).await
+}
+
+#[tauri::command]
+#[tauri::command]
+fn pty_attach(
+    state: tauri::State<'_, PtySessionManager>,
+    session_id: String,
+    after_sequence: u64,
+    on_event: Channel<PtyEvent>,
+) -> Result<(), String> {
+    state.attach(&session_id, after_sequence, on_event)
 }
 
 #[tauri::command]
@@ -394,6 +406,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             core_engine_status,
             pty_open,
+            pty_attach,
             pty_input,
             pty_resize,
             pty_close,

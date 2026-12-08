@@ -1,4 +1,5 @@
 use crate::daemon::CoreEndpoint;
+use crate::pty_replay::PtyReplayBuffer;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -10,7 +11,7 @@ use std::{
 use tauri::ipc::Channel;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::{mpsc, watch},
+    sync::{broadcast, mpsc, watch},
 };
 
 const IPC_MAGIC: u32 = 0x554E_464C;
@@ -28,7 +29,7 @@ const MAX_INPUT_BYTES: usize = 16 * 1024;
 const MAX_PENDING_COMMANDS: usize = 64;
 const MAX_PENDING_OUTPUT_EVENTS: usize = 32;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PtyEvent {
     Output {
@@ -42,6 +43,9 @@ pub enum PtyEvent {
     },
     Error {
         message: String,
+    },
+    ReplayGap {
+        oldest_sequence: u64,
     },
 }
 
@@ -123,6 +127,8 @@ struct PtySessionEntry {
     command_tx: mpsc::Sender<PtyCommand>,
     ack_tx: mpsc::Sender<u64>,
     done_rx: watch::Receiver<bool>,
+    event_tx: broadcast::Sender<PtyEvent>,
+    replay: Arc<Mutex<PtyReplayBuffer>>,
 }
 
 fn ensure_real_directory(path: &Path, label: &str, create: bool) -> io::Result<()> {
@@ -278,6 +284,8 @@ impl PtySessionManager {
         let (command_tx, command_rx) = mpsc::channel(MAX_PENDING_COMMANDS);
         let (ack_tx, ack_rx) = mpsc::channel(MAX_PENDING_OUTPUT_EVENTS);
         let (done_tx, done_rx) = watch::channel(false);
+        let (event_tx, event_receiver) = broadcast::channel(128);
+        let replay = Arc::new(Mutex::new(PtyReplayBuffer::default()));
         {
             let mut sessions = self
                 .sessions
@@ -292,18 +300,32 @@ impl PtySessionManager {
                     command_tx,
                     ack_tx,
                     done_rx,
+                    event_tx: event_tx.clone(),
+                    replay: Arc::clone(&replay),
                 },
             );
         }
 
+        tauri::async_runtime::spawn(forward_events(event_receiver, on_event, 0));
         let sessions = Arc::clone(&self.sessions);
         let task_session_id = session_id.clone();
         tauri::async_runtime::spawn(async move {
-            let result = run_session(stream, command_rx, ack_rx, on_event.clone()).await;
+            let result = run_session(
+                stream,
+                command_rx,
+                ack_rx,
+                event_tx.clone(),
+                Arc::clone(&replay),
+            )
+            .await;
             if let Err(error) = result {
-                let _ = on_event.send(PtyEvent::Error {
-                    message: error.to_string(),
-                });
+                publish_event(
+                    &event_tx,
+                    &replay,
+                    PtyEvent::Error {
+                        message: error.to_string(),
+                    },
+                );
             }
             let _ = done_tx.send(true);
             if let Ok(mut sessions) = sessions.lock() {
@@ -312,6 +334,51 @@ impl PtySessionManager {
         });
 
         Ok(session_id)
+    }
+
+    pub fn attach(
+        &self,
+        session_id: &str,
+        after_sequence: u64,
+        on_event: Channel<PtyEvent>,
+    ) -> Result<(), String> {
+        let entry = self
+            .sessions
+            .lock()
+            .map_err(|_| "Native PTY session registry is unavailable.".to_string())?
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| "PTY session is no longer active in this desktop process.".to_string())?;
+
+        // Subscribe before taking the replay snapshot. Any output racing with the
+        // snapshot is present in either the snapshot or the broadcast receiver;
+        // sequence de-duplication prevents it from appearing twice.
+        let receiver = entry.event_tx.subscribe();
+        let snapshot = entry
+            .replay
+            .lock()
+            .map_err(|_| "PTY replay buffer is unavailable.".to_string())?
+            .snapshot_after(after_sequence);
+
+        if snapshot.missed_output {
+            on_event
+                .send(PtyEvent::ReplayGap {
+                    oldest_sequence: snapshot.oldest_sequence,
+                })
+                .map_err(|error| error.to_string())?;
+        }
+        for chunk in snapshot.chunks {
+            on_event
+                .send(PtyEvent::Output {
+                    sequence: chunk.sequence,
+                    bytes: chunk.bytes,
+                })
+                .map_err(|error| error.to_string())?;
+        }
+
+        let resume_sequence = snapshot.latest_sequence.max(after_sequence);
+        tauri::async_runtime::spawn(forward_events(receiver, on_event, resume_sequence));
+        Ok(())
     }
 
     pub fn input(&self, session_id: &str, bytes: Vec<u8>) -> Result<(), String> {
@@ -434,7 +501,8 @@ async fn run_session<S>(
     stream: S,
     mut command_rx: mpsc::Receiver<PtyCommand>,
     mut ack_rx: mpsc::Receiver<u64>,
-    on_event: Channel<PtyEvent>,
+    event_tx: broadcast::Sender<PtyEvent>,
+    replay: Arc<Mutex<PtyReplayBuffer>>,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -448,13 +516,15 @@ where
             let (message_type, payload) = read_frame(&mut reader).await?;
             if message_type == IPC_PTY_EXIT {
                 let exit: PtyExit = decode_message(&payload)?;
-                on_event
-                    .send(PtyEvent::Exit {
+                publish_event(
+                    &event_tx,
+                    &replay,
+                    PtyEvent::Exit {
                         exit_code: exit.exit_code,
                         success: exit.success,
                         status: exit.status,
-                    })
-                    .map_err(|error| io::Error::other(error.to_string()))?;
+                    },
+                );
                 return Ok(());
             }
             if message_type == IPC_PTY_OUTPUT {
@@ -488,16 +558,34 @@ where
                         let sequence = next_output_sequence;
                         next_output_sequence = next_output_sequence.saturating_add(1);
                         pending_output.insert(sequence);
-                        forward_output(&on_event, &payload, sequence)?;
+                        let output: PtyOutput = decode_message(&payload)?;
+                        if output.bytes.len() > 16 * 1024 {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "PTY output frame exceeded 16 KiB",
+                            ));
+                        }
+                        publish_event(
+                            &event_tx,
+                            &replay,
+                            PtyEvent::Output {
+                                sequence,
+                                bytes: output.bytes,
+                            },
+                        );
                     },
                     IPC_PTY_RESIZE => validate_ack(&payload)?,
                     IPC_PTY_EXIT => {
                         let exit: PtyExit = decode_message(&payload)?;
-                        on_event.send(PtyEvent::Exit {
-                            exit_code: exit.exit_code,
-                            success: exit.success,
-                            status: exit.status,
-                        }).map_err(|error| io::Error::other(error.to_string()))?;
+                        publish_event(
+                            &event_tx,
+                            &replay,
+                            PtyEvent::Exit {
+                                exit_code: exit.exit_code,
+                                success: exit.success,
+                                status: exit.status,
+                            },
+                        );
                         return Ok(());
                     }
                     IPC_ERROR => {
@@ -552,20 +640,45 @@ fn validate_ack(payload: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn forward_output(on_event: &Channel<PtyEvent>, payload: &[u8], sequence: u64) -> io::Result<()> {
-    let output: PtyOutput = decode_message(payload)?;
-    if output.bytes.len() > 16 * 1024 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "PTY output frame exceeded 16 KiB",
-        ));
+fn publish_event(
+    event_tx: &broadcast::Sender<PtyEvent>,
+    replay: &Arc<Mutex<PtyReplayBuffer>>,
+    event: PtyEvent,
+) {
+    if let PtyEvent::Output { sequence, bytes } = &event {
+        if let Ok(mut buffer) = replay.lock() {
+            buffer.push(*sequence, bytes.clone());
+        }
     }
-    on_event
-        .send(PtyEvent::Output {
-            sequence,
-            bytes: output.bytes,
-        })
-        .map_err(|error| io::Error::other(error.to_string()))
+    let _ = event_tx.send(event);
+}
+
+async fn forward_events(
+    mut receiver: broadcast::Receiver<PtyEvent>,
+    on_event: Channel<PtyEvent>,
+    mut last_output_sequence: u64,
+) {
+    loop {
+        let event = match receiver.recv().await {
+            Ok(event) => event,
+            Err(broadcast::error::RecvError::Closed) => break,
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                let _ = on_event.send(PtyEvent::ReplayGap {
+                    oldest_sequence: last_output_sequence.saturating_add(1),
+                });
+                break;
+            }
+        };
+        if let PtyEvent::Output { sequence, .. } = &event {
+            if *sequence <= last_output_sequence {
+                continue;
+            }
+            last_output_sequence = *sequence;
+        }
+        if on_event.send(event).is_err() {
+            break;
+        }
+    }
 }
 
 async fn connect_endpoint(endpoint: &CoreEndpoint) -> io::Result<BoxedStream> {
