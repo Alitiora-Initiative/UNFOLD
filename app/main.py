@@ -77,8 +77,35 @@ AGENT_MCP_ASGI = _AGENT_MCP[1] if _AGENT_MCP else None
 async def desktop_local_api_guard(request: Request, call_next):
     """Require the native host's launch-scoped secret for local desktop API calls."""
     if desktop_security.desktop_mode_enabled() and request.url.path.startswith("/api/"):
-        # The native host uses this unauthenticated, read-only probe before it
-        # opens the webview. Every product API endpoint remains authenticated.
+        if request.url.path == "/api/desktop/handshake":
+            # The host proves that it reached its own backend without sending
+            # the launch secret to a process that may have hijacked the port.
+            try:
+                expected_port, _expected_token = desktop_security.validate_desktop_configuration()
+            except RuntimeError:
+                from fastapi.responses import JSONResponse
+                return JSONResponse(
+                    {"detail": "The local desktop security boundary is not configured."},
+                    status_code=503,
+                    headers={"Cache-Control": "no-store"},
+                )
+            expected_host = f"127.0.0.1:{expected_port}"
+            expected_origin = f"http://{expected_host}"
+            origin = request.headers.get("origin")
+            if request.headers.get("host", "").lower() != expected_host or (
+                origin is not None and origin.rstrip("/") != expected_origin
+            ):
+                from fastapi.responses import JSONResponse
+                return JSONResponse(
+                    {"detail": "The desktop handshake must use the configured loopback origin."},
+                    status_code=403,
+                    headers={"Cache-Control": "no-store"},
+                )
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        # /api/ready remains a generic read-only health endpoint. The native
+        # host uses the HMAC handshake above to establish backend identity.
         if request.url.path != "/api/ready":
             try:
                 expected_port, expected_token = desktop_security.validate_desktop_configuration()
@@ -153,6 +180,17 @@ def readiness() -> dict:
     except Exception as exc:
         raise HTTPException(status_code=503, detail="The configured database is not ready.") from exc
     return {"status": "ready", "database_backend": database.backend_name()}
+
+@app.get("/api/desktop/handshake")
+def desktop_handshake(request: Request) -> dict:
+    challenge = request.headers.get("x-unfold-desktop-challenge", "")
+    try:
+        proof = desktop_security.desktop_readiness_proof(challenge)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Desktop handshake is unavailable.") from exc
+    return {"proof": proof}
 
 
 @app.get("/api/config")
