@@ -125,6 +125,32 @@ struct PtySessionEntry {
     done_rx: watch::Receiver<bool>,
 }
 
+fn ensure_real_directory(path: &Path, label: &str, create: bool) -> io::Result<()> {
+    if create {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_dir() => return Ok(()),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{label} must be a real directory, not a symlink or special file"),
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(path)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{label} must be a real directory, not a symlink or special file"),
+        ));
+    }
+    Ok(())
+}
+
 pub struct PtySessionManager {
     endpoint: CoreEndpoint,
     workspace: PathBuf,
@@ -133,8 +159,9 @@ pub struct PtySessionManager {
 
 impl PtySessionManager {
     pub(crate) fn new(endpoint: CoreEndpoint, app_data_dir: &Path) -> io::Result<Self> {
+        ensure_real_directory(app_data_dir, "desktop application-data directory", true)?;
         let terminal_root = app_data_dir.join("terminal-workspaces");
-        std::fs::create_dir_all(app_data_dir)?;
+        ensure_real_directory(&terminal_root, "terminal workspace root", true)?;
         match std::fs::symlink_metadata(&terminal_root) {
             Ok(metadata) if metadata.file_type().is_dir() => {}
             Ok(_) => {
@@ -766,6 +793,30 @@ mod tests {
         assert!(output_window_available(MAX_PENDING_OUTPUT_EVENTS - 1));
         assert!(!output_window_available(MAX_PENDING_OUTPUT_EVENTS));
         assert!(!output_window_available(MAX_PENDING_OUTPUT_EVENTS + 1));
+    }
+
+    #[test]
+    fn managed_directory_guard_rejects_regular_files() {
+        let base = std::env::temp_dir().join(format!("unfold-pty-dir-{}", random_session_id().unwrap()));
+        std::fs::create_dir_all(&base).expect("temporary parent");
+        let file = base.join("not-a-directory");
+        std::fs::write(&file, b"x").expect("temporary file");
+        assert!(ensure_real_directory(&file, "test directory", false).is_err());
+        std::fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn managed_directory_guard_rejects_symlinked_app_data_leaf() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("unfold-pty-symlink-{}", random_session_id().unwrap()));
+        std::fs::create_dir_all(&base).expect("temporary parent");
+        let real = base.join("real");
+        let link = base.join("linked");
+        std::fs::create_dir(&real).expect("real directory");
+        symlink(&real, &link).expect("directory symlink");
+        assert!(ensure_real_directory(&link, "app data", true).is_err());
+        std::fs::remove_dir_all(base).expect("cleanup");
     }
 
     #[test]
