@@ -764,6 +764,19 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_shell_command_is_rejected_before_workspace_access() {
+        let runner = SandboxRunner::new(crate::sandbox_runner::SandboxPolicy::default());
+        let vm = ShellVm::new(runner, ResourceLimits::default());
+        let cancellation = Arc::new(AtomicBool::new(true));
+        let error = vm.execute_with_cancellation(
+            "/path/that/does/not/exist",
+            "echo must-not-run",
+            cancellation,
+        ).expect_err("cancelled shell command must not execute");
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    }
+
+    #[test]
     fn comparison_operators_use_numeric_and_string_ordering() {
         assert!(compare_f64(12.0, 10.0, 1));
         assert!(compare_f64(10.0, 10.0, 2));
