@@ -39,15 +39,21 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller
       - name: Build local service sidecar
         run: pyinstaller --clean --noconfirm desktop/pyinstaller/unfold-server.spec
-      - name: Stage sidecar
+      - name: Build native core sidecars
+        run: cargo build --manifest-path native/rust/Cargo.toml --release --bin unfold-core-daemon --bin unfold-sandbox-exec
+      - name: Stage sidecars
         shell: bash
         run: |
-          mkdir -p desktop/src-tauri/resources/unfold-server
+          mkdir -p desktop/src-tauri/resources/unfold-server desktop/src-tauri/resources/unfold-core
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp dist/unfold-server.exe desktop/src-tauri/resources/unfold-server/unfold-server.exe
+            cp native/rust/target/release/unfold-core-daemon.exe desktop/src-tauri/resources/unfold-core/unfold-core-daemon.exe
+            cp native/rust/target/release/unfold-sandbox-exec.exe desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec.exe
           else
             cp dist/unfold-server desktop/src-tauri/resources/unfold-server/unfold-server
-            chmod 755 desktop/src-tauri/resources/unfold-server/unfold-server
+            cp native/rust/target/release/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-core-daemon
+            cp native/rust/target/release/unfold-sandbox-exec desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
+            chmod 755 desktop/src-tauri/resources/unfold-server/unfold-server desktop/src-tauri/resources/unfold-core/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
           fi
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
