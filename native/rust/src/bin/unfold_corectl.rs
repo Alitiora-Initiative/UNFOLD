@@ -46,12 +46,15 @@ fn new_request_id() -> io::Result<String> {
 async fn run() -> io::Result<i32> {
     let mut args = env::args().skip(1);
     let command = args.next().ok_or_else(|| invalid(
-        "usage: unfold-corectl ping | snapshot-create DIR [PARENT] | snapshot-restore ID DIR | exec DIR PROFILE ABSOLUTE_EXECUTABLE [ARGS...] | shell DIR COMMAND",
+        "usage: unfold-corectl ping | shutdown | snapshot-create DIR [PARENT] | snapshot-restore ID DIR | exec DIR PROFILE ABSOLUTE_EXECUTABLE [ARGS...] | shell DIR COMMAND",
     ))?;
     let (frame, reports_exit): (Frame, bool) = match command.as_str() {
         "ping" => {
             let nonce = new_request_id()?;
             (encode_message(MessageType::Ping, &PingRequest { nonce })?, false)
+        }
+        "shutdown" => {
+            (encode_message(MessageType::Shutdown, &BTreeMap::<String, String>::new())?, false)
         }
         "snapshot-create" => {
             let directory = absolute_path(args.next(), "snapshot directory")?;
