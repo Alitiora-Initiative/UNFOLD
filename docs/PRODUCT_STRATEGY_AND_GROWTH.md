@@ -49,13 +49,13 @@ The opportunity is not to bypass competitors' rules or exploit security weakness
 
 ### 4.1 Project context that survives the whole workflow
 
-The Stack Overflow Developer Survey 2026 reports that incomplete information, context held in people's heads, outdated information and fragmented tools are frequent barriers to getting work context. The product opportunity is to preserve project intent and technical decisions beside the source, tests, versions and build receipts instead of scattering them across disconnected chats and files.
+The Stack Overflow Developer Survey 2026 reports that 63.2% of respondents cite incomplete information as a work-context barrier, 60.9% cite knowledge held in people's heads, 56.5% cite outdated information and 53.4% cite information spread across too many tools. The product opportunity is to preserve project intent and technical decisions beside the source, tests, versions and build receipts instead of scattering them across disconnected chats and files.
 
 **Build:** a versioned project brief, source provenance, architecture decisions, linked requirements, test evidence and change summaries. Every generated or refined project should show which inputs and decisions produced it.
 
 ### 4.2 Trustworthy execution rather than a green check with no evidence
 
-Developers increasingly use AI tools and online search to find answers. UNFOLD should help them verify whether a generated project actually builds and what was tested.
+The survey reports that 82.7% use online search tools and 69.9% ask AI agents when finding answers. UNFOLD should help them verify whether a generated project actually builds and what was tested.
 
 **Build:** deterministic runner profiles, explicit toolchain versions, structured test results, bounded logs, source snapshot digests, build-result digests and eventually a signed build receipt, SBOM and dependency provenance. A successful syntax check must not be labelled a production build.
 
@@ -73,7 +73,7 @@ People need a place to work on unfinished, sensitive or commercially private mat
 
 ### 4.5 A better path from learning to contribution
 
-The 2026 Stack Overflow survey shows a large read-only audience and much smaller groups that ask, answer, contribute code or attend events. Reported participation barriers include finding answers without posting, lack of time, fear of judgement and low confidence.
+The 2026 Stack Overflow survey shows a large read-only audience: 78.0% read discussions, while 41.8% comment/react, 33.7% answer questions, 31.2% ask questions, 28.1% contribute to open source and 21.0% attend events. Reported barriers include usually finding answers without posting (65.1%), AI tools being sufficient (44.7%), lack of time (35.8%), fear of judgement (21.1%) and low confidence asking publicly (20.1%).
 
 **Build:** make it possible to learn by reading first, then take a tiny safe action: reproduce a bug, run a test, improve a README, translate a short guide, review a small patch or join a time-boxed challenge. Give beginners a structured path from private practice to optional public contribution.
 

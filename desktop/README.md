@@ -44,7 +44,7 @@ The app-data directory contains private local workspace/project data and must
 inherit operating-system user permissions. The native host owns the backend
 process and terminates it on application exit. Remote MCP is not required.
 
-The shared native execution core now has PTY, shell, snapshot and sandbox implementations under [`../../native/rust/`](../../native/rust/README.md). However, the Tauri host does not yet bundle, start, authenticate and shut down that daemon as part of the desktop application. Therefore, those core capabilities must not be described as a working desktop terminal until the host bridge and clean-machine tests are complete. Auto-updates, code signing and notarization are also separate release gates.
+The shared native execution core now has PTY, shell, snapshot and sandbox implementations under [`../../native/rust/`](../native/rust/README.md). However, the Tauri host does not yet bundle, start, authenticate and shut down that daemon as part of the desktop application. Therefore, those core capabilities must not be described as a working desktop terminal until the host bridge and clean-machine tests are complete. Auto-updates, code signing and notarization are also separate release gates.
 
 
 ## Phase 6 local API security
