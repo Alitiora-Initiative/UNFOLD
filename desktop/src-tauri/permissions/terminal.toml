@@ -1,0 +1,11 @@
+[[permission]]
+identifier = "terminal"
+description = "Allows the trusted UNFOLD desktop window to manage bounded native PTY sessions and inspect core IPC readiness."
+commands.allow = [
+  "core_engine_status",
+  "pty_open",
+  "pty_input",
+  "pty_resize",
+  "pty_close",
+  "pty_ack_output"
+]
