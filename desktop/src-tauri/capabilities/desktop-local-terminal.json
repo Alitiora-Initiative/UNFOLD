@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "desktop-local-terminal",
+  "description": "Grant only the trusted UNFOLD loopback backend access to native PTY session commands.",
+  "windows": ["main"],
+  "local": false,
+  "remote": {
+    "urls": ["http://127.0.0.1:43829/**"]
+  },
+  "permissions": [
+    "core:default",
+    "terminal"
+  ]
+}
