@@ -320,7 +320,7 @@ fn run_linux(
         .and_then(|profile| policy.rootfs_profiles.get(profile))
         .or(policy.rootfs.as_ref());
     let rootfs = match (configured_rootfs, policy.require_rootfs) {
-        (Some(path), _) => Some(validate_rootfs(path, &request.workspace, &request.executable)?),
+        (Some(path), _) => Some(validate_rootfs(path, &request.workspace, &request.executable).map_err(|error| sandbox_stage_error("validate registered runner rootfs", error))?),
         (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a registered UNFOLD runner rootfs must be configured for filesystem-isolated Linux execution")),
         (None, false) => None,
     };
@@ -340,7 +340,7 @@ fn run_linux(
     let sandbox_gid = policy.sandbox_gid;
     let attach_terminal = matches!(&output_mode, &OutputMode::Inherit);
     let rootfs_for_child = rootfs.clone();
-    let workspace_for_child = fs::canonicalize(&request.workspace)?;
+    let workspace_for_child = fs::canonicalize(&request.workspace).map_err(|error| sandbox_stage_error("canonicalize sandbox workspace", error))?;
     unsafe {
         command.pre_exec(move || {
             libc::close(release_write);
@@ -385,7 +385,7 @@ fn run_linux(
         Err(error) => {
             unsafe { libc::close(release_read); libc::close(release_write); }
             drop(cgroup);
-            return Err(error);
+            return Err(sandbox_stage_error("spawn sandbox command (pre-exec/execve)", error));
         }
     };
     unsafe { libc::close(release_read); }
@@ -414,7 +414,7 @@ fn run_linux(
             cgroup.as_ref(),
             &cancellation,
             request.limits.timeout_ms,
-        )?;
+        ).map_err(|error| sandbox_stage_error("wait for interactive sandbox child", error))?;
         if let Some(group) = &cgroup { group.kill_all(); }
         drop(cgroup);
         return Ok(SandboxExecResult {
@@ -428,8 +428,8 @@ fn run_linux(
         });
     }
 
-    let stdout = child.stdout.take().ok_or_else(|| io::Error::other("stdout pipe was not created"))?;
-    let stderr = child.stderr.take().ok_or_else(|| io::Error::other("stderr pipe was not created"))?;
+    let stdout = child.stdout.take().ok_or_else(|| sandbox_stage_error("take sandbox stdout pipe", io::Error::other("stdout pipe was not created")))?;
+    let stderr = child.stderr.take().ok_or_else(|| sandbox_stage_error("take sandbox stderr pipe", io::Error::other("stderr pipe was not created")))?;
     let out_reader = bounded_reader(stdout, request.limits.max_output_bytes);
     let err_reader = bounded_reader(stderr, request.limits.max_output_bytes);
     let (status, timed_out, _cancelled) = wait_linux_child(
@@ -437,10 +437,10 @@ fn run_linux(
         cgroup.as_ref(),
         &cancellation,
         request.limits.timeout_ms,
-    )?;
+    ).map_err(|error| sandbox_stage_error("wait for captured sandbox child", error))?;
     if let Some(group) = &cgroup { group.kill_all(); }
-    let (stdout_bytes, stdout_truncated) = join_reader(out_reader)?;
-    let (stderr_bytes, stderr_truncated) = join_reader(err_reader)?;
+    let (stdout_bytes, stdout_truncated) = join_reader(out_reader).map_err(|error| sandbox_stage_error("collect sandbox stdout", error))?;
+    let (stderr_bytes, stderr_truncated) = join_reader(err_reader).map_err(|error| sandbox_stage_error("collect sandbox stderr", error))?;
     drop(cgroup);
     Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, stdout_truncated || stderr_truncated))
 }

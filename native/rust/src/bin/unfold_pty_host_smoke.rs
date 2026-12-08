@@ -34,16 +34,16 @@ async fn receive_until(
 }
 
 #[cfg(windows)]
-fn shell_command(script_path: PathBuf) -> (PathBuf, Vec<String>, Vec<u8>) {
+fn shell_command() -> (PathBuf, Vec<String>, Vec<u8>) {
     let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let shell = PathBuf::from(root).join("System32").join("cmd.exe");
+    let script = "echo UNFOLD_PTY_READY & set /p response= & if /I not !response!==UNFOLD_PTY_INPUT_OK exit /b 24 & echo UNFOLD_PTY_OK";
     (
         shell,
-        vec!["/d".into(), "/q".into(), "/c".into(), script_path.to_string_lossy().into_owned()],
+        vec!["/d".into(), "/v:on".into(), "/q".into(), "/c".into(), script.into()],
         b"UNFOLD_PTY_INPUT_OK\r\n".to_vec(),
     )
 }
-
 #[cfg(not(windows))]
 fn shell_command() -> (PathBuf, Vec<String>, Vec<u8>) {
     let shell = PathBuf::from("/bin/sh");
@@ -57,10 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launcher = PathBuf::from(args.next().ok_or("missing sandbox launcher")?).canonicalize()?;
     let workspace = PathBuf::from(args.next().ok_or("missing workspace")?).canonicalize()?;
     #[cfg(windows)]
-    let (executable, arguments, input) = {
-        let script_path = PathBuf::from(args.next().ok_or("missing Windows PTY test script")?);
-        shell_command(script_path)
-    };
+    let (executable, arguments, input) = shell_command();
     #[cfg(not(windows))]
     let (executable, arguments, input) = shell_command();
     let mut limits = ResourceLimits::default();

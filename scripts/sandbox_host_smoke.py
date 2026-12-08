@@ -78,16 +78,8 @@ def main() -> int:
         if system == "windows":
             env["UNFOLD_CORE_PIPE"] = r"\\.\pipe\unfold-core-" + uuid.uuid4().hex
             shell = Path(env.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
-            batch_file = workspace / "sandbox-host-smoke.cmd"
-            batch_file.write_text(
-                "@echo off\r\n"
-                f">\"{proof_file}\" <nul set /p \"={marker}\"\r\n"
-                f"<\"{proof_file}\" set /p \"observed=\"\r\n"
-                f"if not \"%observed%\"==\"{marker}\" exit /b 24\r\n"
-                "echo %observed%\r\n",
-                encoding="ascii",
-            )
-            command = [str(shell), "/d", "/q", "/c", str(batch_file)]
+            command_text = f'echo {marker} > "{proof_file}" & type "{proof_file}"'
+            command = [str(shell), "/d", "/q", "/c", command_text]
         else:
             env["UNFOLD_CORE_SOCKET"] = str(root / "core.sock")
             if system == "linux":
@@ -140,17 +132,6 @@ def main() -> int:
                     raise SystemExit("Sandbox did not create the expected file in its assigned workspace.")
                 print(f"PASS: {system} native sandbox executed, returned output and wrote the test workspace.")
                 pty_command = [str(pty_smoke), str(sandbox_exec), str(pty_workspace)]
-                if system == "windows":
-                    pty_script = pty_workspace / "pty-host-smoke.cmd"
-                    pty_script.write_text(
-                        "@echo off\r\n"
-                        "echo UNFOLD_PTY_READY\r\n"
-                        "set /p \"response=\"\r\n"
-                        'if /I not "%response%"=="UNFOLD_PTY_INPUT_OK" exit /b 24\r\n'
-                        "echo UNFOLD_PTY_OK\r\n",
-                        encoding="ascii",
-                    )
-                    pty_command.append(str(pty_script))
                 run_command(pty_command, env, timeout=90)
                 run_command([str(corectl), "shutdown"], env, timeout=15)
                 daemon_process.wait(timeout=15)
