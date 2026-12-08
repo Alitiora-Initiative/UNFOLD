@@ -1,6 +1,6 @@
 # UNFOLD shared core engine
 
-This Rust crate is the shared headless execution core for the UNFOLD desktop terminal runtime and the remote Build & Verify worker. One framed IPC protocol connects the daemon, terminal client, snapshots and job execution.
+This Rust crate is the shared headless execution core for UNFOLD's native execution architecture. One framed IPC protocol connects the daemon, terminal client, snapshots and job execution. The Python worker has an opt-in `core-daemon` transport; Docker remains the default backend until a dedicated host has passed operational sandbox tests. The packaged Tauri desktop host has not yet completed its daemon lifecycle integration. For the overall component map, see [`../README.md`](../README.md).
 
 ## Build
 

@@ -44,9 +44,7 @@ The app-data directory contains private local workspace/project data and must
 inherit operating-system user permissions. The native host owns the backend
 process and terminates it on application exit. Remote MCP is not required.
 
-The first desktop build does not yet provide a PTY terminal, sandboxed arbitrary
-project execution, auto-updates, code signing or notarization. These are
-separate release gates, not assumed capabilities.
+The shared native execution core now has PTY, shell, snapshot and sandbox implementations under [`../../native/rust/`](../../native/rust/README.md). However, the Tauri host does not yet bundle, start, authenticate and shut down that daemon as part of the desktop application. Therefore, those core capabilities must not be described as a working desktop terminal until the host bridge and clean-machine tests are complete. Auto-updates, code signing and notarization are also separate release gates.
 
 
 ## Phase 6 local API security
@@ -62,6 +60,10 @@ host can wait for startup.
 This credential is ephemeral and is not an OS keychain replacement. It is kept inside a native fetch-wrapper closure and is not exposed as a window property. A compromised same-origin script could still invoke authenticated requests through that wrapper. Persistent credential storage,
 database encryption and native IPC hardening remain future release gates.
 
+
+## Shared-core integration gate
+
+The Tauri application currently packages the Python/FastAPI engine as its local sidecar. The Rust daemon is a separate native subsystem at this stage. Before enabling it in desktop builds, the host must provision its per-user socket or named-pipe path, start the matching daemon, authenticate local IPC, coordinate graceful shutdown, handle stale processes, and verify per-platform sandbox behavior. The UI must report an unavailable capability rather than silently execute a project without the sandbox.
 
 The hosted MCP HTTP gateway is deliberately disabled when
 UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration

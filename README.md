@@ -4,6 +4,20 @@
 
 UNFOLD is an open-source, modular software system designed to become a standalone desktop application for Windows, macOS and Linux. It is an engineering workspace, not a chatbot: bring an idea or source material, create interactive tools and real source projects, inspect and refine files, run isolated checks, manage versions, and export the result. The browser interface is one surface of the system, not the product boundary.
 
+## Product direction
+
+UNFOLD is being built for people who want to turn ideas, source material and existing code into **portable, testable software**. Its long-term direction is a local-first engineering workspace that connects materialization, project editing, isolated execution, evidence, version history and export in one coherent workflow.
+
+It is intended for students and self-taught makers, independent developers, open-source contributors, educators, security learners, and small engineering teams. Beginners should be able to start with guided templates; experienced developers should be able to inspect the source, control the toolchain and move their work to another machine.
+
+The product is deliberately not a general social network or a chatbot wrapper. The differentiator should be the complete project lifecycle: **understand → create → verify → preserve → export → optionally share**.
+
+## Privacy and community direction
+
+The roadmap includes explicit local/private, invite-only and public sharing choices; a separate protected place for credentials; downloadable project and build evidence; and an opt-in developer community for project discovery, learning, peer review and hackathons. These are product goals, not claims that a public community, encrypted cloud vault or hackathon platform is already live.
+
+Private work must never become public through a default setting. Secrets must not be disguised as ordinary project files, placed in prompts or written to logs. Public sharing and collaboration must be explicit, revocable and subject to moderation. See [the product strategy and growth roadmap](docs/PRODUCT_STRATEGY_AND_GROWTH.md) for priorities, research and acceptance criteria.
+
 ## Standalone desktop application
 
 UNFOLD is being developed as installable Windows, macOS and Linux software.

@@ -1,48 +1,61 @@
-# UNFOLD native systems foundation — Batch 1
+# UNFOLD native core and systems components
 
-This batch adds independent, executable backend components. They do not replace the Python application or execute user projects inside FastAPI. The Rust gateway is a separately configured network service; the C sandbox launcher is intended for a dedicated disposable Linux runner; the C++ GGUF utility reads model metadata directly from a read-only mapping; Zig opens every path component relative to a pinned root directory descriptor with `O_NOFOLLOW`, rejects all symlinks (a stricter policy than only rejecting escaping links), and scans credential patterns; x86-64 assembly supplies the embedding cosine kernel.
+UNFOLD's native layer provides headless operating-system services used by the desktop direction and the optional Build & Verify execution backend. It complements the FastAPI application; it does not replace the application API, database ownership checks, or the default Docker worker.
 
-## Shared binary frame
+## Shared Rust execution core
 
-`protocol/BINARY_FRAME.md` is the canonical version-1 contract for Unix-domain sockets and internal TCP links. The fixed header is 15 bytes, network byte order, and CRC-32/IEEE covers payload bytes only. Receivers reject malformed, unregistered, truncated, oversized and checksum-invalid frames. The document defines service IDs and a 16 MiB payload ceiling.
+The main shared runtime is in [`rust/`](rust/README.md). It contains:
 
-## Components
+- `unfold-core-daemon`: owner-local IPC service for execution, PTY sessions, shell operations and snapshots
+- `unfold-corectl`: headless client for daemon health, commands, snapshots and execution requests
+- `unfold-sandbox-exec`: restricted child launcher used by interactive terminal sessions
+- A versioned, bounded MessagePack IPC protocol with a 15-byte header, CRC-32/IEEE validation and permission-restricted local transports
+- PTY management, bounded output, cancellation, process-tree termination and a typed process-table query pipeline
+- Content-addressed snapshot storage, SHA-256 blob verification, Merkle-root checks and staged restore
+- Platform sandbox implementations: Linux namespaces/seccomp/cgroup v2, macOS Seatbelt and Windows restricted-token/AppContainer/Job Object controls
 
-| Language | Source | Runtime responsibility |
+The shell is intentionally not marketed as a complete Bash/Zsh compatibility layer. Structured process-table pipelines are implemented; other commands use the configured sandboxed native command path. The desktop Tauri host has not yet completed the packaging and lifecycle integration needed to expose this engine as a released desktop terminal.
+
+## Native Batch 1 algorithms
+
+| Language | Source | Responsibility |
 |---|---|---|
-| Rust | `rust/src/bin/gateway_auth_limiter.rs` | RS256 or HS256 JWT verification, per-subject atomic token bucket, bounded HTTP reverse proxy |
-| C++20 | `cpp/gguf_mmap_loader.cpp` | POSIX `open`/`fstat`/`mmap`, GGUF v3 metadata and tensor descriptor validation, zero-copy tensor views |
-| C11 | `c/sandbox_seccomp_runner.c` | Mount/network/PID namespace setup, inherited-FD closure, privilege drop, seccomp denial of networking and process creation |
-| Zig 0.13 | `zig/path_secret_scanner.zig` | Lexical path validation, component-by-component `openat(O_NOFOLLOW)` confinement (rejecting symlinks and traversal races), finite-state credential scan |
-| x86-64 | `x86_64/avx2_cosine_sim.s` | System V AMD64 AVX2/FMA dot product and L2 norms with scalar tail handling |
+| Rust | `rust/src/` | Shared execution daemon, IPC, PTY, snapshots, sandbox orchestration and a separately configured authenticated gateway |
+| C++20 | `cpp/gguf_mmap_loader.cpp` | Read-only POSIX mmap GGUF v3 metadata and tensor-descriptor validation |
+| C11 | `c/sandbox_seccomp_runner.c` | Linux namespace setup, inherited-FD closure, privilege drop, rlimits and seccomp restrictions for a dedicated runner |
+| Zig 0.13 | `zig/path_secret_scanner.zig` | Root-relative path validation with `openat(O_NOFOLLOW)` and credential-pattern scanning |
+| x86-64 assembly | `x86_64/avx2_cosine_sim.s` | AVX2/FMA cosine-similarity kernel with scalar tail handling |
 
-## Build and verification
+The C launcher is a separate Linux helper; it is not a substitute for the shared Rust daemon's platform runner. The GGUF parser and cosine kernel are tested components, not proof that the production model-loading or embedding path calls them today. The gateway has its own deployment and key-management requirements.
 
-From this directory:
+## Build and verify
+
+On a supported development host with the toolchains installed:
 
 ```sh
 make c
 make cpp
 make asm
-cargo test --manifest-path rust/Cargo.toml
+cargo test --manifest-path rust/Cargo.toml --all-targets
+cargo build --manifest-path rust/Cargo.toml --release --bins
 zig test zig/path_secret_scanner.zig
 zig build-exe -O ReleaseSafe zig/path_secret_scanner.zig
 ```
 
-`make c`, `make cpp`, and `make asm` use GCC/G++, CMake and the host CPU. The C++ test generates a small valid GGUF v3 fixture and verifies malformed magic, truncation and out-of-range offsets are rejected. The AVX2 executable must only run on an x86-64 processor with AVX2 and FMA enabled. Rust dependencies are exact-version pinned in `rust/Cargo.toml`; CI compiles and tests the pinned dependency graph. A reviewed `Cargo.lock` must be retained before treating the gateway as a release artifact. Zig is pinned to 0.13 for this first batch.
+Run the AVX2 executable only on x86-64 hardware with AVX2 and FMA support. The native Batch 1 GitHub Actions workflow currently verifies Linux native algorithms and Rust tests, and compiles the shared Rust targets on Windows and macOS. A compile check is not a real-host sandbox smoke test.
 
-## Rust gateway configuration
+## Build & Verify integration status
 
-Required: `AUTH_JWT_ISSUER`, `UNFOLD_UPSTREAM`, and exactly one of `AUTH_JWT_RSA_PUBLIC_KEY` (filesystem path to an RSA public-key PEM) or `AUTH_JWT_HS256_SECRET` (at least 32 bytes). `AUTH_JWT_AUDIENCE` defaults to `authenticated`; `GATEWAY_BIND` defaults to `127.0.0.1:8080`; `GATEWAY_RATE_PER_SECOND` defaults to `10`; `GATEWAY_BURST` defaults to `30`. It rejects algorithm/key mismatches and non-`authenticated` roles (including `service_role`), validates issuer/audience/expiry/not-before, strips hop-by-hop and client-supplied forwarding headers, bounds request and response bodies, and returns fail-closed errors when authentication, rate limiting or the upstream fails. Tokio uses its epoll-backed Linux reactor.
+The existing Docker runner remains the default. The Python worker also supports an explicit `UNFOLD_BUILD_EXECUTION_BACKEND=core-daemon` path. Enabling it requires a dedicated Linux execution host, the matching daemon and worker versions, cgroup v2 delegation, and a provisioned root filesystem for each registered runner profile. Use `scripts/provision_core_rootfs.sh` to prepare the runner rootfs directories, then configure the service and worker as described in [the Rust core guide](rust/README.md).
 
-The gateway uses a static RSA PEM or a configured HS256 secret; it does not fetch or refresh Supabase JWKS keys. Production key rotation therefore requires an operational key-roll procedure or a later JWKS cache module. Never place an HS256 secret in the repository or client environment.
+The core-daemon path must fail closed when the daemon, cgroup or registered rootfs is missing. Do not switch production jobs to it merely because the binaries compile. First run real sandbox escape, cancellation, resource-limit and cross-tenant tests on the target host. Keep Docker as the operational fallback until that evidence exists.
 
-## Linux sandbox boundary
+## Release truth
 
-The C launcher requires Linux x86-64 and permission to create mount, network and PID namespaces. It intentionally exits with status 125 when namespace or seccomp setup fails. The build command must be an absolute executable path. After namespace creation it closes inherited descriptors, drops root to UID/GID 65534 (or locks the existing non-root identity), applies resource limits, then installs a seccomp filter denying network syscalls, fork/vfork/clone/clone3, namespace changes, mount operations and selected kernel escape surfaces. `execve` remains available for the single initial job image; the process cannot create another process after the filter is installed.
+- Source and cross-platform compile checks exist; native host execution has not been certified on every target operating system.
+- Linux namespace and cgroup behavior requires a privileged, deliberately provisioned runner host.
+- macOS Seatbelt and Windows AppContainer behavior require separate real-host smoke tests.
+- The desktop installer is not yet a verified release and does not yet bundle and manage the shared core daemon end to end.
+- The Rust gateway uses configured static key material; automated JWKS discovery and key rotation are not part of this batch.
 
-This helper is an additional control, not a substitute for the outer disposable container. Run it only inside the dedicated build-runner container with no host credentials, no Docker socket, a restricted read/write job mount owned by the dropped identity, cgroup CPU/memory/PID limits, and an external wall-clock timeout. It does not itself construct a new root filesystem. The current execution environment denied `unshare(CLONE_NEWNS|CLONE_NEWNET|CLONE_NEWPID)` with `EPERM`; the binary compiled successfully and its fail-closed behavior was observed, but a successful namespace execution must be tested on the actual runner host.
-
-## Current integration status
-
-These components are source-complete for their stated contracts, but only compilation and tests described in the current CI run can certify them. The C launcher is not yet wired into the existing Python worker claim lifecycle, the Rust gateway is not yet deployed in front of FastAPI, and the SIMD routine is not yet called by the embedding index. Those integrations require separate configuration, service ownership and end-to-end tests; the existence of these files must not be presented as proof that those runtime paths are active.
+See [`docs/BUILD_WORKER.md`](../docs/BUILD_WORKER.md), [`docs/SECURITY_AUDIT.md`](../docs/SECURITY_AUDIT.md), [`docs/TERMINAL_ARCHITECTURE.md`](../docs/TERMINAL_ARCHITECTURE.md) and [`docs/ROADMAP.md`](../docs/ROADMAP.md) before operating this layer.
