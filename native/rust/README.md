@@ -29,7 +29,7 @@ The sandbox does not silently switch to an unsandboxed subprocess when a platfor
 
 ## Shared IPC
 
-See [the binary frame contract](../protocol/BINARY_FRAME.md) for the 15-byte big-endian frame header, CRC-32, message registry and socket/pipe endpoints. The Rust library exposes typed MessagePack helpers and bounded async frame readers/writers. Message type 14 is the owner-local `Shutdown` request; the daemon flushes its acknowledgement before signalling its accept loop to exit. Long-running `SandboxExecute` requests carry a unique `request_id`; a second connection sends `CancelExecution`, and the daemon atomically sets the execution's cancellation flag before the platform runner terminates the process tree. Unix sockets are owner-only; the Windows named pipe rejects remote clients.
+See [the binary frame contract](../protocol/BINARY_FRAME.md) for the 15-byte big-endian frame header, CRC-32, message registry and socket/pipe endpoints. The Rust library exposes typed MessagePack helpers and bounded async frame readers/writers. Message type 14 is the owner-local `Shutdown` request; the daemon flushes its acknowledgement before signalling its accept loop to exit. `SandboxExecute` and `ShellExecute` requests are registered under a shared execution lock and carry unique request IDs; a second connection can send `CancelExecution`, and shutdown sets the cancellation tokens before the platform runner terminates the process. New execution requests are rejected after the shutdown barrier is set. Unix sockets are owner-only; the Windows named pipe rejects remote clients.
 
 ## Snapshots
 
@@ -39,7 +39,7 @@ The SQLite database runs in WAL mode with FULL synchronous durability and foreig
 
 The shell parser creates a bounded token stream and supports typed process-table operations such as `ps | where cpu > 10 | sort rss`, `select` and `to-json`. Other commands are invoked through the platform shell fallback or a resolved absolute binary, but still go through the same sandbox runner. Structured table generation is a daemon-side read-only process query; it is not a command execution escape hatch.
 
-PTY sessions are always launched through `unfold-sandbox-exec`. The daemon streams input/output and resizes the native terminal through the shared IPC session types.
+PTY sessions are always launched through `unfold-sandbox-exec`. The daemon streams input/output and resizes the native terminal through the shared IPC session types. Each PTY handler subscribes to daemon shutdown, terminates and reaps its child, and is supervised by the daemon's connection-task set. Dropping a PTY session also kills/reaps its child as a final cleanup guard. The Tauri desktop host does not yet expose a visible terminal UI.
 
 ## Build & Verify worker integration
 
