@@ -210,6 +210,33 @@ fn stop_backend(handle: &tauri::AppHandle) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::MODEL_PROVIDER_ENV;
+
+    #[test]
+    fn model_environment_allowlist_excludes_database_and_unrelated_credentials() {
+        for key in [
+            "HF_TOKEN",
+            "HF_MODEL",
+            "QWEN4_BASE_URL",
+            "QWEN4_API_KEY",
+        ] {
+            assert!(MODEL_PROVIDER_ENV.contains(&key));
+        }
+        for forbidden in [
+            "DATABASE_URL",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "GITHUB_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "AZURE_CLIENT_SECRET",
+            "REDIS_URL",
+        ] {
+            assert!(!MODEL_PROVIDER_ENV.contains(&forbidden));
+        }
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .setup(|app| {
