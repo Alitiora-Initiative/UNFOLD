@@ -50,9 +50,10 @@ The native desktop host and local-engine packaging foundation are in
 [docs/DESKTOP_PRODUCT_ARCHITECTURE.md](docs/DESKTOP_PRODUCT_ARCHITECTURE.md).
 The Rust/Tauri host now starts the bundled Python engine and supervises the Rust
 core daemon through versioned local IPC, including a nonce-checked health probe
-and acknowledged shutdown. The host gives the daemon a cleared, allowlisted
-environment; the daemon cancels registered shell/build processes and terminates
-active PTY children during shutdown. This does not yet provide a visible native
+and acknowledged shutdown. Both child services start with cleared, allowlisted environments; only the
+Python sidecar receives explicitly supported model-provider settings. The daemon
+cancels registered shell/build processes and terminates active PTY children
+during shutdown. This does not yet provide a visible native
 terminal or certify sandbox execution on a user's normal desktop. Desktop installer
 artifacts are not yet a verified public release: code signing, macOS
 notarization, clean-machine installation, upgrade/uninstall tests, per-platform
