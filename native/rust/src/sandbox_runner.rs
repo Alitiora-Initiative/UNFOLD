@@ -674,9 +674,12 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid devpts mount options"))?;
     let old_root = path_string(&rootfs.join(".oldroot"))?;
     let filesystem = CString::new("tmpfs").expect("static string");
-    let tmp_options = CString::new("size=134217728,nosuid,nodev,mode=1777").expect("static string");
-    let build_tmp_options = CString::new("size=536870912,nosuid,nodev,mode=1777").expect("static string");
-    let sandbox_tmp_options = CString::new("size=67108864,nosuid,nodev,noexec,mode=1777").expect("static string");
+    // tmpfs data options contain filesystem-specific settings only. VFS flags
+    // such as nosuid, nodev and noexec belong in mount(2) flags, not in the
+    // tmpfs data string (kernels reject those tokens with EINVAL).
+    let tmp_options = CString::new("size=134217728,mode=1777").expect("static string");
+    let build_tmp_options = CString::new("size=536870912,mode=1777").expect("static string");
+    let sandbox_tmp_options = CString::new("size=67108864,mode=1777").expect("static string");
     // Supplying the filesystem name as both source and type keeps tmpfs
     // and devpts mount requests valid on the Linux mount API (a NULL source
     // is not accepted by every kernel/filesystem combination).

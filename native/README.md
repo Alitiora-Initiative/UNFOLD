@@ -53,7 +53,7 @@ The core-daemon path must fail closed when the daemon, cgroup or registered root
 ## Release truth
 
 - Source and cross-platform compile checks exist. Real-host tests are wired, but a successful compile or a TTY smoke test is not full sandbox certification.
-- Linux namespace and cgroup behavior requires a privileged, deliberately provisioned runner host.
+- Linux namespace and cgroup behavior requires a privileged, deliberately provisioned runner host. Private tmpfs mounts keep filesystem options (size/mode) in the mount data string and enforce nosuid/nodev/noexec through mount flags; unsupported VFS tokens in tmpfs data cause EINVAL.
 - macOS Seatbelt and Windows AppContainer behavior require separate real-host smoke tests.
 - The desktop host now bundles and manages the shared core daemon and sandbox launcher, with a Tauri xterm.js terminal and webview-reload recovery. The installer is not yet a verified release.
 - The Rust gateway uses configured static key material; automated JWKS discovery and key rotation are not part of this batch.
