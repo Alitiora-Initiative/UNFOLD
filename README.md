@@ -59,7 +59,7 @@ The current migration creates the core workspace, project, version, embedding-ca
 
 ## Run locally
 
-Requirements: Python 3.11 or newer.
+Requirements: Python 3.12 or newer. Python 3.12 is the verified local, container and hosted baseline.
 
     python -m venv .venv
     # Windows PowerShell:
@@ -290,7 +290,7 @@ Code Studio and the isolated worker now include four separate runner profiles:
 
 | Profile | Toolchain | Current boundary |
 |---|---|---|
-| Default | Python 3.11, Node.js and HTML/CSS checks | Python unittest, dependency-free Node `node --test`, explicit Bash tests under `tests/`, JSON/TOML, HTML/CSS and Bash syntax |
+| Default | Python 3.12, Node.js and HTML/CSS checks | Python unittest, dependency-free Node `node --test`, explicit Bash tests under `tests/`, JSON/TOML, HTML/CSS and Bash syntax |
 | Native | Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file programs, or multi-file C/C++ using CMake/Make; configured CTest or Make test targets |
 | Go | Official Go 1.27 image | Standard-library Go projects with offline tests and builds; external module downloads are disabled |
 | .NET | Microsoft .NET 10 LTS SDK image | Package-free .NET console projects restored from the local SDK; NuGet package downloads are disabled |

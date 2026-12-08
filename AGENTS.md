@@ -30,7 +30,7 @@ These rules apply to every contributor, generated change and automated agent.
 - Never use wildcard imports across domains. Do not expose private repositories through a barrel.
 
 ## Python and file conventions
-- Python 3.11.18 is the repository baseline; use type annotations, strict boundary validation and explicit resource ownership.
+- Python 3.12 is the repository baseline; use type annotations, strict boundary validation and explicit resource ownership.
 - Use Pydantic v2 for untrusted structured payloads and parameterized SQL for database access.
 - Keep database SQL in repositories/migrations, business rules in services, transport handling in handlers.
 - Use UUID identifiers for new cross-process records. Never use floats for money or precision-sensitive values.

@@ -1,0 +1,37 @@
+name: Prepare Vercel Python lockfile
+
+on:
+  push:
+    branches: ["feature/polyglot-batch1"]
+    paths:
+      - ".python-version"
+      - "pyproject.toml"
+      - ".github/workflows/prepare-uv-lock.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve and verify Python dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Install the Vercel-compatible uv version
+        run: python -m pip install --disable-pip-version-check uv==0.13.9
+      - name: Generate and verify the production lock
+        run: |
+          uv lock --python 3.12
+          uv sync --no-dev --locked --no-editable
+      - name: Upload generated lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: unfold-uv-lockfile
+          path: uv.lock
+          if-no-files-found: error
+          retention-days: 2
