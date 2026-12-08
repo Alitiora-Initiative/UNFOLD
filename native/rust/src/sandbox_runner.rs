@@ -541,6 +541,12 @@ fn validate_rootfs(rootfs: &Path, workspace: &Path, executable: &Path) -> io::Re
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("sandbox rootfs /{mountpoint} must be a real directory")));
         }
+        if mountpoint == ".oldroot" {
+            let mut entries = fs::read_dir(&path)?;
+            if entries.next().transpose()?.is_some() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox rootfs /.oldroot mountpoint must be empty"));
+            }
+        }
     }
     let executable_relative = executable.strip_prefix("/").map_err(|_| {
         io::Error::new(io::ErrorKind::InvalidInput, "sandbox executable must be an absolute path inside the rootfs")
@@ -734,9 +740,10 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox
     if unsafe { libc::umount2(b"/.oldroot\0".as_ptr() as *const libc::c_char, libc::MNT_DETACH) } != 0 {
         return Err(sandbox_stage_error("detach old root mount", io::Error::last_os_error()));
     }
-    if unsafe { libc::rmdir(b"/.oldroot\0".as_ptr() as *const libc::c_char) } != 0 {
-        return Err(sandbox_stage_error("remove old root mountpoint", io::Error::last_os_error()));
-    }
+    // The rootfs was remounted read-only before pivot_root. Once the old
+    // root mount is detached, its prevalidated empty /.oldroot directory is
+    // harmless and must remain: removing it would require writing to the
+    // intentionally immutable runner rootfs.
     if unsafe { libc::chdir(b"/workspace\0".as_ptr() as *const libc::c_char) } != 0 {
         return Err(sandbox_stage_error("change directory to project workspace", io::Error::last_os_error()));
     }

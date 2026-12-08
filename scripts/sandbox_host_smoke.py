@@ -13,6 +13,20 @@ import uuid
 from pathlib import Path
 
 
+def windows_normalize_path(path: str) -> str:
+    """Normalize a Win32 extended-length path for comparison and diagnostics."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    if path.startswith("\\\\?\\"):
+        return path[4:]
+    return path
+
+
+def windows_probe_command_text(marker: str) -> str:
+    """Build a cmd.exe probe that writes relative to its assigned CWD."""
+    return f"cd & echo {marker} > sandbox-host-proof.txt & type sandbox-host-proof.txt"
+
+
 def require_file(path: Path, label: str) -> Path:
     resolved = path.expanduser().resolve()
     if not resolved.is_file():
@@ -78,10 +92,9 @@ def main() -> int:
         if system == "windows":
             env["UNFOLD_CORE_PIPE"] = r"\\.\pipe\unfold-core-" + uuid.uuid4().hex
             shell = Path(env.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
-            # CreateProcessAsUserW sets the sandbox workspace as the working
-            # directory. A relative filename avoids nested cmd.exe quote/path
-            # parsing issues and verifies that AppContainer can write there.
-            command_text = f"echo {marker} > sandbox-host-proof.txt & type sandbox-host-proof.txt"
+            # Record the current directory as well as writing the marker so
+            # the host probe can distinguish an ACL failure from a bad CWD.
+            command_text = windows_probe_command_text(marker)
             command = [str(shell), "/d", "/q", "/c", command_text]
         else:
             env["UNFOLD_CORE_SOCKET"] = str(root / "core.sock")
@@ -131,6 +144,17 @@ def main() -> int:
                     raise SystemExit("Sandbox command did not exit successfully: " + execution.stdout)
                 if marker not in response.get("stdout", ""):
                     raise SystemExit("Sandbox output did not contain the expected marker.")
+                if system == "windows":
+                    output_lines = response.get("stdout", "").splitlines()
+                    if len(output_lines) < 2:
+                        raise SystemExit("Windows sandbox probe did not report its working directory and marker.")
+                    observed_cwd = os.path.normcase(os.path.normpath(windows_normalize_path(output_lines[0])))
+                    expected_cwd = os.path.normcase(os.path.normpath(windows_normalize_path(str(workspace))))
+                    if observed_cwd != expected_cwd:
+                        raise SystemExit(
+                            "Windows AppContainer started in an unexpected working directory: "
+                            f"expected {expected_cwd}, observed {observed_cwd}"
+                        )
                 if not proof_file.is_file() or proof_file.read_text(encoding="utf-8") != marker:
                     raise SystemExit("Sandbox did not create the expected file in its assigned workspace.")
                 print(f"PASS: {system} native sandbox executed, returned output and wrote the test workspace.")

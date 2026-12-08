@@ -3,7 +3,7 @@
 This document distinguishes three different kinds of evidence:
 
 1. **Cross-platform compile:** the Rust and Tauri code compiles for the target OS.
-2. **Real-host smoke test:** a real Linux, macOS or Windows machine starts the native daemon and executes a harmless command through that OS's sandbox implementation.
+2. **Real-host smoke test:** a real Linux, macOS or Windows machine starts the native daemon and executes a harmless command through that OS's sandbox implementation. Linux leaves the empty, prevalidated `/.oldroot` directory in the read-only runner image after detaching the old-root mount; removing it after `pivot_root` would require writing to the immutable rootfs.
 3. **Security certification:** adversarial escape testing, resource-exhaustion testing, cross-user isolation, policy review and independent assessment. A smoke test is not certification.
 
 ## Automated real-host smoke test
