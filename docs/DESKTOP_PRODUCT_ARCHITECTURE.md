@@ -73,11 +73,17 @@ match tested artifacts, not merely Rust cross-compilation.
   optional; local workspace operations should work without them wherever the
   feature does not require a remote model/provider.
 
-The current desktop lifecycle integration does not yet expose a native PTY
-terminal or route desktop Build & Verify jobs through the daemon. The existing
-web worker remains Docker-first. Linux core-daemon execution still requires
-dedicated cgroup-v2 delegation and provisioned runner rootfs profiles; macOS
-and Windows require real-host sandbox tests.
+The desktop now exposes a managed native PTY console through a typed
+Tauri-to-daemon bridge. The first UI supports ordinary shell input/output,
+resize, interrupt and close; it is not a full VT/xterm emulator and does not
+support colour/cursor control, alternate screens or full-screen terminal
+applications. PTY output currently uses ordered channel events without an
+explicit frontend acknowledgement window, so stronger flow control remains
+a release-quality improvement. Desktop Build & Verify jobs are still not
+routed through the daemon; the existing web worker remains Docker-first.
+Linux PTY execution still requires dedicated cgroup-v2 delegation and a
+provisioned default runner rootfs containing the requested shell. macOS and
+Windows require real-host sandbox tests.
 
 ## Installer and release gates
 
@@ -96,9 +102,10 @@ and Windows require real-host sandbox tests.
 
 The Tauri host now supervises both the packaged Python service and the Rust
 core daemon, including local IPC health verification and bounded shutdown.
-The desktop still lacks a visible native PTY terminal and a desktop Build &
-Verify bridge to the daemon. Native packaging and clean-machine install/
-upgrade/uninstall testing remain release gates. Cross-platform compilation
+The desktop has an early native PTY console but still lacks a full VT
+terminal emulator and a desktop Build & Verify bridge to the daemon. Native
+packaging and clean-machine install/upgrade/uninstall testing remain release
+gates. Cross-platform compilation
 does not prove sandbox behavior on actual Windows or macOS hosts; dedicated
 Linux sandbox execution also needs a configured cgroup-v2 subtree and runner
 rootfs provisioning. Green CI does not certify these host-level gates.
