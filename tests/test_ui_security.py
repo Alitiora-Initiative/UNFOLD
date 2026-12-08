@@ -119,6 +119,9 @@ def test_native_terminal_is_wired_to_tauri_pty_channels_and_not_browser_process_
     assert 'invoke("pty_input"' in javascript
     assert 'invoke("pty_resize"' in javascript
     assert 'invoke("pty_close"' in javascript
+    assert 'invoke("pty_ack_output"' in javascript
+    assert "pendingOutputAcks" in javascript
+    assert "event.sequence" in javascript
     assert "onEvent: streamChannel" in javascript
     assert "managed sandbox workspace" in javascript
     assert "cannot open a shell in a normal browser" in javascript
