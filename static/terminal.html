@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090910">
-  <meta name="description" content="A local, sandboxed UNFOLD native PTY shell console.">
+  <meta name="description" content="A local, sandboxed UNFOLD terminal powered by a native PTY and VT-compatible terminal emulator.">
   <title>UNFOLD — Native Terminal</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/vendor/xterm.css">
   <link rel="stylesheet" href="/static/terminal.css">
-  <script src="/static/terminal.js" defer></script>
+  <script src="/static/terminal.bundle.js" defer></script>
 </head>
 <body>
   <div class="terminal-page">
@@ -30,7 +31,7 @@
         <div>
           <div class="eyebrow"><span></span>LOCAL SANDBOXED SESSION</div>
           <h1>Native <span>Terminal</span></h1>
-          <p class="intro">An interactive shell connected to the UNFOLD Rust core daemon through a managed PTY session.</p>
+          <p class="intro">A VT-compatible terminal emulator connected to the UNFOLD Rust core daemon through a managed pseudo-terminal.</p>
         </div>
         <div id="terminal-status" class="status-pill" role="status" aria-live="polite">
           <span class="status-dot"></span>
@@ -38,7 +39,7 @@
         </div>
       </div>
 
-      <section class="terminal-card" aria-label="Native terminal console">
+      <section class="terminal-card" aria-label="Native terminal">
         <div class="terminal-toolbar">
           <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
           <strong>UNFOLD / SANDBOX SHELL</strong>
@@ -49,36 +50,24 @@
             <button id="terminal-close" class="button button-danger" type="button" disabled>Close</button>
           </div>
         </div>
-
-        <pre id="terminal-output" class="terminal-output" role="log" aria-live="polite" aria-relevant="additions">UNFOLD native PTY console
-
-Start a session to connect to the local Rust daemon.
-The shell runs through the registered sandbox launcher. If the current host
-does not have the required sandbox profile or operating-system policy, the
-session will fail closed instead of running directly on the host.</pre>
-
-        <form id="terminal-form" class="terminal-input-row">
-          <label for="terminal-input" aria-label="Shell command input"><span class="prompt-mark">›</span></label>
-          <input id="terminal-input" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Enter a shell command…" disabled>
-          <button id="terminal-send" class="button button-send" type="submit" disabled>Send ↵</button>
-        </form>
+        <div id="terminal-emulator" class="terminal-output" role="application" aria-label="VT terminal emulator"></div>
       </section>
 
       <div class="terminal-info-grid">
         <section class="info-card">
-          <h2>Execution boundary</h2>
-          <p>Commands are launched by the native daemon through the platform sandbox adapter. The renderer cannot provide a custom executable or filesystem path.</p>
+          <h2>Terminal compatibility</h2>
+          <p>xterm.js handles ANSI/VT control sequences, colours, cursor movement, alternate-screen applications, Unicode input and terminal resize. The host PTY reports xterm-256color and true-colour capabilities.</p>
         </section>
         <section class="info-card">
-          <h2>Current console scope</h2>
-          <p>This first console supports ordinary shell commands and streamed PTY output. Output is acknowledged in a 32-event window per session, with bounded native input and socket queues. It is not yet a full VT emulator for interactive full-screen applications, advanced cursor controls or terminal colour rendering.</p>
+          <h2>Session recovery</h2>
+          <p>A webview reload can reattach to a still-running desktop PTY and replay up to 2 MiB of recent output. The terminal transcript is stored locally. Closing or restarting the desktop intentionally ends the shell process.</p>
         </section>
         <section class="info-card">
           <h2>Host readiness</h2>
-          <p>IPC health does not prove sandbox readiness. Linux still needs cgroup v2 delegation and a provisioned runner rootfs. Unsupported or incomplete sandbox setups are rejected.</p>
+          <p>A live PTY does not prove the sandbox is certified. Linux still needs cgroup-v2 delegation and a provisioned runner rootfs. Windows and macOS require dedicated host execution tests. Unsupported configurations fail closed.</p>
         </section>
       </div>
-      <p class="terminal-footer">Local PTY · bounded input/output · managed workspace · no unsandboxed fallback</p>
+      <p class="terminal-footer">Native PTY · xterm-compatible VT · bounded replay · managed workspace · no unsandboxed fallback</p>
     </main>
   </div>
 </body>

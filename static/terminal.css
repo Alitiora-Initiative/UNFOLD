@@ -11,9 +11,8 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 50% -20%, #242039 0, transparent 48%), var(--bg); color: var(--text); font-family: Manrope, sans-serif; }
 a { color: inherit; text-decoration: none; }
-button, input { font: inherit; }
-button { cursor: pointer; }
-button:disabled, input:disabled { cursor: not-allowed; opacity: .42; }
+button { cursor: pointer; font: inherit; }
+button:disabled { cursor: not-allowed; opacity: .42; }
 .terminal-page { min-height: 100vh; }
 .terminal-topbar { height: 70px; padding: 0 clamp(18px, 4vw, 58px); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; background: rgba(10, 10, 17, .86); }
 .brand { display: inline-flex; gap: 11px; align-items: center; }
@@ -49,13 +48,9 @@ h1 span { color: #a995ec; }
 .button-primary { border-color: #9984df; background: #8c76ce; color: #100f18; font-weight: 800; }
 .button-primary:hover:not(:disabled) { background: #b09bef; color: #100f18; }
 .button-danger { border-color: #52313c; color: #d69ca4; }
-.button-send { background: #252039; border-color: #62548c; color: #d2c6ff; font-weight: 700; }
-.terminal-output { height: min(55vh, 540px); min-height: 320px; overflow: auto; margin: 0; padding: 22px; color: #d1d5e1; font: 12px/1.65 "DM Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
-.terminal-input-row { display: flex; align-items: center; gap: 10px; padding: 12px 15px; background: #11111b; border-top: 1px solid var(--line); }
-.terminal-input-row label { color: var(--green); font: 700 18px "DM Mono", monospace; }
-.prompt-mark { display: block; }
-.terminal-input-row input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: #f2f0ff; font: 12px "DM Mono", monospace; }
-.terminal-input-row input::placeholder { color: #666478; }
+.terminal-output { height: min(62vh, 650px); min-height: 380px; padding: 16px 18px; overflow: hidden; background: #090b10; }
+.terminal-output .xterm { height: 100%; }
+.terminal-output .xterm-viewport { overflow-y: auto !important; }
 .terminal-info-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
 .info-card { border: 1px solid var(--line); border-radius: 11px; padding: 16px; background: #10101a; }
 .info-card h2 { margin: 0 0 8px; color: #d9d4ee; font-size: 11px; }
@@ -66,5 +61,5 @@ h1 span { color: #a995ec; }
   .terminal-info-grid { grid-template-columns: 1fr; }
   .terminal-toolbar { flex-wrap: wrap; }
   .toolbar-actions { width: 100%; margin: 3px 0 0; flex-wrap: wrap; }
-  .terminal-output { min-height: 260px; }
+  .terminal-output { min-height: 300px; padding: 10px; }
 }
