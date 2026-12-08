@@ -144,7 +144,7 @@ fn service_ready(address: &str, local_token: &str) -> bool {
         return false;
     };
     let request = format!(
-        "GET /api/desktop/handshake HTTP/1.1\\r\\nHost: {address}\\r\\nX-UNFOLD-Desktop-Challenge: {challenge}\\r\\nConnection: close\\r\\n\\r\\n"
+        "GET /api/desktop/handshake HTTP/1.1\r\nHost: {address}\r\nX-UNFOLD-Desktop-Challenge: {challenge}\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -154,7 +154,7 @@ fn service_ready(address: &str, local_token: &str) -> bool {
         return false;
     }
     let response = String::from_utf8_lossy(&response_bytes);
-    let Some((headers, body)) = response.split_once("\\r\\n\\r\\n") else {
+    let Some((headers, body)) = response.split_once("\r\n\r\n") else {
         return false;
     };
     let Some(status) = headers.lines().next() else {
