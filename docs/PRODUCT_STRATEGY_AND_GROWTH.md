@@ -256,3 +256,34 @@ These Reddit discussions are small, self-selected conversations. They are useful
 5. **Human review for system-level changes.** Agent-generated project changes should remain versioned and reversible. Core runtime, permission, sandbox and deployment changes require maintainer review and independent verification.
 
 These signals strengthen the strategy already described in Sections 4 and 5: UNFOLD should connect context, safe execution, evidence and export, rather than compete on prompt length or number of supported languages.
+
+## 14. Problem-led product expansion: serve people before they know the technology
+
+The product should begin with the user's task, not a language selector. A shop owner should not need to know what a database is before describing an inventory problem. A teacher should not need to choose a framework before explaining a lesson-preparation workflow. Code Studio can translate a plain-language need into a reviewed source project, while the user remains in control of what is generated and exported.
+
+### Evidence and limits
+
+- Stack Overflow's 2026 Developer Survey reports that 77.3% of respondents who build software created small scripts/automations and 63.0% built team-level internal tools. This is evidence that practical utility software is a mainstream build category among survey respondents, not proof that every non-programmer is ready to deploy a business-critical app. Source: [2026 survey technology data](https://survey.stackoverflow.co/2026/technology/data).
+- A July 2026 Zapier survey of around 800 US employees who had built or deployed software using AI tools reports that 34% had no formal programming background. It is a vendor-commissioned survey of a specific US employee sample; use it as a directional signal, not as a global prevalence estimate. Source: [Zapier — AI builders without formal training](https://zapier.com/blog/building-business-software/).
+- A 2026 UNESCO report on digital content creators in Kenya describes limited formal training and gaps in media literacy and legal knowledge among surveyed creators. It is a regional signal that creator tools should include clear rights, source and safety guidance. Source: [UNESCO — Behind the Screens in Kenya](https://www.unesco.org/en/articles/unesco-releases-new-report-context-and-challenges-digital-content-creation-kenya).
+- Reddit discussions are anecdotal, self-selected user reports, not representative market research. Recent examples describe volunteer records scattered across spreadsheets/paper, small wholesalers struggling to connect stock and invoices, teachers burdened by administrative lesson plans, and creators managing deal administration: [volunteer management](https://www.reddit.com/r/nonprofit/comments/1wvfzes/tips_or_tools_for_volunteer_management/), [stock and invoice workflow](https://www.reddit.com/r/Invoice/comments/1wqq0x3/i_need_invoice_and_inventory_software_before_we/), [teacher lesson planning](https://www.reddit.com/r/Teachers/comments/1x9mx8x/lesson_prep_is_pointless/) and [creator administration](https://www.reddit.com/r/CreatorEconomy/comments/1y4c24e/100k_and_the_admin_side_is_starting_to_eat_me/).
+
+### Product response
+
+1. **Problem-first onboarding:** let users choose their work context and describe the repeated task in ordinary language. The product prepares a project brief and exposes assumptions before generation.
+2. **Local prototype as the lowest-risk first step:** prefer one-device browser tools with dependency-free source, local data and visible backup/export controls for simple workflows. State clearly that browser storage is not encrypted, synced or a production database.
+3. **Templates must solve a complete small workflow:** stock-in/stock-out, lesson plan creation/export, creator deal stages, volunteer shift allocation, produce tracking or study planning. Avoid generic dashboard scaffolds with dead buttons.
+4. **A path from prototype to operational software:** when people need multiple users, confidential data, payments, notifications or external integrations, require a separately designed backend, authentication, permissions, recovery, audit history and security testing. Never let a generated local demo imply those systems are connected.
+5. **Trust as a growth loop:** users should be able to inspect the source, run available tests, export a portable project, share a deliberately published result and report problems. Useful outcomes should lead to referrals more reliably than engagement tricks.
+
+### Measures of real value
+
+- time from plain-language problem to first generated project brief;
+- percentage of users who generate, inspect, verify and export a project;
+- completion rate by audience and task category;
+- number of projects reopened and meaningfully refined after the first session;
+- user-reported time saved, collected voluntarily and with a clear method;
+- accessibility and mobile task-completion results;
+- privacy incidents, unsafe data entries and incorrect capability claims (target: zero known incidents).
+
+Do not claim "life changing" outcomes from registrations, page views or AI-generated code. Measure whether users complete a real task more safely or with less effort.

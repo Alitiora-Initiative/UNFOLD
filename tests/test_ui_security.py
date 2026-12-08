@@ -94,3 +94,33 @@ def test_workspace_exposes_learn_and_build_navigation():
     html = client.get("/").text
     assert 'href="/static/learn.html"' in html
     assert "New to coding? Start with a guided project" in html
+
+
+def test_problem_to_project_studio_serves_non_developer_workflows():
+    client = TestClient(app)
+    html = client.get("/static/learn.html").text
+    javascript = client.get("/static/learn.js").text
+
+    assert 'id="problem-builder"' in html
+    assert 'id="problem-audience"' in html
+    assert 'id="problem-description"' in html
+    assert 'id="problem-output"' in html
+    assert 'data-example="inventory"' in html
+    assert 'data-example="teaching"' in html
+    assert 'data-example="creator"' in html
+    assert 'data-example="volunteers"' in html
+    assert 'data-example="farm"' in html
+    assert 'data-example="study"' in html
+    assert "problemExamples" in javascript
+    assert "localStorage" in javascript
+    assert "new URLSearchParams()" in javascript
+    assert "problem-studio" in html
+    assert "not cloud-synced" in javascript
+
+
+def test_problem_studio_routes_only_to_registered_project_stacks():
+    client = TestClient(app)
+    javascript = client.get("/static/learn.js").text
+    assert 'stack = "Vanilla HTML, CSS and JavaScript"' in javascript
+    assert 'stack = "Python CLI tool"' in javascript
+    assert 'window.location.href = "/?" + params.toString()' in javascript

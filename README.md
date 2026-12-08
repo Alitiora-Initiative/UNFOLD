@@ -12,13 +12,15 @@ It is intended for students and self-taught makers, independent developers, open
 
 The product is deliberately not a general social network or a chatbot wrapper. The differentiator should be the complete project lifecycle: **understand → create → verify → preserve → export → optionally share**.
 
-## Learn & Build: start with a guided project
+## Problem-to-Project Studio: software for real life
 
-New to software development? Open the [Learn & Build starter catalogue](static/learn.html) from the workspace sidebar. It offers practical briefs for a first web project, a Python CLI tool, C++ systems programming, Rust cryptographic hashing and Solidity smart-contract fundamentals. Each brief opens Code Studio with its project type and requirements filled in; the user reviews and submits the generation request.
+Open [Problem-to-Project Studio](static/learn.html) from the workspace sidebar. It is designed for people who have a practical problem but may not know how to code: shop owners, teachers, creators, community organisers, farmers, students, independent professionals and developers.
 
-The starters use registered project types. Code generation requires an operator-configured model. Build checks require the separately configured PostgreSQL queue and isolated worker. Generated projects can be inspected, refined, versioned and downloaded as ZIP files. This is a guided entry point, not a full course platform or a guarantee that generated code is correct.
+Describe what is taking too much time, choose a browser tool or Python CLI output, and the page prepares a concrete brief for Code Studio. Example workflows cover stock and sales records, lesson preparation, creator deal tracking, volunteer shifts, harvest records and study planning. The examples are editable starting points, not prebuilt products.
 
-See [the learner and starter guide](docs/LEARN_AND_BUILD.md) for the workflow and support boundaries.
+The default browser-tool brief asks for a dependency-free responsive app with local browser storage, a visible data-location notice and backup/restore controls. That is a single-device prototype, not cloud sync, secure multi-user storage, a payment system or a production records platform. Never put sensitive or regulated information into generated prototypes. A configured model is required to generate a project; an isolated Build & Verify worker is required for server-side execution checks.
+
+Developers can still use the technical starter tracks for a first web project, Python CLI, C++ systems programming, Rust cryptography and Solidity fundamentals. See [the learner and builder guide](docs/LEARN_AND_BUILD.md) for the workflow and boundaries.
 
 ## Privacy and community direction
 

@@ -1,22 +1,32 @@
-# Learn & Build
+# Problem-to-Project Studio and Learn & Build
 
 ## Purpose
 
-Learn & Build is the beginner-friendly entry point for UNFOLD. It connects practical project briefs to the existing Code Studio workflow for students, self-taught learners, hobbyists, creators and developers exploring a new toolchain.
+Problem-to-Project Studio is the everyday entry point for UNFOLD. A person describes a real workflow problem, selects an audience and output type, and receives a structured Code Studio brief. No programming vocabulary is required. Current examples cover small businesses, teachers, creators, community groups, farmers and students.
 
-It is a project catalogue, not a course-management system, social network or guarantee of working generated code.
+The page also keeps technical Learn & Build tracks for people who specifically want to practise web development, Python, C++, Rust and Solidity. This is a problem-led project starting point, not a no-code runtime, course-management system, social network or guarantee of working generated code.
 
-## Using the catalogue
+## Using Problem-to-Project Studio
 
 1. Open `/static/learn.html` from the UNFOLD workspace sidebar.
-2. Choose a starter card and open it in Code Studio.
-3. Review and edit the prefilled brief.
-4. Submit the generation request. A configured model provider is required.
-5. Inspect generated files and the README; refine the project when needed.
-6. Run isolated checks only when the PostgreSQL queue and a separate worker are configured.
-7. Download the project ZIP and keep its README, manifest and checksum list with the source.
+2. Choose the closest audience, such as a shop owner, teacher, creator, community organiser, farmer or student.
+3. Describe the current process, what is going wrong and what a better result would look like. Plain language is enough.
+4. Choose a browser tool (recommended) or Python CLI output.
+5. Submit the brief. Code Studio opens with a draft prompt and registered project type already selected. Review and edit it before requesting generation.
+6. Inspect the generated source, README and limitations. Refine it where needed.
+7. Run isolated checks only when the PostgreSQL queue and a separate worker are configured, then download the project ZIP.
 
-The page passes the selected stack and brief in the URL, then the workspace removes those values from the address bar after loading. Do not add private prompts or secrets to public starter links.
+The page includes editable examples for stock and sales records, reusable lesson preparation, creator deal tracking, volunteer rosters, produce records and study planning. These examples are prompts, not prebuilt applications.
+
+## What the default browser brief requests
+
+The default path requests a dependency-free HTML/CSS/classic-JavaScript application. It asks for real create/edit/delete workflows, search/filter, validation, accessible states, summaries, browser localStorage, JSON backup/restore and CSV export for tabular records. Generated projects must disclose that data stays in the current browser profile and is not cloud-synced.
+
+This is intentionally a single-device prototype. Browser storage is not an encrypted vault, shared database, backup service or reliable multi-user system. Do not use generated prototypes for sensitive personal data, children's records, medical information, payment credentials or other regulated records. Never claim that messages, payments, cloud synchronisation or external actions occurred unless a real server integration has been implemented and verified.
+
+## Using the technical starter catalogue
+
+The lower section keeps the technical tracks for web, Python CLI, C++20, Rust hashing and Solidity local-EVM work. Each opens Code Studio with a registered project type and a specific brief.
 
 ## Starter catalogue
 

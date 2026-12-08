@@ -241,19 +241,20 @@ is protected at rest; all supported OS builds pass security tests.
 **Security boundary:** this phase supports source development, cryptographic primitives, contract compilation and local tests only. It does not create or custody wallet keys, connect to RPC endpoints, deploy contracts, sign transactions or broadcast to a blockchain. Those operations need explicit owner approval, OS credential-manager storage, a separately reviewed signing process and network-enabled policy distinct from this offline runner.
 
 
-## M15 — Guided learning and first-contribution paths
+## M15 — Problem-to-Project Studio and guided learning
 
-**Status: first Learn & Build catalogue implemented; curriculum, progress and mentoring services pending**
+**Status: Problem-to-Project Studio implemented as a brief-to-Code-Studio flow; generated apps remain prototypes**
 
-- A learner-facing starter catalogue is available at `/static/learn.html`.
-- Starter briefs open Code Studio with a registered project type and a concrete task.
-- Initial tracks cover static web projects, Python CLI work, C++20, Rust hashing and Solidity local-EVM fundamentals.
-- The page links contributors to the existing Developer Extension Lab.
-- The catalogue explains model, runner and platform limits.
+- The page at `/static/learn.html` lets non-programmers describe a workflow problem in plain language.
+- Audience examples cover small business operations, teachers, creators/freelancers, community volunteers, farmers/producers and students/job seekers.
+- The default browser brief requests a dependency-free app with local browser storage, explicit data-location notice, JSON backup/restore and CSV export when suitable.
+- A Python CLI alternative and the existing technical starter tracks remain available.
+- All briefs route to registered project types; users review the prompt before generation.
+- The Developer Extension Lab remains the contribution path for reviewed declarative packages.
 
-**Remaining:** reviewed lesson sequences, saved private learning progress, challenge acceptance criteria, mentor review, localisation and beginner usability tests. Do not introduce public leaderboards or public profiles before moderation and youth-safety controls exist.
+**Remaining:** generate and maintain a reviewed set of tested workflow templates; add private milestone learning, usability sessions with real users across the audience groups, localisation, accessible language support, import/export tests and a guided "verify this tool" checklist. Do not imply browser localStorage is secure, backed up, shared or cloud-synchronised.
 
-**Acceptance:** a first-time user can complete a starter without knowing runner internals; each starter uses an available stack, includes tests and honest limits, and can be downloaded as a normal project ZIP.
+**Acceptance:** a non-technical person can describe a task without knowing programming vocabulary, receive a relevant project brief, review the data/privacy boundary, generate a small app, understand what has and has not been verified, and export the project.
 
 ## M16 — Private Space and confidential work
 
