@@ -52,7 +52,7 @@ fn shell_command() -> (PathBuf, Vec<String>, Vec<u8>) {
 #[cfg(not(windows))]
 fn shell_command() -> (PathBuf, Vec<String>, Vec<u8>) {
     let shell = PathBuf::from("/bin/sh");
-    let script = r#"test -t 0 && test -t 1 && test -t 2 && test -c /dev/tty && test -c /dev/ptmx || exit 23; printf 'UNFOLD_PTY_READY\n'; IFS= read -r response; [ "$response" = "UNFOLD_PTY_INPUT_OK" ] || exit 24; printf 'UNFOLD_PTY_OK\n'"#;
+    let script = r#"for fd in 0 1 2; do if test -t "$fd"; then printf 'tty%s=yes ' "$fd"; else printf 'tty%s=no ' "$fd"; fi; done; if test -c /dev/tty; then printf 'devtty=yes '; else printf 'devtty=no '; fi; if test -c /dev/ptmx; then printf 'ptmx=yes\n'; else printf 'ptmx=no\n'; fi; test -t 0 && test -t 1 && test -t 2 && test -c /dev/tty && test -c /dev/ptmx || exit 23; printf 'UNFOLD_PTY_READY\n'; IFS= read -r response; [ "$response" = "UNFOLD_PTY_INPUT_OK" ] || exit 24; printf 'UNFOLD_PTY_OK\n'"#;
     (shell, vec!["-c".into(), script.into()], b"UNFOLD_PTY_INPUT_OK\n".to_vec())
 }
 
