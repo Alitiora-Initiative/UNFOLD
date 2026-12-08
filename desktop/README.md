@@ -58,7 +58,10 @@ available until that workflow has produced and smoke-tested artifacts.
 
 The desktop API is a local single-user service. It must bind only to loopback.
 The app-data directory contains private local workspace/project data and must
-inherit operating-system user permissions. The native host owns the backend
+inherit operating-system user permissions. The PTY manager rejects a symlinked
+or non-directory app-data leaf before creating its private terminal workspace
+root; both the terminal root and workspace leaf are also checked with
+`symlink_metadata` and kept owner-only on Unix. The native host owns the backend
 process and terminates it on application exit. Remote MCP is not required.
 
 The shared native execution core has PTY, shell, snapshot and sandbox implementations under [`../native/rust/`](../native/rust/README.md). The desktop host bundles the matching `unfold-core-daemon` and `unfold-sandbox-exec` binaries, creates a per-launch local IPC endpoint, verifies a matching version-1 Ping response, and sends acknowledged Shutdown before terminating the daemon. Unix socket files and the runtime directory are owner-only; Windows uses a unique per-launch named pipe that rejects remote clients.
