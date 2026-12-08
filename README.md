@@ -1,26 +1,36 @@
 # UNFOLD
 
-**Turn source material into small, useful software.**
+**A cross-platform systems engineering workbench.**
 
-UNFOLD is an open-source, modular software system designed to become a standalone desktop application for Windows, macOS and Linux. It is an engineering workspace, not a chatbot: bring an idea or source material, create interactive tools and real source projects, inspect and refine files, run isolated checks, manage versions, and export the result. The browser interface is one surface of the system, not the product boundary.
+UNFOLD is open-source systems software being developed as a connected engineering environment and future standalone desktop application for Windows, macOS and Linux. It is not a chatbot, a generic no-code builder or a social network. Its purpose is to connect source material, project architecture, programming-language toolchains, operating-system capabilities, isolated execution, verification, version history and portable software exports.
 
-## Product direction
+## Original product mission
 
-UNFOLD is being built for people who want to turn ideas, source material and existing code into **portable, testable software**. Its long-term direction is a local-first engineering workspace that connects materialization, project editing, isolated execution, evidence, version history and export in one coherent workflow.
+UNFOLD is a **portable software engineering and systems-development environment**. It brings together the mechanisms needed to create, inspect, build, test, preserve and distribute real software from one connected workspace.
 
-It is intended for students and self-taught makers, independent developers, open-source contributors, educators, security learners, and small engineering teams. Beginners should be able to start with guided templates; experienced developers should be able to inspect the source, control the toolchain and move their work to another machine.
+The architecture combines:
+- **Python / FastAPI** for application orchestration, project workflows, API boundaries and service integration.
+- **Rust** for the shared native execution core, IPC, PTY sessions, snapshots, process lifecycle and platform sandbox adapters.
+- **C and C++** for low-level native components, systems utilities and performance-sensitive modules.
+- **Go and C# / .NET** for service and cross-platform application toolchains.
+- **TypeScript and JavaScript** for interfaces, tooling and Web Crypto development.
+- **Solidity** for smart-contract development and local-EVM testing.
+- **Docker and Ubuntu/Linux** for reviewed build environments, execution profiles and Linux system mechanics.
+- **Tauri** as the native desktop host direction for Windows, macOS and Linux.
 
-The product is deliberately not a general social network or a chatbot wrapper. The differentiator should be the complete project lifecycle: **understand → create → verify → preserve → export → optionally share**.
+These languages and components have distinct responsibilities; their presence does not imply that every runtime is directly linked into one process or that every toolchain is enabled on every host today.
 
-## Problem-to-Project Studio: software for real life
+UNFOLD serves systems developers, independent engineers, open-source contributors, security and cryptography learners, students, educators and technical makers. Beginner-friendly entry points should lead people into real engineering workflows rather than turn the product into a generic no-code app factory.
 
-Open [Problem-to-Project Studio](static/learn.html) from the workspace sidebar. It is designed for people who have a practical problem but may not know how to code: shop owners, teachers, creators, community organisers, farmers, students, independent professionals and developers.
+The differentiator is the connected engineering lifecycle: **understand → architect → materialize → inspect → build → verify → preserve → export**.
 
-Describe what is taking too much time, choose a browser tool or Python CLI output, and the page prepares a concrete brief for Code Studio. Example workflows cover stock and sales records, lesson preparation, creator deal tracking, volunteer shifts, harvest records and study planning. The examples are editable starting points, not prebuilt products.
+## Engineering Lab: language and systems tracks
 
-The default browser-tool brief asks for a dependency-free responsive app with local browser storage, a visible data-location notice and backup/restore controls. That is a single-device prototype, not cloud sync, secure multi-user storage, a payment system or a production records platform. Never put sensitive or regulated information into generated prototypes. A configured model is required to generate a project; an isolated Build & Verify worker is required for server-side execution checks.
+Open [Engineering Lab](static/learn.html) from the workspace sidebar. It is the technical entry point for registered project types: C17, C++20, Rust, Go, C# / .NET 10, Python 3.12, TypeScript, Solidity, Ubuntu/Linux Bash and dependency-free web interfaces.
 
-Developers can still use the technical starter tracks for a first web project, Python CLI, C++ systems programming, Rust cryptography and Solidity fundamentals. See [the learner and builder guide](docs/LEARN_AND_BUILD.md) for the workflow and boundaries.
+Each track opens Code Studio with a concrete source-project brief. The user reviews and submits the request, then inspects generated files, uses supported build checks when the isolated worker is operational, manages versions and exports a normal project ZIP. The catalogue distinguishes real runner profiles from future toolchain ideas; a starter card is not proof that a build or runtime test has succeeded.
+
+The wider community vision—education, reviewed extensions, game tooling, hackathons and collaborative engineering—extends this systems foundation. It does not replace it. See [the engineering track guide](docs/LEARN_AND_BUILD.md).
 
 ## Privacy and community direction
 

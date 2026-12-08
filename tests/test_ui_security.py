@@ -70,7 +70,7 @@ def test_interactive_workspace_version_history_and_restore_ui_are_present():
     assert '"/versions"' in javascript
 
 
-def test_learn_and_build_catalogue_uses_supported_code_studio_starters():
+def test_engineering_lab_catalogue_targets_systems_software():
     client = TestClient(app)
     page = client.get("/static/learn.html")
     assert page.status_code == 200
@@ -78,49 +78,29 @@ def test_learn_and_build_catalogue_uses_supported_code_studio_starters():
     javascript = client.get("/static/learn.js").text
     app_javascript = client.get("/static/app.js").text
 
-    assert "Your first web project" in html
-    assert "A small task planner" in html
-    assert "Cryptographic hash explorer" in html
+    assert "Systems Engineering Environment" in html
+    assert "Build software." in html
+    assert "C17" in html
+    assert "C++20" in html
+    assert "Rust" in html
+    assert "Go 1.27" in html
+    assert ".NET 10" in html
+    assert "TypeScript" in html
+    assert "Solidity" in html
+    assert "Ubuntu" in html
+    assert "Windows" in html and "macOS" in html and "Linux" in html
+    assert 'data-stack="C (C17) native project"' in html
+    assert 'data-stack="C++ (C++20) native project"' in html
     assert 'data-stack="Rust crypto project"' in html
-    assert "Game-maker starter catalogue" in html
-    assert "no game assets are being distributed" in html
     assert "new URLSearchParams()" in javascript
     assert "applyStarterFromQuery" in app_javascript
     assert 'href="/static/learn.css"' in html
+    assert 'id="problem-builder"' not in html
 
 
-def test_workspace_exposes_learn_and_build_navigation():
+def test_workspace_exposes_engineering_lab_navigation():
     client = TestClient(app)
     html = client.get("/").text
     assert 'href="/static/learn.html"' in html
-    assert "Have a problem? Turn it into a tool" in html
+    assert "Build systems software across language toolchains" in html
 
-
-def test_problem_to_project_studio_serves_non_developer_workflows():
-    client = TestClient(app)
-    html = client.get("/static/learn.html").text
-    javascript = client.get("/static/learn.js").text
-
-    assert 'id="problem-builder"' in html
-    assert 'id="problem-audience"' in html
-    assert 'id="problem-description"' in html
-    assert 'id="problem-output"' in html
-    assert 'data-example="inventory"' in html
-    assert 'data-example="teaching"' in html
-    assert 'data-example="creator"' in html
-    assert 'data-example="volunteers"' in html
-    assert 'data-example="farm"' in html
-    assert 'data-example="study"' in html
-    assert "problemExamples" in javascript
-    assert "localStorage" in javascript
-    assert "new URLSearchParams()" in javascript
-    assert "problem-studio" in html
-    assert "not cloud-synced" in javascript
-
-
-def test_problem_studio_routes_only_to_registered_project_stacks():
-    client = TestClient(app)
-    javascript = client.get("/static/learn.js").text
-    assert 'stack = "Vanilla HTML, CSS and JavaScript"' in javascript
-    assert 'stack = "Python CLI tool"' in javascript
-    assert 'window.location.href = "/?" + params.toString()' in javascript

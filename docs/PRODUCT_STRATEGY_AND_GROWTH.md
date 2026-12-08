@@ -6,11 +6,13 @@
 
 ## 1. Product thesis
 
-UNFOLD should become a **portable software materialization and verification workspace**: a place where a person brings a problem, document, data set, image, idea or existing codebase; turns it into a useful software project; checks that project in a constrained environment; preserves the evidence and history; and exports it in formats that can move to another machine.
+UNFOLD should become a **cross-platform systems engineering workbench**: an environment for building, inspecting, compiling, testing, securing, preserving and distributing real software. Its centre of gravity is systems development—not a generic no-code app factory, chat interface or social network.
 
-The product should not compete by being another general-purpose chat window, another social feed, or a promise to support every programming language immediately. Its defensible promise is the connected lifecycle:
+The product connects source material and requirements to language toolchains, operating-system services, isolated build execution, verification evidence, immutable versions and portable exports. It should provide a serious environment for systems engineers and independent developers while making its tools approachable to students, educators, security learners, open-source contributors and technical makers.
 
-**Understand the source → create a real project → run bounded checks → explain the result → preserve a verifiable version → export or deliberately share it.**
+Its defensible promise is the connected engineering lifecycle:
+
+**Understand → architect → materialize → inspect → build → verify → preserve → export.**
 
 The core should remain useful offline and on a user's own computer. Hosted models, accounts, shared compute and public community features should be optional layers, not mandatory dependencies for basic local work.
 
@@ -18,14 +20,14 @@ The core should remain useful offline and on a user's own computer. Hosted model
 
 | Segment | Job to be done | Product response |
 |---|---|---|
-| Students, teens and self-taught learners | Learn by making something real without being embarrassed to ask basic questions | Guided starter projects, visible explanations, private drafts, small challenges and beginner-friendly review |
-| Independent makers and solo developers | Turn rough ideas and mixed source material into working utilities quickly | Materialization, Code Studio, repeatable checks, source history and clean exports |
-| Open-source contributors | Understand an unfamiliar project and contribute safely | Repository context, architecture notes, reproducible checks, issue-sized tasks and reviewable patch proposals |
-| Small teams and educators | Give people a consistent, explainable development environment | Versioned templates, team workspaces, permission controls and instructor-managed challenge spaces |
-| Security and systems learners | Experiment with systems, cryptography and build mechanics without putting the host machine at risk | Offline runner profiles, explicit capabilities, isolated sandboxes and honest failure reports |
-| Game creators | Build and share game prototypes and tooling without losing asset licences or project provenance | A later game-development template and asset catalogue with source and licence metadata |
+| Systems engineers and native developers | Build low-level components and cross-platform software without fragmented toolchains | Rust native core, C/C++ utilities, OS abstractions, PTY/process lifecycle, sandbox adapters and reproducible builds |
+| Independent developers and open-source maintainers | Understand, modify, verify and export real projects | Code Studio, repository context, immutable versions, build evidence and portable exports |
+| Security, cryptography and Web3 developers | Test primitives and contracts without exposing host credentials or broadcasting transactions | Offline RustCrypto, Web Crypto, Solidity/Foundry profiles and explicit network-denied execution boundaries |
+| Students, teens and self-taught developers | Learn systems and programming by creating working software | Guided language tracks, visible build steps, small challenges and inspectable source |
+| Educators, clubs and technical communities | Teach practical software engineering and host safe collaborative projects | Instructor-reviewed templates, reproducible workspaces and later moderated team/hackathon services |
+| Tool authors, game developers and makers | Extend the engineering environment with reproducible toolchains | Reviewed extensions, future game-engine profiles and licence/provenance-aware downloadable projects |
 
-The first release should focus on solo builders, students and open-source contributors. Teams, educators, game creators and public events should be added after the core workflow has real usage evidence.
+Primary adoption should start with developers, systems learners and open-source contributors. Beginner access and education broaden the funnel, while teams, game developers and public events are added around a proven engineering core.
 
 ## 3. What the current product can credibly promise
 
@@ -257,33 +259,60 @@ These Reddit discussions are small, self-selected conversations. They are useful
 
 These signals strengthen the strategy already described in Sections 4 and 5: UNFOLD should connect context, safe execution, evidence and export, rather than compete on prompt length or number of supported languages.
 
-## 14. Problem-led product expansion: serve people before they know the technology
+## 14. Systems software first: the product boundary and growth strategy
 
-The product should begin with the user's task, not a language selector. A shop owner should not need to know what a database is before describing an inventory problem. A teacher should not need to choose a framework before explaining a lesson-preparation workflow. Code Studio can translate a plain-language need into a reviewed source project, while the user remains in control of what is generated and exported.
+UNFOLD's core category is systems engineering software. It is intended to connect language toolchains, operating-system mechanics, project materialization, secure execution and portable distribution in one cohesive environment. A plain-language prompt or starter template is an onboarding mechanism into that environment; it is not the product's defining capability.
 
-### Evidence and limits
+### Technical architecture and responsibilities
 
-- Stack Overflow's 2026 Developer Survey reports that 77.3% of respondents who build software created small scripts/automations and 63.0% built team-level internal tools. This is evidence that practical utility software is a mainstream build category among survey respondents, not proof that every non-programmer is ready to deploy a business-critical app. Source: [2026 survey technology data](https://survey.stackoverflow.co/2026/technology/data).
-- A July 2026 Zapier survey of around 800 US employees who had built or deployed software using AI tools reports that 34% had no formal programming background. It is a vendor-commissioned survey of a specific US employee sample; use it as a directional signal, not as a global prevalence estimate. Source: [Zapier — AI builders without formal training](https://zapier.com/blog/building-business-software/).
-- A 2026 UNESCO report on digital content creators in Kenya describes limited formal training and gaps in media literacy and legal knowledge among surveyed creators. It is a regional signal that creator tools should include clear rights, source and safety guidance. Source: [UNESCO — Behind the Screens in Kenya](https://www.unesco.org/en/articles/unesco-releases-new-report-context-and-challenges-digital-content-creation-kenya).
-- Reddit discussions are anecdotal, self-selected user reports, not representative market research. Recent examples describe volunteer records scattered across spreadsheets/paper, small wholesalers struggling to connect stock and invoices, teachers burdened by administrative lesson plans, and creators managing deal administration: [volunteer management](https://www.reddit.com/r/nonprofit/comments/1wvfzes/tips_or_tools_for_volunteer_management/), [stock and invoice workflow](https://www.reddit.com/r/Invoice/comments/1wqq0x3/i_need_invoice_and_inventory_software_before_we/), [teacher lesson planning](https://www.reddit.com/r/Teachers/comments/1x9mx8x/lesson_prep_is_pointless/) and [creator administration](https://www.reddit.com/r/CreatorEconomy/comments/1y4c24e/100k_and_the_admin_side_is_starting_to_eat_me/).
+| Layer | Primary technology | Role in the integrated system |
+|---|---|---|
+| Application orchestration | Python 3.12 / FastAPI | API, project workflow, capability registry, worker orchestration and application integration |
+| Shared native runtime | Rust | IPC, PTY lifecycle, shell/process control, snapshots, sandbox adapters and native desktop integration |
+| Low-level systems components | C11 / C17 / C++20 | Native utilities, memory-sensitive code, parsing, system interfaces and performance-critical modules |
+| Service and application toolchains | Go / C# .NET | Portable CLI tools, services and future desktop integration projects |
+| Web and cryptography tooling | TypeScript / JavaScript | UI, developer tools, Web Crypto and browser-facing interfaces |
+| Smart-contract engineering | Solidity / Foundry | Offline contract compilation and local-EVM testing |
+| Build isolation | Docker / Ubuntu Linux | Registered toolchain images and the default isolated Build & Verify environment |
+| Native desktop host | Tauri / Rust | Future Windows, macOS and Linux desktop packaging and local runtime lifecycle |
 
-### Product response
+These are distinct modules and execution profiles with explicit boundaries. Do not claim that every language is directly linked into a single process, that every stack is enabled on every OS, or that a compile check proves sandbox security.
 
-1. **Problem-first onboarding:** let users choose their work context and describe the repeated task in ordinary language. The product prepares a project brief and exposes assumptions before generation.
-2. **Local prototype as the lowest-risk first step:** prefer one-device browser tools with dependency-free source, local data and visible backup/export controls for simple workflows. State clearly that browser storage is not encrypted, synced or a production database.
-3. **Templates must solve a complete small workflow:** stock-in/stock-out, lesson plan creation/export, creator deal stages, volunteer shift allocation, produce tracking or study planning. Avoid generic dashboard scaffolds with dead buttons.
-4. **A path from prototype to operational software:** when people need multiple users, confidential data, payments, notifications or external integrations, require a separately designed backend, authentication, permissions, recovery, audit history and security testing. Never let a generated local demo imply those systems are connected.
-5. **Trust as a growth loop:** users should be able to inspect the source, run available tests, export a portable project, share a deliberately published result and report problems. Useful outcomes should lead to referrals more reliably than engagement tricks.
+### Differentiation worth defending
 
-### Measures of real value
+1. **A coherent multi-language engineering environment:** keep project metadata, compiler/toolchain selection, architecture decisions, dependency policy and build evidence connected instead of treating each language as a disconnected code generator.
+2. **Operating-system integration with safety boundaries:** build toward a native process/PTY/runtime layer, platform-specific sandbox adapters, bounded IPC, snapshots and deterministic cancellation. Fail closed when a required sandbox primitive is unavailable.
+3. **Verifiable project lifecycle:** bind each source version to its tests, toolchain manifest, build result and export checksum. A green indicator must point to actual evidence and state precisely what was tested.
+4. **Portable, local-first software:** support users moving projects between machines and eventually installing the full environment without mandatory cloud accounts. Signed installers, upgrades and offline data recovery are part of the product, not afterthoughts.
+5. **Extensibility without arbitrary code execution:** community additions should begin as reviewed declarative commands, formulas, templates and mechanics. Arbitrary extension processes require a separate signed package, permission and sandbox design.
+6. **Approachable engineering education:** help beginners learn the same real systems, compilers and verification flows used by experienced developers. The learning track broadens adoption without changing the core into a no-code builder.
 
-- time from plain-language problem to first generated project brief;
-- percentage of users who generate, inspect, verify and export a project;
-- completion rate by audience and task category;
-- number of projects reopened and meaningfully refined after the first session;
-- user-reported time saved, collected voluntarily and with a clear method;
-- accessibility and mobile task-completion results;
-- privacy incidents, unsafe data entries and incorrect capability claims (target: zero known incidents).
+### Broader audiences without losing the mission
 
-Do not claim "life changing" outcomes from registrations, page views or AI-generated code. Measure whether users complete a real task more safely or with less effort.
+Shop owners, educators, creators, farmers and community organisers can benefit from software built with UNFOLD. Their workflows are valuable examples and potential project showcases, but the core product remains the engineering workbench used to design and build those applications. A local prototype generated from a prompt is not a secure business system, a multi-user service or an audited records platform.
+
+The audience strategy should therefore use three paths:
+
+- **Build:** systems developers, software engineers, security researchers and independent makers use the full toolchain and native runtime.
+- **Learn:** students, teens, educators and self-taught developers use guided C/C++, Rust, Python, Go, .NET, TypeScript, Solidity and Linux projects.
+- **Extend and collaborate:** open-source contributors, clubs, game/tool authors and hackathon teams contribute reviewed components and projects around the engineering core.
+
+### Research implications
+
+The market signals already cited in this document—developer demand for internal tools, growing AI-assisted software creation, beginner difficulty starting projects and calls for stronger project coherence—should inform onboarding and workflow priorities. They do not justify abandoning the systems-software thesis.
+
+Prioritise research with systems developers, cross-platform maintainers, security engineers, open-source contributors, technical educators and people who build tools for their own work. Use social discussions to discover friction, then verify it with interviews, usability tasks, issue analysis and retained-project behaviour. Do not mistake votes or anecdotes for market-size data.
+
+### Measures of real engineering value
+
+- first successful build per registered language profile;
+- reproducible build rate across clean environments;
+- project portability and successful restore across OS targets;
+- sandbox policy coverage, denied unsafe actions and fail-closed behaviour;
+- build evidence completeness and source-to-artifact provenance;
+- time to diagnose a failed build or broken integration;
+- open-source contribution acceptance and project reuse;
+- first-project completion for learners, measured without pressure-based engagement mechanics;
+- real-host security findings and remediation closure.
+
+The strategic goal is not simply to attract the largest number of sign-ups. It is to make UNFOLD a trusted environment that developers return to because it helps them build and ship software that works.

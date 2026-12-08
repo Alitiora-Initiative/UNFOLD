@@ -241,20 +241,20 @@ is protected at rest; all supported OS builds pass security tests.
 **Security boundary:** this phase supports source development, cryptographic primitives, contract compilation and local tests only. It does not create or custody wallet keys, connect to RPC endpoints, deploy contracts, sign transactions or broadcast to a blockchain. Those operations need explicit owner approval, OS credential-manager storage, a separately reviewed signing process and network-enabled policy distinct from this offline runner.
 
 
-## M15 — Problem-to-Project Studio and guided learning
+## M15 — Systems Engineering Lab and guided technical learning
 
-**Status: Problem-to-Project Studio implemented as a brief-to-Code-Studio flow; generated apps remain prototypes**
+**Status: registered engineering tracks available through Code Studio; full curriculum and native desktop packaging remain in progress**
 
-- The page at `/static/learn.html` lets non-programmers describe a workflow problem in plain language.
-- Audience examples cover small business operations, teachers, creators/freelancers, community volunteers, farmers/producers and students/job seekers.
-- The default browser brief requests a dependency-free app with local browser storage, explicit data-location notice, JSON backup/restore and CSV export when suitable.
-- A Python CLI alternative and the existing technical starter tracks remain available.
-- All briefs route to registered project types; users review the prompt before generation.
-- The Developer Extension Lab remains the contribution path for reviewed declarative packages.
+- Engineering Lab exposes real project starters for C17, C++20, Rust, Go, C#/.NET 10, Python 3.12, TypeScript, Solidity, Ubuntu/Linux Bash and static web interfaces.
+- Each card maps to a registered project type and a concrete, reviewable engineering brief.
+- The catalogue explains the division between application orchestration, native runtime, language runners and desktop packaging.
+- Beginner-friendly instructions lead into genuine programming and systems-engineering workflows; they do not turn UNFOLD into a no-code application builder.
+- Reviewed community extensions remain the first contribution path.
 
-**Remaining:** generate and maintain a reviewed set of tested workflow templates; add private milestone learning, usability sessions with real users across the audience groups, localisation, accessible language support, import/export tests and a guided "verify this tool" checklist. Do not imply browser localStorage is secure, backed up, shared or cloud-synchronised.
+**Remaining:** add project architecture manifests, language-specific starter repositories, clean-environment reproducibility checks, cross-OS toolchain matrices, progressive lessons, code review exercises and guided debugging labs.
 
-**Acceptance:** a non-technical person can describe a task without knowing programming vocabulary, receive a relevant project brief, review the data/privacy boundary, generate a small app, understand what has and has not been verified, and export the project.
+**Acceptance:** a learner or experienced developer can select a supported profile, inspect the toolchain constraints, create a real source project, run the available verification steps and export a portable project without confusing generation with a successful build.
+
 
 ## M16 — Private Space and confidential work
 
