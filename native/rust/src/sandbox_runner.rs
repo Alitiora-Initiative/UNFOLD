@@ -348,7 +348,7 @@ fn run_linux(
             let setup_result = (|| -> io::Result<()> {
             libc::close(release_write);
             mark_inherited_fds_close_on_exec(release_read).map_err(|error| sandbox_stage_error("mark inherited descriptors close-on-exec", error))?;
-            if libc::setsid() != 0 { return Err(sandbox_stage_error("create sandbox session", io::Error::last_os_error())); }
+            create_process_session().map_err(|error| sandbox_stage_error("create sandbox session", error))?;
             if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
                 return Err(sandbox_stage_error("claim inherited PTY as controlling terminal", io::Error::last_os_error()));
             }
@@ -628,6 +628,16 @@ fn mark_inherited_fds_close_on_exec(keep_fd: libc::c_int) -> io::Result<()> {
         if unsafe { libc::fcntl(descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
             return Err(io::Error::last_os_error());
         }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn create_process_session() -> io::Result<()> {
+    // POSIX setsid() returns the new session ID (the caller's positive PID)
+    // on success. Only -1 means failure.
+    if unsafe { libc::setsid() } < 0 {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }
@@ -960,7 +970,7 @@ fn run_macos(
     let attach_terminal = matches!(&output_mode, &OutputMode::Inherit);
     unsafe {
         command.pre_exec(move || {
-            if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
+            create_process_session()?;
             if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -1687,6 +1697,19 @@ mod tests {
         let extended = std::ffi::OsString::from_wide(&[92, 92, 63, 92, 85, 78, 67, 92, 98, 117, 105, 108, 100]);
         assert_eq!(windows_process_path(Path::new(&extended)), PathBuf::from(r"\\build"));
     }
+    #[cfg(unix)]
+    #[test]
+    fn setsid_positive_session_id_is_success() {
+        use std::os::unix::process::CommandExt;
+
+        let mut command = std::process::Command::new("/bin/sh");
+        unsafe {
+            command.pre_exec(create_process_session);
+        }
+        let status = command.status().expect("child should enter a new session");
+        assert!(status.success(), "session child exited with {status}");
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn descriptor_cleanup_preserves_rust_exec_error_reporting_pipe() {
