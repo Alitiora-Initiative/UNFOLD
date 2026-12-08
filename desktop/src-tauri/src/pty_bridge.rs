@@ -360,6 +360,7 @@ impl PtySessionManager {
             .map_err(|_| "PTY replay buffer is unavailable.".to_string())?
             .snapshot_after(after_sequence);
 
+        let resume_sequence = snapshot.latest_sequence.max(after_sequence);
         if snapshot.missed_output {
             on_event
                 .send(PtyEvent::ReplayGap {
@@ -375,8 +376,6 @@ impl PtySessionManager {
                 })
                 .map_err(|error| error.to_string())?;
         }
-
-        let resume_sequence = snapshot.latest_sequence.max(after_sequence);
         tauri::async_runtime::spawn(forward_events(receiver, on_event, resume_sequence));
         Ok(())
     }

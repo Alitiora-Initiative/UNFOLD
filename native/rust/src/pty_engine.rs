@@ -78,6 +78,13 @@ impl PtySession {
         #[cfg(not(target_os = "linux"))]
         command.env("HOME", &request.workspace);
         command.env("UNFOLD_PTY_SESSION", "1");
+        command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
+        command.env("TERM_PROGRAM", "UNFOLD");
+        #[cfg(target_os = "linux")]
+        command.env("LANG", "C.UTF-8");
+        #[cfg(target_os = "macos")]
+        command.env("LANG", "en_US.UTF-8");
         #[cfg(windows)]
         if let Some(system_root) = std::env::var_os("SystemRoot") {
             command.env("SystemRoot", system_root);

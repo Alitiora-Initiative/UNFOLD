@@ -71,6 +71,23 @@ A green test suite is necessary but not sufficient. No automatic merge to protec
 
 ## Delivery gates
 
-The current UNFOLD Build & Verify worker already runs bounded offline checks in isolated containers. It is not an interactive terminal. The PTY/WebSocket broker, session persistence, Ubuntu terminal image, browser terminal UI, GitHub App integration, per-agent credentials and automated contribution orchestrator are not yet implemented.
+## Current native desktop terminal implementation
 
-The terminal may be enabled for public users only after isolation tests, cross-tenant tests, resource exhaustion tests, container escape review, session cancellation tests, backup/version recovery and independent security review pass.
+The desktop terminal is separate from the hosted Build & Verify queue. It uses the cross-platform `portable-pty` backend (POSIX PTYs on Unix and ConPTY on Windows), the trusted native sandbox launcher, and a Tauri channel for bounded output delivery. The terminal renderer is xterm.js 6 with the Fit and Serialize addons. Its frontend assets are built locally and bundled into the desktop sidecar; no CDN is required at runtime.
+
+The renderer sends raw key and paste input to the PTY, negotiates row/column changes through the Fit addon, and supports the VT control sequences implemented by xterm.js (including ANSI colours, cursor movement, alternate screen buffers, Unicode and full-screen TUIs). The PTY advertises `TERM=xterm-256color`, `COLORTERM=truecolor` and `TERM_PROGRAM=UNFOLD`.
+
+A renderer reload does not close the native PTY. Tauri retains the process and its daemon IPC stream while the desktop application remains open. The new renderer restores a locally serialized screen and reattaches using a cryptographically random session ID and the last acknowledged output sequence. The host maintains a bounded 2 MiB replay ring; if the renderer fell behind the retained history, it receives an explicit replay-gap event rather than silently claiming a complete transcript.
+
+A desktop application exit or restart deliberately terminates all PTY sessions. The last serialized transcript remains available locally, but an operating-system shell process is not restored after its owner process has exited. The local recovery record contains terminal text/control state and a random live-session identifier; it is not an authentication credential for another account or machine.
+
+The PTY command and output queues remain bounded. Output is acknowledged only after the current renderer screen has been serialized to local recovery storage. If local storage cannot accept the new terminal state, the frontend stops acknowledging output, allowing native backpressure to engage rather than silently losing the saved transcript.
+
+## Current limitations and verification gates
+
+- xterm.js provides a mature VT emulator, but there is not yet a claim of complete compatibility with every terminal program, font, escape-sequence extension or host shell.
+- The PTY is currently a desktop-local terminal workspace, not a remotely brokered per-project Ubuntu container and not a Build & Verify job.
+- The native daemon is local to one desktop process. Reconnection is supported across renderer reloads only, not desktop-process restarts.
+- Linux PTY execution requires a provisioned default rootfs and cgroup v2 delegation. macOS Seatbelt and Windows AppContainer/Job Object policies must be exercised on their target hosts.
+- CI compilation and unit tests are not real-host certification. Public release requires dedicated real-host smoke tests, adversarial isolation tests, cross-user checks, resource exhaustion/cancellation checks and independent security review.
+- Docker remains the default Build & Verify backend. The optional core-daemon execution backend must remain opt-in and independently certified; the interactive desktop PTY does not change that default.
