@@ -3,7 +3,7 @@ name: UNFOLD native Batch 1
 on:
   push:
     branches: [main, "feature/**"]
-    paths: ["native/**", "desktop/**", "static/terminal*", "tests/terminal/**", "scripts/build_terminal_assets.mjs", "package.json", "package-lock.json", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
+    paths: ["native/**", "desktop/**", "static/terminal*", "tests/terminal/**", "scripts/build_terminal_assets.mjs", "scripts/sandbox_host_smoke.py", "scripts/provision_core_rootfs.sh", "package.json", "package-lock.json", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
   pull_request:
     branches: [main, "feature/**"]
     paths: ["native/**", "desktop/**", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
@@ -40,6 +40,50 @@ jobs:
         run: make -C native/x86_64 clean all
       - name: Check the Linux rootfs provisioning script
         run: bash -n scripts/provision_core_rootfs.sh
+
+  linux-sandbox-host:
+    name: Linux native sandbox execution smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      UNFOLD_CGROUP_ROOT: /sys/fs/cgroup/unfold-core
+      UNFOLD_SANDBOX_ROOTFS_DEFAULT: /var/lib/unfold-core/rootfs/default
+      UNFOLD_SANDBOX_UID: "65534"
+      UNFOLD_SANDBOX_GID: "65534"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Validate host cgroup v2 delegation
+        run: |
+          test -f /sys/fs/cgroup/cgroup.controllers
+          grep -qw cpu /sys/fs/cgroup/cgroup.controllers
+          grep -qw memory /sys/fs/cgroup/cgroup.controllers
+          grep -qw pids /sys/fs/cgroup/cgroup.controllers
+          sudo mkdir -p "$UNFOLD_CGROUP_ROOT"
+          sudo chmod 0755 "$UNFOLD_CGROUP_ROOT"
+          cat "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
+      - name: Provision the default Build & Verify rootfs
+        run: sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs scripts/provision_core_rootfs.sh default
+      - name: Build native daemon, control client and sandbox launcher
+        run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec
+      - name: Run real-host Linux sandbox probe
+        run: |
+          sudo env \
+            UNFOLD_CGROUP_ROOT="$UNFOLD_CGROUP_ROOT" \
+            UNFOLD_SANDBOX_ROOTFS_DEFAULT="$UNFOLD_SANDBOX_ROOTFS_DEFAULT" \
+            UNFOLD_SANDBOX_UID="$UNFOLD_SANDBOX_UID" \
+            UNFOLD_SANDBOX_GID="$UNFOLD_SANDBOX_GID" \
+            "$(command -v python)" scripts/sandbox_host_smoke.py native/rust/target/debug
+      - name: Check host smoke and provisioning scripts
+        run: |
+          python -m py_compile scripts/sandbox_host_smoke.py
+          bash -n scripts/provision_core_rootfs.sh
 
   macos-core:
     name: macOS shared core compile
@@ -96,6 +140,10 @@ jobs:
           python-version-file: .python-version
       - name: Generate desktop app icon
         run: python scripts/generate_desktop_icon.py
+      - name: Build native sandbox binaries for host execution test
+        run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec
+      - name: Execute native sandbox on this Windows/macOS host
+        run: python scripts/sandbox_host_smoke.py native/rust/target/debug
       - name: Prepare resource paths for compile-time configuration
         shell: bash
         run: |

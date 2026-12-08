@@ -1,0 +1,79 @@
+# Native sandbox host certification
+
+This document distinguishes three different kinds of evidence:
+
+1. **Cross-platform compile:** the Rust and Tauri code compiles for the target OS.
+2. **Real-host smoke test:** a real Linux, macOS or Windows machine starts the native daemon and executes a harmless command through that OS's sandbox implementation.
+3. **Security certification:** adversarial escape testing, resource-exhaustion testing, cross-user isolation, policy review and independent assessment. A smoke test is not certification.
+
+## Automated real-host smoke test
+
+The `UNFOLD native Batch 1` workflow now exercises:
+
+- Ubuntu 24.04: provisions the default offline runner rootfs, configures a delegated cgroup-v2 subtree, starts the daemon, executes a write/read command inside the Linux namespace/seccomp/cgroup path and confirms the output and workspace artifact.
+- macOS 15: starts the daemon and runs the same harmless probe through the Seatbelt and POSIX resource-limit path.
+- Windows Server 2022: starts the daemon and runs the probe through the restricted-token/AppContainer and Job Object path.
+
+The jobs use GitHub-hosted OS virtual machines, not the contributor's personal desktop. Their results are real-host smoke evidence for those runner images and that commit; they do not certify every supported host configuration.
+
+## What the smoke test verifies
+
+The helper `scripts/sandbox_host_smoke.py` builds no production deployment and performs no network request. It checks that:
+
+- the daemon starts and answers a versioned local IPC ping;
+- the host-selected sandbox launcher exists;
+- the default registered runner profile accepts a bounded command;
+- the command can write and read a marker inside the supplied workspace;
+- the daemon shuts down cleanly after the test.
+
+Linux additionally requires a provisioned default rootfs and cgroup v2 with `cpu`, `memory` and `pids` controllers delegated to the configured cgroup directory. The cgroup implementation verifies the delegated controllers and enables them in the empty UNFOLD subtree; it fails closed when the host cannot provide them.
+
+## Reproduce on a Linux host
+
+Use a dedicated test machine or disposable VM. The rootfs provisioning script must run as root and exports the reviewed runner image. To provision only the default profile:
+
+```sh
+sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs scripts/provision_core_rootfs.sh default
+```
+
+Create an empty delegated cgroup directory and ensure the kernel exposes cgroup v2 with the required controllers. Set the runtime variables:
+
+```sh
+export UNFOLD_CGROUP_ROOT=/sys/fs/cgroup/unfold-core
+export UNFOLD_SANDBOX_ROOTFS_DEFAULT=/var/lib/unfold-core/rootfs/default
+export UNFOLD_SANDBOX_UID=65534
+export UNFOLD_SANDBOX_GID=65534
+```
+
+Build and run:
+
+```sh
+cargo build --manifest-path native/rust/Cargo.toml \
+  --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec
+sudo -E python3 scripts/sandbox_host_smoke.py native/rust/target/debug
+```
+
+The runner process needs permission to create a cgroup beneath the delegated directory. Do not point `UNFOLD_CGROUP_ROOT` at the host cgroup root or an arbitrary directory containing other services.
+
+## Reproduce on macOS or Windows
+
+Build the same three binaries natively for the current operating system, then run:
+
+```sh
+python scripts/sandbox_host_smoke.py native/rust/target/debug
+```
+
+On Windows, run from PowerShell and use the `.exe` binaries in `native/rust/target/debug`. The helper chooses the matching executable suffix.
+
+## Release gates that remain
+
+The smoke test does not yet prove:
+
+- that a hostile process cannot escape the namespace, Seatbelt profile or AppContainer;
+- that network access is denied under all syscall/API paths;
+- that memory, CPU, process, file-descriptor, disk and output budgets resist adversarial pressure;
+- that cancellation reliably kills every descendant and that all cgroups, ACLs, temporary profiles and workspaces are cleaned after abnormal exits;
+- that separate OS users or concurrent tenants cannot access one another's workspaces;
+- that the PTY's xterm/VT behavior is compatible with every full-screen terminal program.
+
+Those tests need a dedicated threat model, hostile fixtures, fault injection, target-host review and an independent security assessment. Docker remains the default Build & Verify backend; the desktop PTY smoke test does not switch queued builds to the native daemon.
