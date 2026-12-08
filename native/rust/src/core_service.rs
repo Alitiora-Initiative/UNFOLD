@@ -18,6 +18,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, watch},
+    task::JoinSet,
 };
 
 static SHELL_REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -402,6 +403,14 @@ async fn dispatch(frame: Frame, state: Arc<CoreState>) -> Result<CoreResponse, E
     }
 }
 
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 async fn handle_pty_connection<R, W>(
     frame: Frame,
     mut reader: R,
@@ -412,6 +421,10 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let mut shutdown_rx = state.shutdown.subscribe();
+    if state.shutting_down.load(Ordering::Acquire) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "UNFOLD core daemon is shutting down"));
+    }
     let request: PtyOpenRequest = decode_message(&frame)?;
     let launch = PtyLaunchRequest {
         sandbox_launcher: state.sandbox_launcher.clone(),
@@ -427,15 +440,24 @@ where
     let session = Arc::new(session);
     let (output_sender, mut output_receiver) = mpsc::channel::<Vec<u8>>(64);
     let output_session = Arc::clone(&session);
-    let output_task = tokio::spawn(async move {
+    let output_task = AbortOnDrop(tokio::spawn(async move {
         output_session.stream_output(output_sender).await
-    });
+    }));
     let open_ack = encode_message(MessageType::PtyOpen, &CoreResponse::Acknowledged)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     write_frame(&mut writer, &open_ack).await?;
 
     loop {
         tokio::select! {
+            changed = shutdown_rx.changed() => {
+                if changed.is_ok() && *shutdown_rx.borrow() {
+                    let _ = session.terminate();
+                    let session_to_wait = Arc::clone(&session);
+                    let _ = tokio::task::spawn_blocking(move || session_to_wait.wait()).await;
+                    output_task.0.abort();
+                    return Ok(());
+                }
+            }
             incoming = read_frame(&mut reader) => {
                 let incoming = match incoming {
                     Ok(frame) => frame,
@@ -474,7 +496,7 @@ where
                         let exit_frame = encode_message(MessageType::PtyExit, &exit)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                         write_frame(&mut writer, &exit_frame).await?;
-                        output_task.abort();
+                        output_task.0.abort();
                         return Ok(());
                     }
                     _ => {
@@ -503,7 +525,7 @@ where
                         let frame = encode_message(MessageType::PtyExit, &exit)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                         write_frame(&mut writer, &frame).await?;
-                        output_task.abort();
+                        output_task.0.abort();
                         return Ok(());
                     }
                 }
@@ -525,6 +547,8 @@ fn internal_error(message: String) -> ErrorResponse {
 }
 
 async fn cancel_and_drain_active_executions(state: &CoreState) {
+    state.shutting_down.store(true, Ordering::Release);
+    let _ = state.shutdown.send(true);
     state.cancel_active_executions();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while state.active_execution_count() > 0 && std::time::Instant::now() < deadline {
@@ -532,9 +556,26 @@ async fn cancel_and_drain_active_executions(state: &CoreState) {
     }
 }
 
+async fn drain_connection_handlers(connections: &mut JoinSet<()>) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !connections.is_empty() {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => break,
+            result = connections.join_next() => {
+                if result.is_none() {
+                    break;
+                }
+            }
+        }
+    }
+    connections.abort_all();
+    while connections.join_next().await.is_some() {}
+}
+
 pub async fn run_daemon() -> io::Result<()> {
     let (shutdown, mut shutdown_rx) = watch::channel(false);
     let state = Arc::new(CoreState::from_environment(shutdown)?);
+    let mut connections = JoinSet::new();
     #[cfg(unix)]
     {
         let path = std::env::var_os("UNFOLD_CORE_SOCKET")
@@ -545,7 +586,7 @@ pub async fn run_daemon() -> io::Result<()> {
                 accepted = listener.accept() => {
                     let (stream, _) = accepted?;
                     let state = Arc::clone(&state);
-                    tokio::spawn(async move {
+                    connections.spawn(async move {
                         if let Err(error) = handle_connection(stream, state).await {
                             tracing::warn!(%error, "UNFOLD core IPC connection closed");
                         }
@@ -564,6 +605,7 @@ pub async fn run_daemon() -> io::Result<()> {
                 }
             }
         }
+        drain_connection_handlers(&mut connections).await;
         let _ = tokio::fs::remove_file(path).await;
     }
     #[cfg(windows)]
@@ -579,7 +621,7 @@ pub async fn run_daemon() -> io::Result<()> {
                 connected = server.connect() => {
                     connected?;
                     let state = Arc::clone(&state);
-                    tokio::spawn(async move {
+                    connections.spawn(async move {
                         if let Err(error) = handle_connection(server, state).await {
                             tracing::warn!(%error, "UNFOLD core IPC connection closed");
                         }
@@ -598,6 +640,11 @@ pub async fn run_daemon() -> io::Result<()> {
                 }
             }
         }
+        drain_connection_handlers(&mut connections).await;
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "UNFOLD core daemon supports only Unix and Windows IPC transports"));
     }
     Ok(())
 }
