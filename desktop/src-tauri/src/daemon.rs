@@ -43,7 +43,7 @@ struct CoreReply {
 
 #[derive(Serialize)]
 pub struct CoreEngineStatus {
-    pub available: bool,
+    pub ipc_ready: bool,
     pub process_id: Option<u32>,
     pub protocol_version: Option<u8>,
     pub daemon: Option<String>,
@@ -83,7 +83,13 @@ impl CoreDaemonProcess {
                 std::process::id(),
                 &nonce[..16]
             ));
-            fs::create_dir(&runtime_dir)?;
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&runtime_dir)?;
             set_private_directory_permissions(&runtime_dir)?;
             let endpoint = CoreEndpoint::Unix(runtime_dir.join("s"));
             (endpoint, runtime_dir)
@@ -116,7 +122,12 @@ impl CoreDaemonProcess {
             }
         }
 
-        let child = command.spawn()?;
+        let child_result = command.spawn();
+        #[cfg(unix)]
+        if child_result.is_err() {
+            cleanup_runtime_directory(&runtime_dir);
+        }
+        let child = child_result?;
         let process = Self {
             child: Mutex::new(child),
             endpoint,
@@ -196,7 +207,7 @@ impl CoreDaemonProcess {
                     Ok(Some(_)) => None,
                     Err(error) => {
                         return CoreEngineStatus {
-                            available: false,
+                            ipc_ready: false,
                             process_id: None,
                             protocol_version: None,
                             daemon: None,
@@ -226,7 +237,7 @@ impl CoreDaemonProcess {
         }
         match self.ping() {
             Ok(reply) => CoreEngineStatus {
-                available: true,
+                ipc_ready: true,
                 process_id,
                 protocol_version: Some(reply.protocol_version),
                 daemon: Some(reply.daemon),
@@ -315,14 +326,23 @@ fn set_private_directory_permissions(path: &Path) -> io::Result<()> {
 }
 
 fn private_append_file(path: &Path) -> io::Result<std::fs::File> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "core daemon log must be a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
     let mut options = OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         options.mode(0o600);
     }
-    options.open(path)
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    Ok(file)
 }
 
 fn random_hex(bytes: usize) -> io::Result<String> {
