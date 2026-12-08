@@ -2,9 +2,12 @@
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     net::{SocketAddr, TcpListener, TcpStream},
     process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
