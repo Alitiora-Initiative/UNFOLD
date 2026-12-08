@@ -216,12 +216,7 @@ mod tests {
 
     #[test]
     fn model_environment_allowlist_excludes_database_and_unrelated_credentials() {
-        for key in [
-            "HF_TOKEN",
-            "HF_MODEL",
-            "QWEN4_BASE_URL",
-            "QWEN4_API_KEY",
-        ] {
+        for key in ["HF_TOKEN", "HF_MODEL", "QWEN4_BASE_URL", "QWEN4_API_KEY"] {
             assert!(MODEL_PROVIDER_ENV.contains(&key));
         }
         for forbidden in [
