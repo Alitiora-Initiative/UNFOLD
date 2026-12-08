@@ -46,10 +46,13 @@ UNFOLD is being developed as installable Windows, macOS and Linux software.
 The native desktop host and local-engine packaging foundation are in
 [desktop/README.md](desktop/README.md) and
 [docs/DESKTOP_PRODUCT_ARCHITECTURE.md](docs/DESKTOP_PRODUCT_ARCHITECTURE.md).
-The first desktop foundation uses a Rust/Tauri host and a bundled local Python
-engine. Desktop installer artifacts are not yet a verified public release:
-code signing, macOS notarization, secure local IPC, clean-machine installation,
-upgrade/uninstall tests and signed auto-updates remain release gates.
+The Rust/Tauri host now starts the bundled Python engine and supervises the Rust
+core daemon through versioned local IPC, including a nonce-checked health probe
+and acknowledged shutdown. This does not yet provide a visible native terminal
+or certify sandbox execution on a user's normal desktop. Desktop installer
+artifacts are not yet a verified public release: code signing, macOS
+notarization, clean-machine installation, upgrade/uninstall tests, per-platform
+sandbox execution and signed auto-updates remain release gates.
 
 ## What works today
 
@@ -64,6 +67,7 @@ upgrade/uninstall tests and signed auto-updates remain release gates.
 - **Request and AI budgets:** configurable per-minute limits, optional shared Redis sliding windows, and per-owner monthly request/token reservations for all four model generation/refinement routes. The authenticated usage endpoint and sidebar show allowance and whether token totals are provider-reported or include estimates.
 - **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
 - **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
+- **Native desktop daemon supervision:** the Tauri development host can launch the Rust core daemon and its sandbox launcher as matching bundled binaries, verify the local IPC protocol and request clean shutdown. This does not mean the desktop PTY terminal or host sandbox execution has passed release certification.
 - **Offline polyglot Build & Verify:** trusted Ubuntu containers support Python/JavaScript, C/C++, Go, .NET, Rust, TypeScript and Solidity profiles. The Rust profile covers approved SHA-2, Keccak/SHA-3, Ed25519 verification and zeroization crates; TypeScript exposes Node Web Crypto; Solidity uses a pinned compiler and Foundry local-EVM tests. Jobs run without network access, wallet secrets, RPC endpoints or transaction broadcasting.
   See [the cryptography development guide](docs/CRYPTO_DEVELOPMENT.md) for supported primitives and security boundaries.
 
