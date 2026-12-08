@@ -8,10 +8,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{ipc::Channel, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 mod daemon;
+mod pty_bridge;
 use daemon::{CoreDaemonProcess, CoreEngineStatus};
+use pty_bridge::{PtyEvent, PtySessionManager};
 
 struct BackendProcess(Mutex<Child>);
 
@@ -37,10 +39,56 @@ fn core_engine_status(state: tauri::State<'_, CoreDaemonProcess>) -> CoreEngineS
     state.status()
 }
 
+#[tauri::command]
+async fn pty_open(
+    state: tauri::State<'_, PtySessionManager>,
+    rows: u16,
+    columns: u16,
+    on_event: Channel<PtyEvent>,
+) -> Result<String, String> {
+    state.open(rows, columns, on_event).await
+}
+
+#[tauri::command]
+fn pty_input(
+    state: tauri::State<'_, PtySessionManager>,
+    session_id: String,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    state.input(&session_id, bytes)
+}
+
+#[tauri::command]
+fn pty_resize(
+    state: tauri::State<'_, PtySessionManager>,
+    session_id: String,
+    rows: u16,
+    columns: u16,
+) -> Result<(), String> {
+    state.resize(&session_id, rows, columns)
+}
+
+#[tauri::command]
+async fn pty_close(
+    state: tauri::State<'_, PtySessionManager>,
+    session_id: String,
+) -> Result<(), String> {
+    state.close(&session_id).await
+}
+
 fn start_core_daemon(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let daemon = CoreDaemonProcess::start(app)?;
+    let data_dir = app.path().app_data_dir()?;
+    let terminal = PtySessionManager::new(daemon.endpoint(), &data_dir)?;
+    app.manage(terminal);
     app.manage(daemon);
     Ok(())
+}
+
+fn stop_pty_sessions(handle: &tauri::AppHandle) {
+    if let Some(state) = handle.try_state::<PtySessionManager>() {
+        state.shutdown();
+    }
 }
 
 fn stop_core_daemon(handle: &tauri::AppHandle) {
@@ -239,13 +287,14 @@ fn main() {
             start_backend(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![core_engine_status])
+        .invoke_handler(tauri::generate_handler![\n            core_engine_status, pty_open, pty_input, pty_resize, pty_close\n        ])
         .build(tauri::generate_context!())
         .expect("UNFOLD desktop host could not initialize");
 
     app.run(|handle, event| {
         if matches!(event, RunEvent::Exit) {
             stop_backend(handle);
+            stop_pty_sessions(handle);
             stop_core_daemon(handle);
         }
     });
