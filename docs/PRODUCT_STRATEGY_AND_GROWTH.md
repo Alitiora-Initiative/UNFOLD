@@ -235,3 +235,24 @@ The following research was reviewed on 8 December 2026. Survey data describes re
 - Community readers outnumber frequent contributors; provide low-friction ways to take a first useful action.
 - Managed dev environments and sandboxing are competitive baselines; portability, transparent boundaries and trustworthy evidence are better strategic bets than a feature-count race.
 - The 100-language ambition should remain a measured roadmap. A smaller set of dependable, secure profiles is a stronger launch product than an impressive catalogue of unverified claims.
+
+## 13. Qualitative social signals reviewed 8 December 2026
+
+These Reddit discussions are small, self-selected conversations. They are useful for finding product friction and language users use to describe it; votes and comments are not representative market-size evidence.
+
+| Public discussion | Signal observed | Product response |
+|---|---|---|
+| [How do I actually learn programming instead of just learning theory?](https://www.reddit.com/r/learnprogramming/comments/1wmhqlr/how_do_i_actually_learn_programming_instead_of/) — 21 September 2026 | A beginner understands explanations but has difficulty starting a solution independently. | Give each starter a small first step, visible milestones, expected output, hints and a clear path from guided to independent work. |
+| [How to learn starting a code from scratch](https://www.reddit.com/r/learnprogramming/comments/1wod5tb/how_to_learn_starting_a_code_from_scratch/) — 23 September 2026 | A learner can follow existing code but struggles to begin a new program. | Teach problem decomposition and project scaffolding, not only syntax or code generation. |
+| [Should I just give up?](https://www.reddit.com/r/learnprogramming/comments/1vvkyjn/should_i_just_give_up/) — 22 August 2026 | The learner reports a sharp difficulty jump while practising loops and feels unable to identify the first step. | Add prerequisite labels, smaller challenge increments, plain-language explanations and tests that show one concept at a time. |
+| [The biggest problem I've found with AI coding agents: Local optimization vs. global coherence](https://www.reddit.com/r/ChatGPTCoding/comments/1y1p5do/the_biggest_problem_ive_found_with_ai_coding/) — 21 November 2026 | An experienced user describes locally sensible agent edits accumulating into architectural inconsistency. | Preserve project intent, architecture decisions, changed files, test evidence and compatibility constraints across every refinement. |
+
+### What this changes in the build plan
+
+1. **Guided starts, then gradual independence.** The first Learn & Build catalogue provides prefilled project briefs. The next increment should break each brief into small milestones, explain why each step exists, define an observable completion check and offer hints before revealing a complete solution.
+2. **Project memory as engineering data.** Add a structured project brief, requirements, architecture decisions, file map, dependency/toolchain manifest, test matrix and change log linked to immutable project versions. Do not treat an unstructured chat transcript as the source of truth.
+3. **Regression-aware refinement.** Before accepting a refinement, compare its stated goals with the project brief, run the relevant tests, identify affected interfaces and show a concise change summary. A model's claim that it preserved behaviour is not proof.
+4. **Private learning progress.** Track completed milestones privately and let the user export or delete that progress. Do not use public streaks, public beginner rankings or pressure-based notifications as substitutes for learning outcomes.
+5. **Human review for system-level changes.** Agent-generated project changes should remain versioned and reversible. Core runtime, permission, sandbox and deployment changes require maintainer review and independent verification.
+
+These signals strengthen the strategy already described in Sections 4 and 5: UNFOLD should connect context, safe execution, evidence and export, rather than compete on prompt length or number of supported languages.
