@@ -536,6 +536,43 @@ mod shutdown_tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    #[test]
+    fn shutdown_cancels_all_tracked_sandbox_executions() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unfold-core-cancel-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("test data directory");
+        let (shutdown, _shutdown_rx) = watch::channel(false);
+        let state = CoreState {
+            runner: SandboxRunner::new(SandboxPolicy::default()),
+            snapshots: Arc::new(
+                SnapshotStore::open(directory.join("snapshots.sqlite3")).expect("snapshot store"),
+            ),
+            sandbox_launcher: std::env::current_exe().expect("test executable"),
+            active_executions: Arc::new(Mutex::new(HashMap::new())),
+            shutdown,
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let active = Arc::clone(&state.active_executions);
+        active.lock().expect("execution registry").insert(
+            "shutdown-test".to_owned(),
+            Arc::clone(&cancelled),
+        );
+
+        assert_eq!(state.active_execution_count(), 1);
+        state.cancel_active_executions();
+        assert!(cancelled.load(Ordering::Acquire));
+        assert_eq!(state.active_execution_count(), 1);
+
+        drop(state);
+        std::fs::remove_dir_all(directory).expect("remove test data");
+    }
+
     #[tokio::test]
     async fn shutdown_request_is_acknowledged_before_the_daemon_signal() {
         let unique = SystemTime::now()
