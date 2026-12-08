@@ -70,7 +70,12 @@ provision_profile() {
     for directory in workspace tmp build-tmp sandbox-tmp .oldroot dev; do
         install -d -m 0755 "$cleanup_stage/$directory"
     done
-    for device in null zero random urandom; do
+    if [[ -L "$cleanup_stage/dev/pts" || ( -e "$cleanup_stage/dev/pts" && ! -d "$cleanup_stage/dev/pts" ) ]]; then
+        printf 'Rootfs /dev/pts must be a real directory.\n' >&2
+        return 1
+    fi
+    install -d -m 0755 "$cleanup_stage/dev/pts"
+    for device in null zero random urandom tty; do
         device_path="$cleanup_stage/dev/$device"
         if [[ -L "$device_path" ]]; then
             printf 'Rootfs device placeholder /dev/%s must not be a symlink.\n' "$device" >&2
@@ -80,6 +85,15 @@ provision_profile() {
             : > "$device_path"
         fi
     done
+    ptmx_path="$cleanup_stage/dev/ptmx"
+    if [[ -e "$ptmx_path" || -L "$ptmx_path" ]]; then
+        if [[ -d "$ptmx_path" && ! -L "$ptmx_path" ]]; then
+            printf 'Rootfs /dev/ptmx must not be a directory.\n' >&2
+            return 1
+        fi
+        rm -f -- "$ptmx_path"
+    fi
+    ln -s "pts/ptmx" "$ptmx_path"
 
     if [[ ! -f "$cleanup_stage/opt/unfold-runner.py" ]]; then
         printf 'Runner entrypoint is missing from %s image.\n' "$profile" >&2

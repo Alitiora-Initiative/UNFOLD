@@ -338,6 +338,7 @@ fn run_linux(
     let limits = request.limits.clone();
     let sandbox_uid = policy.sandbox_uid;
     let sandbox_gid = policy.sandbox_gid;
+    let attach_terminal = matches!(&output_mode, &OutputMode::Inherit);
     let rootfs_for_child = rootfs.clone();
     let workspace_for_child = fs::canonicalize(&request.workspace)?;
     unsafe {
@@ -345,6 +346,9 @@ fn run_linux(
             libc::close(release_write);
             close_inherited_fds(release_read)?;
             if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
+            if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
             let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
             if libc::unshare(namespaces) != 0 { return Err(io::Error::last_os_error()); }
@@ -356,7 +360,7 @@ fn run_linux(
                 std::ptr::null(),
             ) != 0 { return Err(io::Error::last_os_error()); }
             let rootfs_path = rootfs_for_child.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "filesystem-isolation rootfs is missing"))?;
-            setup_linux_rootfs(rootfs_path, &workspace_for_child)?;
+            setup_linux_rootfs(rootfs_path, &workspace_for_child, sandbox_uid, sandbox_gid, attach_terminal)?;
             if set_linux_limits(&limits) != 0 { return Err(io::Error::last_os_error()); }
             set_linux_identity(sandbox_uid, sandbox_gid)?;
             if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
@@ -544,7 +548,7 @@ fn close_inherited_fds(keep_fd: libc::c_int) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn setup_linux_rootfs(rootfs: &Path, workspace: &Path) -> io::Result<()> {
+fn setup_linux_rootfs(rootfs: &Path, workspace: &Path, sandbox_uid: u32, sandbox_gid: u32, attach_terminal: bool) -> io::Result<()> {
     use std::ffi::CString;
     fn path_string(path: &Path) -> io::Result<CString> {
         CString::new(path.as_os_str().as_encoded_bytes())
@@ -560,10 +564,16 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path) -> io::Result<()> {
     let dev_zero_target = path_string(&rootfs.join("dev/zero"))?;
     let dev_random_target = path_string(&rootfs.join("dev/random"))?;
     let dev_urandom_target = path_string(&rootfs.join("dev/urandom"))?;
+    let dev_tty_target = path_string(&rootfs.join("dev/tty"))?;
+    let dev_pts_target = path_string(&rootfs.join("dev/pts"))?;
     let dev_null_source = CString::new("/dev/null").expect("static device path");
     let dev_zero_source = CString::new("/dev/zero").expect("static device path");
     let dev_random_source = CString::new("/dev/random").expect("static device path");
     let dev_urandom_source = CString::new("/dev/urandom").expect("static device path");
+    let dev_tty_source = CString::new("/dev/tty").expect("static controlling tty path");
+    let devpts_fs = CString::new("devpts").expect("static filesystem name");
+    let devpts_options = CString::new(format!("newinstance,ptmxmode=0666,mode=0600,uid={sandbox_uid},gid={sandbox_gid},max=64"))
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid devpts mount options"))?;
     let old_root = path_string(&rootfs.join(".oldroot"))?;
     let filesystem = CString::new("tmpfs").expect("static string");
     let tmp_options = CString::new("size=134217728,nosuid,nodev,mode=1777").expect("static string");
@@ -583,6 +593,16 @@ fn setup_linux_rootfs(rootfs: &Path, workspace: &Path) -> io::Result<()> {
         (&dev_urandom_source, &dev_urandom_target),
     ] {
         if unsafe { libc::mount(source.as_ptr(), target.as_ptr(), std::ptr::null(), libc::MS_BIND as libc::c_ulong, std::ptr::null()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    if attach_terminal {
+        if unsafe { libc::mount(dev_tty_source.as_ptr(), dev_tty_target.as_ptr(), std::ptr::null(), libc::MS_BIND as libc::c_ulong, std::ptr::null()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if unsafe { libc::mount(std::ptr::null(), dev_pts_target.as_ptr(), devpts_fs.as_ptr(),
+            (libc::MS_NOSUID | libc::MS_NOEXEC) as libc::c_ulong,
+            devpts_options.as_ptr() as *const libc::c_void) } != 0 {
             return Err(io::Error::last_os_error());
         }
     }
@@ -850,9 +870,13 @@ fn run_macos(
         OutputMode::Inherit => { command.stdout(Stdio::inherit()).stderr(Stdio::inherit()).stdin(Stdio::inherit()); }
     }
     let posix_limits = request.limits.clone();
+    let attach_terminal = matches!(&output_mode, &OutputMode::Inherit);
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
+            if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
             set_posix_limits(&posix_limits)
         });
     }

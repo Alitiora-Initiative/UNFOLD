@@ -40,6 +40,7 @@ def main() -> int:
     daemon = require_file(bin_dir / f"unfold-core-daemon{suffix}", "UNFOLD core daemon")
     corectl = require_file(bin_dir / f"unfold-corectl{suffix}", "UNFOLD core control client")
     sandbox_exec = require_file(bin_dir / f"unfold-sandbox-exec{suffix}", "UNFOLD sandbox launcher")
+    pty_smoke = require_file(bin_dir / f"unfold-pty-host-smoke{suffix}", "UNFOLD PTY host smoke tool")
 
     env = os.environ.copy()
     env["UNFOLD_SANDBOX_EXEC"] = str(sandbox_exec)
@@ -68,6 +69,8 @@ def main() -> int:
         root = Path(temporary).resolve()
         workspace = root / "workspace"
         workspace.mkdir(mode=0o700)
+        pty_workspace = root / "pty-workspace"
+        pty_workspace.mkdir(mode=0o700)
         env["UNFOLD_CORE_DATABASE"] = str(root / "core.sqlite3")
         marker = "UNFOLD_SANDBOX_HOST_" + uuid.uuid4().hex
         proof_file = workspace / "sandbox-host-proof.txt"
@@ -85,6 +88,8 @@ def main() -> int:
             if system == "linux":
                 os.chown(workspace, int(env["UNFOLD_SANDBOX_UID"]), int(env["UNFOLD_SANDBOX_GID"]))
                 os.chmod(workspace, 0o700)
+                os.chown(pty_workspace, int(env["UNFOLD_SANDBOX_UID"]), int(env["UNFOLD_SANDBOX_GID"]))
+                os.chmod(pty_workspace, 0o700)
                 command = [
                     "/bin/sh", "-c",
                     f"printf '%s' '{marker}' > /workspace/sandbox-host-proof.txt; cat /workspace/sandbox-host-proof.txt",
@@ -129,6 +134,7 @@ def main() -> int:
                 if not proof_file.is_file() or proof_file.read_text(encoding="utf-8") != marker:
                     raise SystemExit("Sandbox did not create the expected file in its assigned workspace.")
                 print(f"PASS: {system} native sandbox executed, returned output and wrote the test workspace.")
+                run_command([str(pty_smoke), str(sandbox_exec), str(pty_workspace)], env, timeout=90)
                 run_command([str(corectl), "shutdown"], env, timeout=15)
                 daemon_process.wait(timeout=15)
                 return 0

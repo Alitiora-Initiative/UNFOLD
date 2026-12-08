@@ -20,6 +20,10 @@ path = "src/bin/unfold_sandbox_exec.rs"
 name = "unfold-corectl"
 path = "src/bin/unfold_corectl.rs"
 
+[[bin]]
+name = "unfold-pty-host-smoke"
+path = "src/bin/unfold_pty_host_smoke.rs"
+
 [dependencies]
 axum = { version = "=0.7.9", features = ["http1", "tokio"] }
 jsonwebtoken = "=9.3.0"
