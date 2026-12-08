@@ -78,7 +78,7 @@ def test_engineering_lab_catalogue_targets_systems_software():
     javascript = client.get("/static/learn.js").text
     app_javascript = client.get("/static/app.js").text
 
-    assert "Systems Engineering Environment" in html
+    assert "SYSTEMS ENGINEERING ENVIRONMENT" in html
     assert "Build software." in html
     assert "C17" in html
     assert "C++20" in html
