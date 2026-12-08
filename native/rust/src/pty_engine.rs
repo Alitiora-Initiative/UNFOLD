@@ -28,6 +28,7 @@ impl Drop for PtySession {
     fn drop(&mut self) {
         if let Ok(child) = self.child.get_mut() {
             let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
