@@ -93,7 +93,7 @@ def test_workspace_exposes_learn_and_build_navigation():
     client = TestClient(app)
     html = client.get("/").text
     assert 'href="/static/learn.html"' in html
-    assert "New to coding? Start with a guided project" in html
+    assert "Have a problem? Turn it into a tool" in html
 
 
 def test_problem_to_project_studio_serves_non_developer_workflows():
