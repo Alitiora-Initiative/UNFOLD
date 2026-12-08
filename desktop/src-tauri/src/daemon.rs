@@ -4,7 +4,10 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{atomic::{AtomicBool, Ordering}, mpsc as std_mpsc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc as std_mpsc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -62,8 +65,16 @@ impl CoreDaemonProcess {
     pub fn start(app: &tauri::App) -> Result<Self, Box<dyn std::error::Error>> {
         let resources = app.path().resource_dir()?;
         let core_dir = resources.join("unfold-core");
-        let daemon_name = if cfg!(windows) { "unfold-core-daemon.exe" } else { "unfold-core-daemon" };
-        let launcher_name = if cfg!(windows) { "unfold-sandbox-exec.exe" } else { "unfold-sandbox-exec" };
+        let daemon_name = if cfg!(windows) {
+            "unfold-core-daemon.exe"
+        } else {
+            "unfold-core-daemon"
+        };
+        let launcher_name = if cfg!(windows) {
+            "unfold-sandbox-exec.exe"
+        } else {
+            "unfold-sandbox-exec"
+        };
         let daemon_path = core_dir.join(daemon_name);
         let launcher_path = core_dir.join(launcher_name);
         require_regular_file(&daemon_path, "UNFOLD core daemon")?;
@@ -145,7 +156,9 @@ impl CoreDaemonProcess {
         let mut last_error = String::from("daemon has not opened its IPC endpoint");
         loop {
             {
-                let mut child = self.child.lock()
+                let mut child = self
+                    .child
+                    .lock()
                     .map_err(|_| io::Error::other("core daemon process lock is poisoned"))?;
                 if let Some(status) = child.try_wait()? {
                     return Err(io::Error::other(format!(
@@ -172,12 +185,22 @@ impl CoreDaemonProcess {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let (message_type, response) = self.exchange(MSG_PING, &payload)?;
         if message_type != MSG_PING {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "core daemon returned an unexpected IPC message type"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "core daemon returned an unexpected IPC message type",
+            ));
         }
         let reply: CoreReply = rmp_serde::from_slice(&response)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        if reply.result != "pong" || reply.nonce != nonce || reply.protocol_version != IPC_VERSION || reply.daemon != "unfold-core" {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "core daemon ping response did not match the request or protocol"));
+        if reply.result != "pong"
+            || reply.nonce != nonce
+            || reply.protocol_version != IPC_VERSION
+            || reply.daemon != "unfold-core"
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "core daemon ping response did not match the request or protocol",
+            ));
         }
         Ok(reply)
     }
@@ -188,21 +211,19 @@ impl CoreDaemonProcess {
 
     pub fn status(&self) -> CoreEngineStatus {
         let process_id = match self.child.lock() {
-            Ok(mut child) => {
-                match child.try_wait() {
-                    Ok(None) => Some(child.id()),
-                    Ok(Some(_)) => None,
-                    Err(error) => {
-                        return CoreEngineStatus {
-                            ipc_ready: false,
-                            process_id: None,
-                            protocol_version: None,
-                            daemon: None,
-                            error: Some(format!("could not inspect core daemon process: {error}")),
-                        };
-                    }
+            Ok(mut child) => match child.try_wait() {
+                Ok(None) => Some(child.id()),
+                Ok(Some(_)) => None,
+                Err(error) => {
+                    return CoreEngineStatus {
+                        ipc_ready: false,
+                        process_id: None,
+                        protocol_version: None,
+                        daemon: None,
+                        error: Some(format!("could not inspect core daemon process: {error}")),
+                    };
                 }
-            }
+            },
             Err(_) => {
                 return CoreEngineStatus {
                     ipc_ready: false,
@@ -267,7 +288,9 @@ impl CoreDaemonProcess {
             loop {
                 match child.try_wait() {
                     Ok(Some(_)) => break,
-                    Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+                    Ok(None) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(100))
+                    }
                     _ => {
                         let _ = child.kill();
                         let _ = child.wait();
@@ -290,7 +313,10 @@ impl Drop for CoreDaemonProcess {
 
 fn require_regular_file(path: &Path, label: &str) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path).map_err(|_| {
-        io::Error::new(io::ErrorKind::NotFound, format!("{label} is missing from the desktop bundle"))
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{label} is missing from the desktop bundle"),
+        )
     })?;
     if !metadata.file_type().is_file() {
         return Err(io::Error::new(
@@ -304,7 +330,12 @@ fn require_regular_file(path: &Path, label: &str) -> io::Result<()> {
 fn ensure_private_directory(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_dir() => {}
-        Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "core data path is not a real directory")),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "core data path is not a real directory",
+            ))
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
@@ -336,7 +367,12 @@ fn set_private_directory_permissions(path: &Path) -> io::Result<()> {
 fn private_append_file(path: &Path) -> io::Result<std::fs::File> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_file() => {}
-        Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "core daemon log must be a regular file")),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "core daemon log must be a regular file",
+            ))
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
@@ -384,7 +420,10 @@ fn exchange_endpoint(
 
 fn encode_frame(message_type: u16, payload: &[u8]) -> io::Result<Vec<u8>> {
     if payload.len() > IPC_MAX_CONTROL_PAYLOAD {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "control IPC payload exceeds 4 KiB"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "control IPC payload exceeds 4 KiB",
+        ));
     }
     let payload_len = u32::try_from(payload.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "IPC payload length overflow"))?;
@@ -405,18 +444,28 @@ fn exchange_stream<S: Read + Write>(stream: &mut S, request: &[u8]) -> io::Resul
     stream.read_exact(&mut header)?;
     let magic = u32::from_be_bytes(header[0..4].try_into().expect("fixed IPC header"));
     if magic != IPC_MAGIC || header[4] != IPC_VERSION {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "core daemon returned an invalid IPC header"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "core daemon returned an invalid IPC header",
+        ));
     }
     let message_type = u16::from_be_bytes([header[5], header[6]]);
-    let payload_len = u32::from_be_bytes(header[7..11].try_into().expect("fixed IPC header")) as usize;
+    let payload_len =
+        u32::from_be_bytes(header[7..11].try_into().expect("fixed IPC header")) as usize;
     if payload_len > IPC_MAX_CONTROL_PAYLOAD {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "core daemon control response exceeded 4 KiB"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "core daemon control response exceeded 4 KiB",
+        ));
     }
     let expected_crc = u32::from_be_bytes(header[11..15].try_into().expect("fixed IPC header"));
     let mut payload = vec![0u8; payload_len];
     stream.read_exact(&mut payload)?;
     if crc32_ieee(&payload) != expected_crc {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "core daemon IPC response CRC-32 mismatch"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "core daemon IPC response CRC-32 mismatch",
+        ));
     }
     Ok((message_type, payload))
 }
@@ -455,7 +504,10 @@ mod tests {
         assert_eq!(&encoded[0..4], &IPC_MAGIC.to_be_bytes());
         assert_eq!(encoded[4], IPC_VERSION);
         assert_eq!(&encoded[5..7], &MSG_PING.to_be_bytes());
-        assert_eq!(u32::from_be_bytes(encoded[11..15].try_into().expect("crc")), crc32_ieee(&[0x80]));
+        assert_eq!(
+            u32::from_be_bytes(encoded[11..15].try_into().expect("crc")),
+            crc32_ieee(&[0x80])
+        );
     }
 
     #[test]
@@ -465,8 +517,10 @@ mod tests {
 
     #[test]
     fn ping_payload_is_a_named_messagepack_map() {
-        let payload = rmp_serde::to_vec_named(&PingRequest { nonce: "fresh-nonce" })
-            .expect("MessagePack request");
+        let payload = rmp_serde::to_vec_named(&PingRequest {
+            nonce: "fresh-nonce",
+        })
+        .expect("MessagePack request");
         assert_eq!(payload[0], 0x81);
         let decoded: PingRequestOwned = rmp_serde::from_slice(&payload).expect("decode ping");
         assert_eq!(decoded.nonce, "fresh-nonce");
