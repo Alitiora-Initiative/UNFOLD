@@ -92,13 +92,13 @@ def main() -> int:
                 os.chmod(pty_workspace, 0o700)
                 command = [
                     "/bin/sh", "-c",
-                    f"printf '%s' '{marker}' > /workspace/sandbox-host-proof.txt; cat /workspace/sandbox-host-proof.txt",
+                    f"printf '%s' '{marker}' > /workspace/sandbox-host-proof.txt; IFS= read -r observed < /workspace/sandbox-host-proof.txt; [ \"$observed\" = '{marker}' ] && printf '%s' \"$observed\"",
                 ]
             else:
                 escaped_path = str(proof_file).replace("'", "'\\''")
                 command = [
                     "/bin/sh", "-c",
-                    f"printf '%s' '{marker}' > '{escaped_path}'; cat '{escaped_path}'",
+                    f"printf '%s' '{marker}' > '{escaped_path}'; IFS= read -r observed < '{escaped_path}'; [ \"$observed\" = '{marker}' ] && printf '%s' \"$observed\"",
                 ]
 
         daemon_log = root / "daemon.log"
