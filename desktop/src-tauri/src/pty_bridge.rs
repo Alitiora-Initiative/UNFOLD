@@ -31,9 +31,18 @@ const MAX_PENDING_OUTPUT_EVENTS: usize = 32;
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PtyEvent {
-    Output { sequence: u64, bytes: Vec<u8> },
-    Exit { exit_code: u32, success: bool, status: String },
-    Error { message: String },
+    Output {
+        sequence: u64,
+        bytes: Vec<u8>,
+    },
+    Exit {
+        exit_code: u32,
+        success: bool,
+        status: String,
+    },
+    Error {
+        message: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -177,7 +186,12 @@ impl PtySessionManager {
                     .and_then(|value| value.parse::<libc::gid_t>().ok())
                     .unwrap_or(65_534);
                 let path = std::ffi::CString::new(workspace.as_os_str().as_encoded_bytes())
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "terminal workspace path contains NUL"))?;
+                    .map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "terminal workspace path contains NUL",
+                        )
+                    })?;
                 if unsafe { libc::chown(path.as_ptr(), uid, gid) } != 0 {
                     return Err(io::Error::last_os_error());
                 }
@@ -238,16 +252,21 @@ impl PtySessionManager {
         let (ack_tx, ack_rx) = mpsc::channel(MAX_PENDING_OUTPUT_EVENTS);
         let (done_tx, done_rx) = watch::channel(false);
         {
-            let mut sessions = self.sessions.lock()
+            let mut sessions = self
+                .sessions
+                .lock()
                 .map_err(|_| "Native PTY session registry is unavailable.".to_string())?;
             if sessions.len() >= 8 {
                 return Err("UNFOLD allows at most eight concurrent local PTY sessions.".into());
             }
-            sessions.insert(session_id.clone(), PtySessionEntry {
-                command_tx,
-                ack_tx,
-                done_rx,
-            });
+            sessions.insert(
+                session_id.clone(),
+                PtySessionEntry {
+                    command_tx,
+                    ack_tx,
+                    done_rx,
+                },
+            );
         }
 
         let sessions = Arc::clone(&self.sessions);
@@ -271,10 +290,16 @@ impl PtySessionManager {
     pub fn input(&self, session_id: &str, bytes: Vec<u8>) -> Result<(), String> {
         validate_input(&bytes).map_err(|error| error.to_string())?;
         self.with_session(session_id, |entry| {
-            entry.command_tx.try_send(PtyCommand::Input(bytes))
+            entry
+                .command_tx
+                .try_send(PtyCommand::Input(bytes))
                 .map_err(|error| match error {
-                    mpsc::error::TrySendError::Full(_) => "PTY input queue is full; wait for the terminal to catch up.".to_string(),
-                    mpsc::error::TrySendError::Closed(_) => "PTY session is no longer accepting input.".to_string(),
+                    mpsc::error::TrySendError::Full(_) => {
+                        "PTY input queue is full; wait for the terminal to catch up.".to_string()
+                    }
+                    mpsc::error::TrySendError::Closed(_) => {
+                        "PTY session is no longer accepting input.".to_string()
+                    }
                 })
         })
     }
@@ -282,29 +307,45 @@ impl PtySessionManager {
     pub fn resize(&self, session_id: &str, rows: u16, columns: u16) -> Result<(), String> {
         validate_dimensions(rows, columns).map_err(|error| error.to_string())?;
         self.with_session(session_id, |entry| {
-            entry.command_tx.try_send(PtyCommand::Resize { rows, columns })
+            entry
+                .command_tx
+                .try_send(PtyCommand::Resize { rows, columns })
                 .map_err(|error| match error {
-                    mpsc::error::TrySendError::Full(_) => "PTY command queue is full; wait for the terminal to catch up.".to_string(),
-                    mpsc::error::TrySendError::Closed(_) => "PTY session is no longer accepting resize requests.".to_string(),
+                    mpsc::error::TrySendError::Full(_) => {
+                        "PTY command queue is full; wait for the terminal to catch up.".to_string()
+                    }
+                    mpsc::error::TrySendError::Closed(_) => {
+                        "PTY session is no longer accepting resize requests.".to_string()
+                    }
                 })
         })
     }
 
     pub fn acknowledge_output(&self, session_id: &str, sequence: u64) -> Result<(), String> {
         self.with_session(session_id, |entry| {
-            entry.ack_tx.try_send(sequence)
+            entry
+                .ack_tx
+                .try_send(sequence)
                 .map_err(|error| match error {
-                    mpsc::error::TrySendError::Full(_) => "PTY acknowledgement window is full.".to_string(),
-                    mpsc::error::TrySendError::Closed(_) => "PTY session is no longer accepting acknowledgements.".to_string(),
+                    mpsc::error::TrySendError::Full(_) => {
+                        "PTY acknowledgement window is full.".to_string()
+                    }
+                    mpsc::error::TrySendError::Closed(_) => {
+                        "PTY session is no longer accepting acknowledgements.".to_string()
+                    }
                 })
         })
     }
 
     pub async fn close(&self, session_id: &str) -> Result<(), String> {
         let entry = {
-            let sessions = self.sessions.lock()
+            let sessions = self
+                .sessions
+                .lock()
                 .map_err(|_| "Native PTY session registry is unavailable.".to_string())?;
-            sessions.get(session_id).cloned()
+            sessions
+                .get(session_id)
+                .cloned()
                 .ok_or_else(|| "PTY session was not found or is already closed.".to_string())?
         };
         tokio::time::timeout(Duration::from_secs(1), entry.command_tx.send(PtyCommand::Close))
@@ -314,15 +355,17 @@ impl PtySessionManager {
         let mut done = entry.done_rx;
         tokio::time::timeout(Duration::from_secs(6), async {
             if !*done.borrow() {
-                done.changed().await
+                done.changed()
+                    .await
                     .map_err(|_| "PTY session ended without a completion signal.".to_string())?;
             }
             if !*done.borrow() {
                 return Err("PTY session did not report completion.".to_string());
             }
             Ok(())
-        }).await
-            .map_err(|_| "PTY session did not close within six seconds.".to_string())??;
+        })
+        .await
+        .map_err(|_| "PTY session did not close within six seconds.".to_string())??;
         Ok(())
     }
 
@@ -339,9 +382,12 @@ impl PtySessionManager {
         session_id: &str,
         action: impl FnOnce(&PtySessionEntry) -> Result<T, String>,
     ) -> Result<T, String> {
-        let sessions = self.sessions.lock()
+        let sessions = self
+            .sessions
+            .lock()
             .map_err(|_| "Native PTY session registry is unavailable.".to_string())?;
-        let entry = sessions.get(session_id)
+        let entry = sessions
+            .get(session_id)
             .ok_or_else(|| "PTY session was not found or is already closed.".to_string())?;
         action(entry)
     }
@@ -375,11 +421,13 @@ where
             let (message_type, payload) = read_frame(&mut reader).await?;
             if message_type == IPC_PTY_EXIT {
                 let exit: PtyExit = decode_message(&payload)?;
-                on_event.send(PtyEvent::Exit {
-                    exit_code: exit.exit_code,
-                    success: exit.success,
-                    status: exit.status,
-                }).map_err(|error| io::Error::other(error.to_string()))?;
+                on_event
+                    .send(PtyEvent::Exit {
+                        exit_code: exit.exit_code,
+                        success: exit.success,
+                        status: exit.status,
+                    })
+                    .map_err(|error| io::Error::other(error.to_string()))?;
                 return Ok(());
             }
             if message_type == IPC_PTY_OUTPUT {
@@ -394,7 +442,10 @@ where
             }
             if message_type == IPC_ERROR {
                 let error: WireError = decode_message(&payload)?;
-                return Err(io::Error::other(format!("{}: {}", error.code, error.message)));
+                return Err(io::Error::other(format!(
+                    "{}: {}",
+                    error.code, error.message
+                )));
             }
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -477,12 +528,17 @@ fn validate_ack(payload: &[u8]) -> io::Result<()> {
 fn forward_output(on_event: &Channel<PtyEvent>, payload: &[u8], sequence: u64) -> io::Result<()> {
     let output: PtyOutput = decode_message(payload)?;
     if output.bytes.len() > 16 * 1024 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "PTY output frame exceeded 16 KiB"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "PTY output frame exceeded 16 KiB",
+        ));
     }
-    on_event.send(PtyEvent::Output {
-        sequence,
-        bytes: output.bytes,
-    }).map_err(|error| io::Error::other(error.to_string()))
+    on_event
+        .send(PtyEvent::Output {
+            sequence,
+            bytes: output.bytes,
+        })
+        .map_err(|error| io::Error::other(error.to_string()))
 }
 
 async fn connect_endpoint(endpoint: &CoreEndpoint) -> io::Result<BoxedStream> {
@@ -497,14 +553,19 @@ async fn connect_endpoint(endpoint: &CoreEndpoint) -> io::Result<BoxedStream> {
             for _ in 0..60 {
                 match tokio::net::windows::named_pipe::ClientOptions::new().open(name) {
                     Ok(stream) => return Ok(Box::new(stream)),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound
-                        || error.raw_os_error() == Some(231) => {
+                    Err(error)
+                        if error.kind() == io::ErrorKind::NotFound
+                            || error.raw_os_error() == Some(231) =>
+                    {
                         tokio::time::sleep(Duration::from_millis(50)).await;
                     }
                     Err(error) => return Err(error),
                 }
             }
-            Err(io::Error::new(io::ErrorKind::TimedOut, "timed out waiting for the native daemon named pipe"))
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out waiting for the native daemon named pipe",
+            ))
         }
     }
 }
@@ -519,7 +580,10 @@ async fn write_frame<W: AsyncWrite + Unpin>(
     payload: &[u8],
 ) -> io::Result<()> {
     if payload.len() > IPC_MAX_PAYLOAD {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "PTY IPC payload exceeded 16 MiB"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "PTY IPC payload exceeded 16 MiB",
+        ));
     }
     let frame = encode_frame(message_type, payload)?;
     writer.write_all(&frame).await?;
@@ -532,31 +596,59 @@ async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<(u16, Ve
     if u32::from_be_bytes(header[0..4].try_into().expect("fixed header")) != IPC_MAGIC
         || header[4] != IPC_VERSION
     {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid native PTY IPC header"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid native PTY IPC header",
+        ));
     }
     let message_type = u16::from_be_bytes([header[5], header[6]]);
-    if !matches!(message_type, IPC_PTY_OPEN | IPC_PTY_INPUT | IPC_PTY_RESIZE | IPC_PTY_CLOSE | IPC_PTY_OUTPUT | IPC_PTY_EXIT | IPC_ERROR) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unregistered native PTY IPC message"));
+    if !matches!(
+        message_type,
+        IPC_PTY_OPEN
+            | IPC_PTY_INPUT
+            | IPC_PTY_RESIZE
+            | IPC_PTY_CLOSE
+            | IPC_PTY_OUTPUT
+            | IPC_PTY_EXIT
+            | IPC_ERROR
+    ) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unregistered native PTY IPC message",
+        ));
     }
     let payload_len = u32::from_be_bytes(header[7..11].try_into().expect("fixed header")) as usize;
     if payload_len > IPC_MAX_PAYLOAD {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "native PTY IPC payload exceeded 16 MiB"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "native PTY IPC payload exceeded 16 MiB",
+        ));
     }
     let expected_crc = u32::from_be_bytes(header[11..15].try_into().expect("fixed header"));
     let mut payload = vec![0u8; payload_len];
     reader.read_exact(&mut payload).await?;
     if crc32_ieee(&payload) != expected_crc {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "native PTY IPC CRC-32 mismatch"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "native PTY IPC CRC-32 mismatch",
+        ));
     }
     Ok((message_type, payload))
 }
 
 fn encode_frame(message_type: u16, payload: &[u8]) -> io::Result<Vec<u8>> {
     if payload.len() > IPC_MAX_PAYLOAD {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "native PTY IPC payload exceeded 16 MiB"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native PTY IPC payload exceeded 16 MiB",
+        ));
     }
-    let payload_len = u32::try_from(payload.len())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "native PTY IPC length overflow"))?;
+    let payload_len = u32::try_from(payload.len()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native PTY IPC length overflow",
+        )
+    })?;
     let mut frame = Vec::with_capacity(IPC_HEADER_LEN + payload.len());
     frame.extend_from_slice(&IPC_MAGIC.to_be_bytes());
     frame.push(IPC_VERSION);
@@ -586,8 +678,7 @@ fn crc32_ieee(bytes: &[u8]) -> u32 {
 
 fn random_session_id() -> io::Result<String> {
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes)
-        .map_err(|error| io::Error::other(error.to_string()))?;
+    getrandom::getrandom(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
@@ -681,10 +772,14 @@ mod tests {
     fn frame_codec_round_trips_typed_pty_messages_and_checks_crc() {
         let payload = rmp_serde::to_vec_named(&PtyInputRequest {
             bytes: vec![0x03, b'\n'],
-        }).expect("MessagePack PTY input");
+        })
+        .expect("MessagePack PTY input");
         let frame = encode_frame(IPC_PTY_INPUT, &payload).expect("encoded PTY frame");
         let header = &frame[..IPC_HEADER_LEN];
-        assert_eq!(u32::from_be_bytes(header[0..4].try_into().expect("magic")), IPC_MAGIC);
+        assert_eq!(
+            u32::from_be_bytes(header[0..4].try_into().expect("magic")),
+            IPC_MAGIC
+        );
         assert_eq!(u16::from_be_bytes([header[5], header[6]]), IPC_PTY_INPUT);
         assert_eq!(
             u32::from_be_bytes(header[11..15].try_into().expect("checksum")),
