@@ -797,7 +797,10 @@ mod tests {
 
     #[test]
     fn managed_directory_guard_rejects_regular_files() {
-        let base = std::env::temp_dir().join(format!("unfold-pty-dir-{}", random_session_id().unwrap()));
+        let base = std::env::temp_dir().join(format!(
+            "unfold-pty-dir-{}",
+            random_session_id().unwrap()
+        ));
         std::fs::create_dir_all(&base).expect("temporary parent");
         let file = base.join("not-a-directory");
         std::fs::write(&file, b"x").expect("temporary file");
@@ -809,7 +812,10 @@ mod tests {
     #[test]
     fn managed_directory_guard_rejects_symlinked_app_data_leaf() {
         use std::os::unix::fs::symlink;
-        let base = std::env::temp_dir().join(format!("unfold-pty-symlink-{}", random_session_id().unwrap()));
+        let base = std::env::temp_dir().join(format!(
+            "unfold-pty-symlink-{}",
+            random_session_id().unwrap()
+        ));
         std::fs::create_dir_all(&base).expect("temporary parent");
         let real = base.join("real");
         let link = base.join("linked");
