@@ -27,6 +27,11 @@ def windows_probe_command_text(marker: str) -> str:
     return f"cd & echo {marker} > sandbox-host-proof.txt & type sandbox-host-proof.txt"
 
 
+def marker_file_matches(content: str, marker: str) -> bool:
+    """Accept the single line terminator emitted by cmd.exe echo."""
+    return content.removesuffix("\n") == marker
+
+
 def require_file(path: Path, label: str) -> Path:
     resolved = path.expanduser().resolve()
     if not resolved.is_file():
@@ -155,8 +160,14 @@ def main() -> int:
                             "Windows AppContainer started in an unexpected working directory: "
                             f"expected {expected_cwd}, observed {observed_cwd}"
                         )
-                if not proof_file.is_file() or proof_file.read_text(encoding="utf-8") != marker:
+                if not proof_file.is_file():
                     raise SystemExit("Sandbox did not create the expected file in its assigned workspace.")
+                observed_marker = proof_file.read_text(encoding="utf-8")
+                if not marker_file_matches(observed_marker, marker):
+                    raise SystemExit(
+                        "Sandbox workspace marker did not match: "
+                        f"expected {marker!r}, observed {observed_marker!r}"
+                    )
                 print(f"PASS: {system} native sandbox executed, returned output and wrote the test workspace.")
                 pty_command = [str(pty_smoke), str(sandbox_exec), str(pty_workspace)]
                 run_command(pty_command, env, timeout=90)

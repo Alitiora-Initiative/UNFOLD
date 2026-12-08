@@ -24,3 +24,21 @@ def test_windows_probe_uses_relative_workspace_file_and_reports_cwd() -> None:
     command = windows_probe_command_text("UNFOLD_TEST_MARKER")
     assert command == "cd & echo UNFOLD_TEST_MARKER > sandbox-host-proof.txt & type sandbox-host-proof.txt"
     assert ":\\" not in command
+
+def test_marker_file_matches_without_line_ending() -> None:
+    from scripts.sandbox_host_smoke import marker_file_matches
+
+    assert marker_file_matches("UNFOLD_MARKER", "UNFOLD_MARKER")
+
+
+def test_marker_file_matches_cmd_echo_line_ending() -> None:
+    from scripts.sandbox_host_smoke import marker_file_matches
+
+    assert marker_file_matches("UNFOLD_MARKER\\n", "UNFOLD_MARKER")
+
+
+def test_marker_file_rejects_extra_content_or_multiple_lines() -> None:
+    from scripts.sandbox_host_smoke import marker_file_matches
+
+    assert not marker_file_matches("UNFOLD_MARKER\\nextra", "UNFOLD_MARKER")
+    assert not marker_file_matches("UNFOLD_MARKER\\n\\n", "UNFOLD_MARKER")
