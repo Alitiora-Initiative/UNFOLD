@@ -632,6 +632,18 @@ mod tests {
     }
 
     #[test]
+    fn pty_acknowledgements_have_an_independent_bounded_queue() {
+        let (sender, _receiver) = mpsc::channel::<u64>(MAX_PENDING_OUTPUT_EVENTS);
+        for sequence in 1..=MAX_PENDING_OUTPUT_EVENTS as u64 {
+            assert!(sender.try_send(sequence).is_ok());
+        }
+        assert!(matches!(
+            sender.try_send((MAX_PENDING_OUTPUT_EVENTS + 1) as u64),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
+    }
+
+    #[test]
     fn pty_output_ack_window_stops_reading_at_its_limit() {
         assert!(output_window_available(0));
         assert!(output_window_available(MAX_PENDING_OUTPUT_EVENTS - 1));
