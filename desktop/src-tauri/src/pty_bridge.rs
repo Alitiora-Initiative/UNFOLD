@@ -135,6 +135,25 @@ impl PtySessionManager {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&workspace, std::fs::Permissions::from_mode(0o700))?;
         }
+        #[cfg(target_os = "linux")]
+        {
+            let effective_uid = unsafe { libc::geteuid() };
+            if effective_uid == 0 {
+                let uid = std::env::var("UNFOLD_SANDBOX_UID")
+                    .ok()
+                    .and_then(|value| value.parse::<libc::uid_t>().ok())
+                    .unwrap_or(65_534);
+                let gid = std::env::var("UNFOLD_SANDBOX_GID")
+                    .ok()
+                    .and_then(|value| value.parse::<libc::gid_t>().ok())
+                    .unwrap_or(65_534);
+                let path = std::ffi::CString::new(workspace.as_os_str().as_encoded_bytes())
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "terminal workspace path contains NUL"))?;
+                if unsafe { libc::chown(path.as_ptr(), uid, gid) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+        }
         let workspace = std::fs::canonicalize(workspace)?;
         Ok(Self {
             endpoint,
