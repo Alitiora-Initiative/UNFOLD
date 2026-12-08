@@ -15,6 +15,7 @@
 
   let sessionId = null;
   let streamChannel = null;
+  let pendingOutputAcks = [];
   let decoder = new TextDecoder("utf-8");
   let resizeObserver = null;
   let resizeQueued = false;
@@ -35,6 +36,17 @@
       output.textContent = output.textContent.slice(-MAX_OUTPUT_CHARS);
     }
     output.scrollTop = output.scrollHeight;
+  }
+
+  function acknowledgeOutput(sequence) {
+    if (!Number.isSafeInteger(sequence) || sequence < 1) return;
+    if (!sessionId) {
+      pendingOutputAcks.push(sequence);
+      return;
+    }
+    void tauriCore().invoke("pty_ack_output", { sessionId, sequence }).catch(() => {
+      // The session may close between output delivery and its acknowledgement.
+    });
   }
 
   function setConnected(connected) {
@@ -83,6 +95,7 @@
         if (event.kind === "output") {
           const bytes = new Uint8Array(event.bytes || []);
           appendOutput(decoder.decode(bytes, { stream: true }));
+          acknowledgeOutput(event.sequence);
         } else if (event.kind === "exit") {
           appendOutput("\n[PTY exited: " + (event.status || (event.success ? "success" : "failed")) + "]\n");
           sessionId = null;
@@ -102,6 +115,9 @@
         columns: 100,
         onEvent: streamChannel
       });
+      const acknowledgements = pendingOutputAcks;
+      pendingOutputAcks = [];
+      acknowledgements.forEach(acknowledgeOutput);
       setConnected(true);
       setStatus("PTY SESSION ACTIVE", "live");
       appendOutput("[Connected. Commands run inside the managed sandbox workspace.]\n");
@@ -139,6 +155,7 @@
     } finally {
       sessionId = null;
       streamChannel = null;
+      pendingOutputAcks = [];
       setConnected(false);
       setStatus("NOT CONNECTED", "");
     }
