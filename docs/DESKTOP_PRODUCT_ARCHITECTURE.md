@@ -38,16 +38,36 @@ match tested artifacts, not merely Rust cross-compilation.
 
 ## Desktop lifecycle
 
-- Native host locates its packaged local service executable.
-- It allocates an ephemeral loopback port and starts one child process with a
-  minimal environment and the user's private application-data directory.
-- The service binds only to 127.0.0.1. The host waits for readiness before
-  creating the main webview.
-- The child process is terminated when the desktop host exits.
-- The desktop UI talks to the same-origin local API. No public listener exists.
+- The Tauri host locates the bundled Python/FastAPI service, Rust core daemon
+  and sandbox launcher. The binaries must match the host OS and architecture.
+- It allocates an ephemeral loopback port for the Python service, starts it with
+  the user's application-data directory and a per-launch local API credential,
+  and waits for the readiness route before creating the main webview.
+- The host separately creates a per-launch local IPC endpoint for the Rust
+  daemon. Unix uses a private runtime directory and owner-only socket; Windows
+  uses a unique local named pipe that rejects remote clients.
+- The daemon stores immutable snapshots in its own SQLite database under the
+  application-data directory. The host waits for a version-1 Ping with a
+  matching random nonce before it considers daemon IPC ready.
+- A Tauri diagnostic command reports IPC readiness only. It does not claim
+  that the OS sandbox can run on the current machine or that a terminal UI is
+  present.
+- On normal exit, the host requests an acknowledged daemon shutdown, waits for
+  a bounded period and terminates the daemon if it does not exit. Tracked
+  isolated executions receive cancellation and the daemon waits briefly for
+  them to settle before exiting.
+- The Python service is also terminated on desktop exit. The desktop UI uses
+  the same-origin local API; neither local service is exposed as a public
+  network listener.
 - Hosted inference, sign-in, cloud persistence and remote agent links remain
   optional; local workspace operations should work without them wherever the
   feature does not require a remote model/provider.
+
+The current desktop lifecycle integration does not yet expose a native PTY
+terminal or route desktop Build & Verify jobs through the daemon. The existing
+web worker remains Docker-first. Linux core-daemon execution still requires
+dedicated cgroup-v2 delegation and provisioned runner rootfs profiles; macOS
+and Windows require real-host sandbox tests.
 
 ## Installer and release gates
 
@@ -64,11 +84,14 @@ match tested artifacts, not merely Rust cross-compilation.
 
 ## Current implementation boundary
 
-Phase 5 introduces the Tauri host, packaged Python service entrypoint and
-PyInstaller specification. This is a desktop foundation, not a completed
-installer release. Native packaging, sidecar resource resolution, process
-shutdown, local data-path integration and clean-machine smoke tests remain
-acceptance gates. Green web/backend CI does not prove these desktop gates.
+The Tauri host now supervises both the packaged Python service and the Rust
+core daemon, including local IPC health verification and bounded shutdown.
+The desktop still lacks a visible native PTY terminal and a desktop Build &
+Verify bridge to the daemon. Native packaging and clean-machine install/
+upgrade/uninstall testing remain release gates. Cross-platform compilation
+does not prove sandbox behavior on actual Windows or macOS hosts; dedicated
+Linux sandbox execution also needs a configured cgroup-v2 subtree and runner
+rootfs provisioning. Green CI does not certify these host-level gates.
 
 
 ## Phase 6 — local API trust boundary
