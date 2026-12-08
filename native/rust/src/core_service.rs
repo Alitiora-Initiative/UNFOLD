@@ -504,3 +504,52 @@ pub async fn run_daemon() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn shutdown_request_is_acknowledged_before_the_daemon_signal() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "unfold-core-shutdown-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("test data directory");
+        let database = directory.join("snapshots.sqlite3");
+        let (shutdown, mut shutdown_rx) = watch::channel(false);
+        let state = Arc::new(CoreState {
+            runner: SandboxRunner::new(SandboxPolicy::default()),
+            snapshots: Arc::new(SnapshotStore::open(&database).expect("snapshot store")),
+            sandbox_launcher: std::env::current_exe().expect("test executable"),
+            active_executions: Arc::new(Mutex::new(HashMap::new())),
+            shutdown,
+        });
+
+        let (mut client, server) = tokio::io::duplex(2048);
+        let server_task = tokio::spawn(handle_connection(server, Arc::clone(&state)));
+        let request = encode_message(
+            MessageType::Shutdown,
+            &HashMap::<String, String>::new(),
+        ).expect("shutdown frame");
+        write_frame(&mut client, &request).await.expect("write shutdown frame");
+        let response = read_frame(&mut client).await.expect("shutdown acknowledgement");
+
+        assert_eq!(response.msg_type, MessageType::Shutdown);
+        assert!(matches!(
+            decode_message::<CoreResponse>(&response).expect("decode acknowledgement"),
+            CoreResponse::Acknowledged
+        ));
+        shutdown_rx.changed().await.expect("shutdown signal");
+        assert!(*shutdown_rx.borrow());
+
+        server_task.await.expect("connection task").expect("connection result");
+        drop(state);
+        std::fs::remove_dir_all(directory).expect("remove test data");
+    }
+}
