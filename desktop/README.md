@@ -8,7 +8,7 @@ through local IPC.
 ## Desktop capabilities and current scope
 
 - Native desktop host source for Windows, macOS and Linux.
-- Local API binds only to 127.0.0.1 on an ephemeral port.
+- Local API binds only to 127.0.0.1 on the pinned desktop port 43829; a fresh HMAC challenge-response verifies that the expected sidecar owns the port before its webview is opened.
 - The host allocates a per-user application-data directory for the Python engine and native snapshot database.
 - The Python service is ready-checked over loopback before the webview opens.
 - The Rust core daemon is ready-checked over versioned local IPC before the Python/UI setup completes.
