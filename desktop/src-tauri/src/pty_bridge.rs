@@ -286,7 +286,7 @@ impl PtySessionManager {
             .map_err(|_| "PTY command queue did not accept the close request.".to_string())?
             .map_err(|_| "PTY session has already disconnected.".to_string())?;
         let mut done = entry.done_rx;
-        tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::time::timeout(Duration::from_secs(6), async {
             if !*done.borrow() {
                 done.changed().await
                     .map_err(|_| "PTY session ended without a completion signal.".to_string())?;
@@ -296,7 +296,7 @@ impl PtySessionManager {
             }
             Ok(())
         }).await
-            .map_err(|_| "PTY session did not close within four seconds.".to_string())??;
+            .map_err(|_| "PTY session did not close within six seconds.".to_string())??;
         Ok(())
     }
 
