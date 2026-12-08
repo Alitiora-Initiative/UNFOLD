@@ -308,146 +308,165 @@ fn finish_result(
 }
 
 #[cfg(target_os = "linux")]
+const LINUX_CHILD_CONFIG_FD_ENV: &str = "UNFOLD_INTERNAL_CONFIG_FD";
+#[cfg(target_os = "linux")]
+const LINUX_CHILD_MAX_CONFIG_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const LINUX_CHILD_ARGUMENT: &str = "--unfold-internal-linux-child";
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize, Deserialize)]
+struct LinuxSandboxChildConfig {
+    request: SandboxExecRequest,
+    rootfs: PathBuf,
+    sandbox_uid: u32,
+    sandbox_gid: u32,
+    attach_terminal: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn linux_sandbox_helper_path() -> io::Result<PathBuf> {
+    let current = std::env::current_exe()?;
+    let directory = current.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::NotFound, "current executable has no parent directory")
+    })?;
+    let name = if cfg!(windows) { "unfold-sandbox-exec.exe" } else { "unfold-sandbox-exec" };
+    let candidate = if current.file_name().is_some_and(|value| value == name) {
+        current
+    } else {
+        directory.join(name)
+    };
+    if !candidate.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("trusted Linux sandbox helper is missing beside the native host: {}", candidate.display()),
+        ));
+    }
+    Ok(candidate)
+}
+
+#[cfg(target_os = "linux")]
+fn create_inheritable_config_pipe() -> io::Result<(libc::c_int, libc::c_int)> {
+    // pipe(2) intentionally leaves the read descriptor inheritable. The
+    // helper's pre_exec hook marks every other non-stdio descriptor CLOEXEC.
+    let mut descriptors = [-1; 2];
+    if unsafe { libc::pipe(descriptors.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((descriptors[0], descriptors[1]))
+}
+
+#[cfg(target_os = "linux")]
+fn close_fd(fd: libc::c_int) {
+    if fd >= 0 {
+        unsafe { libc::close(fd); }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn terminate_unreleased_helper(child: &mut std::process::Child, cgroup: Option<&Cgroup>) {
+    if let Some(group) = cgroup {
+        group.kill_all();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(target_os = "linux")]
 fn run_linux(
     policy: &SandboxPolicy,
     request: SandboxExecRequest,
     output_mode: OutputMode,
     cancellation: Arc<AtomicBool>,
 ) -> io::Result<SandboxExecResult> {
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::os::unix::process::CommandExt;
     let start = Instant::now();
     let configured_rootfs = request.runner_profile.as_deref()
         .and_then(|profile| policy.rootfs_profiles.get(profile))
         .or(policy.rootfs.as_ref());
     let rootfs = match (configured_rootfs, policy.require_rootfs) {
-        (Some(path), _) => Some(validate_rootfs(path, &request.workspace, &request.executable).map_err(|error| sandbox_stage_error("validate registered runner rootfs", error))?),
+        (Some(path), _) => Some(validate_rootfs(path, &request.workspace, &request.executable)
+            .map_err(|error| sandbox_stage_error("validate registered runner rootfs", error))?),
         (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a registered UNFOLD runner rootfs must be configured for filesystem-isolated Linux execution")),
-        (None, false) => None,
+        (None, false) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Linux sandbox execution requires an isolated runner rootfs; host execution is not permitted")),
     };
+    let rootfs = rootfs.expect("rootfs is required by the fail-closed Linux policy");
     let cgroup = match (&policy.cgroup_root, policy.require_cgroup_v2) {
-        (Some(root), _) => Some(Cgroup::create(root, &request.limits).map_err(|error| sandbox_stage_error("create and configure cgroup-v2 job", error))?),
+        (Some(root), _) => Some(Cgroup::create(root, &request.limits)
+            .map_err(|error| sandbox_stage_error("create and configure cgroup-v2 job", error))?),
         (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cgroup v2 is required but no delegated cgroup root is configured")),
-        (None, false) => None,
+        (None, false) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Linux sandbox execution requires cgroup v2; host execution is not permitted")),
     };
-    let (release_read, release_write) = create_release_pipe().map_err(|error| sandbox_stage_error("create sandbox release pipe", error))?;
-    let (diagnostic_read, diagnostic_write) = create_release_pipe()
-        .map_err(|error| sandbox_stage_error("create sandbox diagnostic pipe", error))?;
-    let mut command = base_command(&request);
-    match output_mode {
-        OutputMode::Capture => { command.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null()); }
-        OutputMode::Inherit => { command.stdout(Stdio::inherit()).stderr(Stdio::inherit()).stdin(Stdio::inherit()); }
+    let helper = linux_sandbox_helper_path()
+        .map_err(|error| sandbox_stage_error("locate trusted sandbox child helper", error))?;
+    let payload = rmp_serde::to_vec_named(&LinuxSandboxChildConfig {
+        request,
+        rootfs,
+        sandbox_uid: policy.sandbox_uid,
+        sandbox_gid: policy.sandbox_gid,
+        attach_terminal: matches!(&output_mode, &OutputMode::Inherit),
+    }).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("serialize trusted sandbox launch configuration: {error}")))?;
+    if payload.is_empty() || payload.len() > LINUX_CHILD_MAX_CONFIG_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "trusted sandbox launch configuration exceeds its 2 MiB bound"));
     }
-    let limits = request.limits.clone();
-    let sandbox_uid = policy.sandbox_uid;
-    let sandbox_gid = policy.sandbox_gid;
-    let attach_terminal = matches!(&output_mode, &OutputMode::Inherit);
-    let rootfs_for_child = rootfs.clone();
-    let workspace_for_child = fs::canonicalize(&request.workspace).map_err(|error| sandbox_stage_error("canonicalize sandbox workspace", error))?;
+
+    let (config_read, config_write) = create_inheritable_config_pipe()
+        .map_err(|error| sandbox_stage_error("create sandbox configuration pipe", error))?;
+    let mut command = Command::new(helper);
+    command.arg(LINUX_CHILD_ARGUMENT)
+        .env_clear()
+        .env(LINUX_CHILD_CONFIG_FD_ENV, config_read.to_string())
+        .stdin(match output_mode { OutputMode::Capture => Stdio::null(), OutputMode::Inherit => Stdio::inherit() })
+        .stdout(match output_mode { OutputMode::Capture => Stdio::piped(), OutputMode::Inherit => Stdio::inherit() })
+        .stderr(match output_mode { OutputMode::Capture => Stdio::piped(), OutputMode::Inherit => Stdio::inherit() });
+
+    // The helper's pre_exec does not perform sandbox setup or wait for a
+    // release signal. It only keeps the private config read FD open and marks
+    // every other inherited descriptor close-on-exec. Once exec succeeds,
+    // the helper blocks reading the config pipe until this parent has placed
+    // it in the cgroup. This avoids deadlocking Command::spawn on a barrier
+    // inside pre_exec and ensures untrusted code never runs before cgroup
+    // attachment.
     unsafe {
         command.pre_exec(move || {
-            let setup_result = (|| -> io::Result<()> {
-            libc::close(release_write);
-            mark_inherited_fds_close_on_exec(release_read).map_err(|error| sandbox_stage_error("mark inherited descriptors close-on-exec", error))?;
-            create_process_session().map_err(|error| sandbox_stage_error("create sandbox session", error))?;
-            if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
-                return Err(sandbox_stage_error("claim inherited PTY as controlling terminal", io::Error::last_os_error()));
-            }
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 { return Err(sandbox_stage_error("set parent-death signal", io::Error::last_os_error())); }
-            let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
-            if libc::unshare(namespaces) != 0 { return Err(sandbox_stage_error("create Linux namespaces", io::Error::last_os_error())); }
-            if libc::mount(
-                std::ptr::null(),
-                b"/\0".as_ptr() as *const libc::c_char,
-                std::ptr::null(),
-                (libc::MS_REC | libc::MS_PRIVATE) as libc::c_ulong,
-                std::ptr::null(),
-            ) != 0 { return Err(sandbox_stage_error("make sandbox mount propagation private", io::Error::last_os_error())); }
-            let rootfs_path = rootfs_for_child.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "filesystem-isolation rootfs is missing"))?;
-            setup_linux_rootfs(rootfs_path, &workspace_for_child, sandbox_uid, sandbox_gid, attach_terminal).map_err(|error| sandbox_stage_error("prepare isolated runner rootfs", error))?;
-            if set_linux_limits(&limits) != 0 { return Err(sandbox_stage_error("apply Linux resource limits", io::Error::last_os_error())); }
-            set_linux_identity(sandbox_uid, sandbox_gid).map_err(|error| sandbox_stage_error("drop sandbox UID/GID", error))?;
-            if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 { return Err(sandbox_stage_error("disable sandbox process dumpability", io::Error::last_os_error())); }
-            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 { return Err(sandbox_stage_error("set no-new-privileges", io::Error::last_os_error())); }
-            if install_network_seccomp() != 0 { return Err(sandbox_stage_error("install network seccomp policy", io::Error::last_os_error())); }
-            let mut release = 0u8;
-            let read_count = libc::read(release_read, &mut release as *mut u8 as *mut libc::c_void, 1);
-            libc::close(release_read);
-            if read_count != 1 || release != 1 {
-                let error = if read_count < 0 {
-                    io::Error::last_os_error()
-                } else {
-                    io::Error::new(io::ErrorKind::PermissionDenied, "sandbox parent did not authorize process release")
-                };
-                return Err(sandbox_stage_error("wait for parent-authorized sandbox release", error));
-            }
-            Ok(())
-            })();
-            if let Err(error) = setup_result {
-                // std::process::Command reports only errno from pre_exec over its
-                // private exec-error pipe. Preserve the actual setup stage through
-                // a separate CLOEXEC diagnostic pipe so the daemon can report it.
-                let message = error.to_string();
-                let _ = libc::write(
-                    diagnostic_write,
-                    message.as_ptr() as *const libc::c_void,
-                    message.len(),
-                );
-                return Err(error);
-            }
-            Ok(())
+            libc::close(config_write);
+            mark_inherited_fds_close_on_exec(config_read)
+                .map_err(|error| sandbox_stage_error("secure inherited sandbox helper descriptors", error))
         });
     }
+
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            unsafe {
-                libc::close(release_read);
-                libc::close(release_write);
-                libc::close(diagnostic_write);
-            }
-            let mut diagnostic = [0u8; 512];
-            let diagnostic_length = unsafe {
-                libc::read(
-                    diagnostic_read,
-                    diagnostic.as_mut_ptr() as *mut libc::c_void,
-                    diagnostic.len(),
-                )
-            };
-            unsafe { libc::close(diagnostic_read); }
-            drop(cgroup);
-            let stage = if diagnostic_length > 0 {
-                String::from_utf8_lossy(&diagnostic[..diagnostic_length as usize]).into_owned()
-            } else {
-                "pre-exec stage unavailable (failure may have occurred before pre_exec)".to_owned()
-            };
-            return Err(io::Error::new(
-                error.kind(),
-                format!("sandbox child setup failed at {stage}: {error}"),
-            ));
+            close_fd(config_read);
+            close_fd(config_write);
+            return Err(sandbox_stage_error("spawn trusted sandbox child helper", error));
         }
     };
-    unsafe {
-        libc::close(release_read);
-        libc::close(diagnostic_read);
-        libc::close(diagnostic_write);
-    }
+    close_fd(config_read);
+
     if let Some(group) = &cgroup {
-        if let Err(error) = group.attach(child.id()).map_err(|error| sandbox_stage_error("attach sandbox process to cgroup-v2 job", error)) {
-            unsafe { libc::close(release_write); }
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(error);
+        if let Err(error) = group.attach(child.id()) {
+            close_fd(config_write);
+            terminate_unreleased_helper(&mut child, cgroup.as_ref());
+            return Err(sandbox_stage_error("attach blocked sandbox helper to cgroup-v2 job", error));
         }
     }
-    let release_byte = [1u8];
-    let written = unsafe { libc::write(release_write, release_byte.as_ptr() as *const libc::c_void, 1) };
-    unsafe { libc::close(release_write); }
-    if written != 1 {
-        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(sandbox_stage_error("release sandbox process after cgroup attachment", io::Error::new(io::ErrorKind::BrokenPipe, "failed to write release byte")));
+
+    // The helper is already exec'd and blocked on this pipe. Only now that its
+    // PID belongs to the job cgroup do we deliver the untrusted launch request.
+    let write_result = (|| -> io::Result<()> {
+        use std::{io::Write, os::fd::FromRawFd};
+        let mut writer = unsafe { std::fs::File::from_raw_fd(config_write) };
+        writer.write_all(&payload)
+            .map_err(|error| sandbox_stage_error("send sandbox configuration to cgroup-attached helper", error))?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        // File::from_raw_fd owns and closes config_write on both success and
+        // failure, so the helper observes EOF before it is terminated.
+        terminate_unreleased_helper(&mut child, cgroup.as_ref());
+        return Err(error);
     }
 
     if matches!(output_mode, OutputMode::Inherit) {
@@ -481,16 +500,103 @@ fn run_linux(
         request.limits.timeout_ms,
     ).map_err(|error| sandbox_stage_error("wait for captured sandbox child", error))?;
     if let Some(group) = &cgroup { group.kill_all(); }
-    let (stdout_bytes, stdout_truncated) = join_reader(out_reader).map_err(|error| sandbox_stage_error("collect sandbox stdout", error))?;
-    let (stderr_bytes, stderr_truncated) = join_reader(err_reader).map_err(|error| sandbox_stage_error("collect sandbox stderr", error))?;
+    let (stdout_bytes, stdout_truncated) = join_reader(out_reader)
+        .map_err(|error| sandbox_stage_error("collect sandbox stdout", error))?;
+    let (stderr_bytes, stderr_truncated) = join_reader(err_reader)
+        .map_err(|error| sandbox_stage_error("collect sandbox stderr", error))?;
     drop(cgroup);
     Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, stdout_truncated || stderr_truncated))
 }
 
+#[cfg(target_os = "linux")]
+pub fn linux_sandbox_child_entrypoint() -> ! {
+    let result = (|| -> io::Result<()> {
+        use std::os::fd::FromRawFd;
+        let raw_fd = std::env::var(LINUX_CHILD_CONFIG_FD_ENV)
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "sandbox child config descriptor is missing"))?
+            .parse::<libc::c_int>()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "sandbox child config descriptor is invalid"))?;
+        if raw_fd < 3 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox child config descriptor must be >= 3"));
+        }
+        let mut reader = unsafe { std::fs::File::from_raw_fd(raw_fd) };
+        let mut payload = Vec::new();
+        reader.take((LINUX_CHILD_MAX_CONFIG_BYTES + 1) as u64).read_to_end(&mut payload)?;
+        if payload.is_empty() || payload.len() > LINUX_CHILD_MAX_CONFIG_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "sandbox child configuration is empty or exceeds 2 MiB"));
+        }
+        let config: LinuxSandboxChildConfig = rmp_serde::from_slice(&payload)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("decode sandbox child configuration: {error}")))?;
+        execute_linux_sandbox_child(config)
+    })();
+    match result {
+        Ok(()) => std::process::exit(125),
+        Err(error) => {
+            eprintln!("unfold-sandbox-exec: sandbox child setup refused execution: {error}");
+            std::process::exit(125);
+        }
+    }
+}
 
+#[cfg(target_os = "linux")]
+fn execute_linux_sandbox_child(config: LinuxSandboxChildConfig) -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let request = config.request;
+    let workspace = fs::canonicalize(&request.workspace)
+        .map_err(|error| sandbox_stage_error("canonicalize sandbox workspace in child", error))?;
+    unsafe {
+        create_process_session().map_err(|error| sandbox_stage_error("create sandbox session", error))?;
+        if config.attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
+            return Err(sandbox_stage_error("claim inherited PTY as controlling terminal", io::Error::last_os_error()));
+        }
+        if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+            return Err(sandbox_stage_error("set parent-death signal", io::Error::last_os_error()));
+        }
+        let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
+        if libc::unshare(namespaces) != 0 {
+            return Err(sandbox_stage_error("create Linux namespaces", io::Error::last_os_error()));
+        }
+        if libc::mount(std::ptr::null(), b"/\0".as_ptr() as *const libc::c_char, std::ptr::null(),
+            (libc::MS_REC | libc::MS_PRIVATE) as libc::c_ulong, std::ptr::null()) != 0 {
+            return Err(sandbox_stage_error("make sandbox mount propagation private", io::Error::last_os_error()));
+        }
+    }
+    setup_linux_rootfs(&config.rootfs, &workspace, config.sandbox_uid, config.sandbox_gid, config.attach_terminal)
+        .map_err(|error| sandbox_stage_error("prepare isolated runner rootfs", error))?;
+    if set_linux_limits(&request.limits) != 0 {
+        return Err(sandbox_stage_error("apply Linux resource limits", io::Error::last_os_error()));
+    }
+    set_linux_identity(config.sandbox_uid, config.sandbox_gid)
+        .map_err(|error| sandbox_stage_error("drop sandbox UID/GID", error))?;
+    unsafe {
+        if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 {
+            return Err(sandbox_stage_error("disable sandbox process dumpability", io::Error::last_os_error()));
+        }
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+            return Err(sandbox_stage_error("set no-new-privileges", io::Error::last_os_error()));
+        }
+        if install_network_seccomp() != 0 {
+            return Err(sandbox_stage_error("install network seccomp policy", io::Error::last_os_error()));
+        }
+    }
+    let mut command = Command::new(&request.executable);
+    command.args(&request.arguments);
+    command.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    apply_environment(&mut command, &request, Path::new("/build-tmp"));
+    // setup_linux_rootfs leaves cwd at /workspace. exec(2) replaces this
+    // already cgroup-contained helper process; target code never runs in the
+    // host namespace and inherits all restrictions and the same process PID.
+    unsafe { command.exec() }
+        .map_err(|error| sandbox_stage_error("exec requested sandbox command", error))
+}
 
 #[cfg(target_os = "linux")]
 fn wait_linux_child(
+    child: &mut std::process::Child,
+    cgroup: Option<&Cgroup>,
+    cancellation: &AtomicBool,
+    timeout_ms: u64,
+) -> io::Result<(ExitStatus, bool, bool)> {
     child: &mut std::process::Child,
     cgroup: Option<&Cgroup>,
     cancellation: &AtomicBool,
@@ -560,9 +666,9 @@ fn validate_rootfs(rootfs: &Path, workspace: &Path, executable: &Path) -> io::Re
 
 #[cfg(target_os = "linux")]
 /// Mark inherited descriptors close-on-exec without closing them in the
-/// pre-exec child. Rust's Command keeps a private CLOEXEC pipe open until
-/// execve succeeds; closing it here makes a real exec error abort with
-/// "output.write(&bytes).is_ok()" and can make spawn report false success.
+/// pre-exec child. The trusted sandbox helper keeps exactly its private
+/// configuration-pipe read descriptor open across execve; Rust's own
+/// private exec-error pipe remains CLOEXEC so spawn errors stay observable.
 fn mark_inherited_fds_close_on_exec(keep_fd: libc::c_int) -> io::Result<()> {
     if keep_fd < 3 {
         return Err(io::Error::new(
@@ -857,10 +963,11 @@ fn write_control(path: &Path, value: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn create_release_pipe() -> io::Result<(i32, i32)> {
+fn create_inheritable_config_pipe() -> io::Result<(i32, i32)> {
     let mut descriptors = [-1; 2];
-    let result = unsafe { libc::pipe2(descriptors.as_mut_ptr(), libc::O_CLOEXEC) };
-    if result != 0 { return Err(io::Error::last_os_error()); }
+    if unsafe { libc::pipe(descriptors.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
     Ok((descriptors[0], descriptors[1]))
 }
 

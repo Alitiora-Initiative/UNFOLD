@@ -49,6 +49,12 @@ fn parse_arguments() -> Result<SandboxExecRequest, String> {
 }
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--unfold-internal-linux-child")) {
+        #[cfg(target_os = "linux")]
+        unfold_core::sandbox_runner::linux_sandbox_child_entrypoint();
+        #[cfg(not(target_os = "linux"))]
+        process::exit(125);
+    }
     let request = match parse_arguments() {
         Ok(request) => request,
         Err(error) => {
