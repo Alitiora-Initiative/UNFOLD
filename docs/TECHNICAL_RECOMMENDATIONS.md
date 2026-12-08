@@ -36,7 +36,7 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 1. **Harden the delivered Tauri-to-daemon PTY bridge.**
    - The first bridge is implemented: the native host opens a daemon PTY, forwards input and resize messages, streams typed output events, and closes sessions. The host chooses the platform shell and managed workspace; the renderer cannot choose an executable or host path.
    - Upgrade the first text console to a full VT/xterm-compatible terminal with colour, cursor addressing, alternate screen buffers, keyboard protocol and full-screen application support.
-   - Add explicit output flow control so a slow renderer cannot build an unbounded channel queue. Prefer bounded per-session windows with frontend acknowledgements or equivalent flow-control.
+   - A bounded initial flow-control path is now implemented: 32 unacknowledged Tauri output events per session, a 64-frame daemon socket-writer queue and a 64-command session input queue. Stress-test it with slow renderers, dropped acknowledgements, disconnects, resize storms and forced shutdown; instrument queue saturation and ensure control/input remains responsive.
    - Make app exit, renderer reload, daemon restart, lost IPC, terminal page navigation and window close close sessions and reap child processes. Add reconnection or clear terminal-expired states.
    - Keep executable paths, workspace roots and resource limits validated by the native service. The UI must never be allowed to bypass the sandbox launcher.
    - Add end-to-end session tests for open, input, resize, interrupt, output, natural exit, explicit close, disconnect, app shutdown and session-limit enforcement.
