@@ -2,9 +2,13 @@
 
 **A cross-platform systems engineering workbench.**
 
-UNFOLD is open-source systems software being developed as a connected engineering environment and future standalone desktop application for Windows, macOS and Linux. It is not a chatbot, a generic no-code builder or a social network. Its purpose is to connect source material, project architecture, programming-language toolchains, operating-system capabilities, isolated execution, verification, version history and portable software exports.
+UNFOLD is desktop-first, open-source systems software for Windows, macOS and Linux. Its downloadable application connects native runtimes, source engineering, polyglot build and verification, operating-system capabilities and a controlled agent ecosystem. The local webview is the interface inside the software, not the product itself. UNFOLD is not a chatbot, generic no-code website builder or social network. Its purpose is to connect source material, project architecture, programming-language toolchains, operating-system capabilities, isolated execution, verification, version history and portable software exports.
 
 ## Original product mission
+
+The engineering core is the product: the native host, Rust runtime, Python orchestration engine, sandboxed language toolchains, project history and build evidence are designed as one connected software environment. Online services and browser access are adapters, not dependencies for the identity of UNFOLD.
+
+The engineering core is the product: the native host, Rust runtime, Python orchestration engine, sandboxed language toolchains, project history and build evidence are designed as one connected software environment. Online services and browser access are adapters, not dependencies for the identity of UNFOLD.
 
 UNFOLD is a **portable software engineering and systems-development environment**. It brings together the mechanisms needed to create, inspect, build, test, preserve and distribute real software from one connected workspace.
 

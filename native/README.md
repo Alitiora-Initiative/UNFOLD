@@ -52,10 +52,10 @@ The core-daemon path must fail closed when the daemon, cgroup or registered root
 
 ## Release truth
 
-- Source and cross-platform compile checks exist; native host execution has not been certified on every target operating system.
+- Source and cross-platform compile checks exist. Real-host tests are wired, but a successful compile or a TTY smoke test is not full sandbox certification.
 - Linux namespace and cgroup behavior requires a privileged, deliberately provisioned runner host.
 - macOS Seatbelt and Windows AppContainer behavior require separate real-host smoke tests.
-- The desktop installer is not yet a verified release and does not yet bundle and manage the shared core daemon end to end.
+- The desktop host now bundles and manages the shared core daemon and sandbox launcher, with a Tauri xterm.js terminal and webview-reload recovery. The installer is not yet a verified release.
 - The Rust gateway uses configured static key material; automated JWKS discovery and key rotation are not part of this batch.
 
 See [the project README](../README.md), [Learn & Build](../static/learn.html), [Build Worker](../docs/BUILD_WORKER.md), [Security Audit](../docs/SECURITY_AUDIT.md), [Terminal Architecture](../docs/TERMINAL_ARCHITECTURE.md) and [Roadmap](../docs/ROADMAP.md) before operating this layer.

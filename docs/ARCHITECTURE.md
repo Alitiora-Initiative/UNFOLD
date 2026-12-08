@@ -2,12 +2,16 @@
 
 ## Runtime layers
 
-1. **Browser:** prompt/file input, allow-listed workspace renderer, saved-workspace navigation, refinement, project version history, source downloads and optional restricted HTML preview.
-2. **FastAPI:** validation, file extraction, model orchestration, owner-scoped persistence, request limits and ZIP downloads.
-3. **Identity:** optional local single-user mode; Supabase Auth in production. The backend verifies ES256/RS256 access tokens using the project's JWKS endpoint and uses the verified JWT subject as the owner key.
-4. **Model gateway:** explicit Hugging Face Inference Providers route or local llama.cpp server.
-5. **Models:** Qwen4 for materialization, code generation/refinement and image interpretation; Qwen3 Embedding for semantic search.
-6. **Persistence:** SQLite for local development or pooled PostgreSQL when DATABASE_URL is set. Both store owner-scoped workspaces, projects and immutable snapshots; PostgreSQL schema is maintained by versioned SQL migrations. The same PostgreSQL database stores the AI usage ledger.
+UNFOLD is desktop-first systems software. Its local webview is the presentation surface inside the installable application; it is not the product boundary and does not replace the native engine.
+
+1. **Tauri desktop host:** owns the application lifecycle, native window, bundled resources, local-service supervision and the least-privilege webview bridge.
+2. **Rust native core:** owns versioned IPC, process supervision, PTY sessions, snapshots, shell execution and OS sandbox adapters.
+3. **Python application engine:** validates requests and source, coordinates Materialize and Code Studio workflows, identity, model routing, persistence and project exports. It never executes generated source.
+4. **Isolated Build & Verify worker:** uses Docker as the default execution boundary with fixed, reviewed language profiles and bounded resources. The optional native sandbox backend remains opt-in until separately certified.
+5. **Local data and identity:** SQLite is the default single-user store; pooled PostgreSQL and Supabase Auth are optional shared-service integrations.
+6. **Model gateway:** explicit Hugging Face Inference Providers route or a configured local llama.cpp server. Models assist with planning and source materialization; they do not grant themselves capabilities or bypass approval.
+7. **Local renderer and optional preview:** allow-listed workspace UI, Code Studio, Engineering Lab and a restricted static-project preview. The renderer cannot select host executables or privileged filesystem paths.
+8. **Native and polyglot toolchains:** C/C++, Rust, Go, .NET, Python, TypeScript/JavaScript and Solidity are separate, explicit runner profiles connected through versioned project and build contracts.
 
 ## Materialization
 

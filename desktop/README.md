@@ -1,7 +1,9 @@
 # UNFOLD desktop application
 
 UNFOLD is being delivered as a standalone desktop product. The native host is
-Tauri 2 (Rust). It starts the bundled Python/FastAPI engine on a loopback-only
+Tauri 2.13.0 (Rust), with tauri-build 2.8.0. The Rust crate versions are pinned
+to keep Tauri's runtime, macros, build code and Wry adapter on a compatible
+release family. It starts the bundled Python/FastAPI engine on a loopback-only
 HTTP origin and separately supervises the bundled Rust shared-core daemon
 through local IPC.
 
@@ -19,7 +21,7 @@ through local IPC.
 ## Build prerequisites
 
 Install Rust stable, Node.js 22+, platform Tauri system dependencies, Python 3.12.x (the version pinned in `.python-version`),
-and requirements.txt. Install Tauri CLI 2 and PyInstaller. Direct terminal frontend dependency versions are pinned in `package.json`; npm generates a lockfile for each clean build.
+and requirements.txt. Install Tauri CLI 2.13.0 and PyInstaller. Direct terminal frontend dependency versions are pinned in `package.json`; npm generates a lockfile for each clean build.
 
 From the repository root:
 
@@ -49,12 +51,14 @@ From the repository root, stage the files with:
 The native daemon and sandbox launcher must be built for the same OS and CPU
 architecture as the Tauri host. Then run:
 
-    cargo install tauri-cli --version "^2"
+    cargo install tauri-cli --version "=2.13.0" --locked
     cd desktop/src-tauri
     cargo tauri build
 
 The desktop release workflow automates platform-specific sidecar builds,
-native packaging and artifact collection. Installers are not declared
+native packaging and artifact collection. The generated Tauri build manifest
+and remote capability both include the seven-command PTY/core-status allowlist,
+including `pty_attach` for renderer-reload recovery. Installers are not declared
 available until that workflow has produced and smoke-tested artifacts.
 
 ## Security model

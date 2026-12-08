@@ -29,9 +29,10 @@ match tested artifacts, not merely Rust cross-compilation.
 5. Agent bridge: MCP and future native connectors are optional adapters.
    Agents contribute to the software workspace; they are not the product shell
    and cannot bypass owner approval or security policy.
-6. Terminal subsystem: future Ubuntu LTS container/VM with PTY sessions,
-   quotas, filesystem isolation, audit and controlled networking. It is not
-   equivalent to launching the host's unrestricted shell.
+6. Terminal subsystem: the current desktop-local terminal uses the Rust PTY
+   engine, POSIX PTYs/ConPTY, xterm.js VT rendering and a bounded Tauri bridge.
+   A separate future hosted Ubuntu LTS terminal will use per-session containers,
+   quotas, filesystem isolation, audit and controlled networking.
 7. Distribution and updates: reproducible per-platform builds, SBOM,
    dependency/license/security scans, signed artifacts, staged updates,
    rollback and release notes.
@@ -63,7 +64,7 @@ match tested artifacts, not merely Rust cross-compilation.
 - The external main webview receives a Tauri remote capability only
   for `http://127.0.0.1:43829/static/terminal.html`. The workspace and
   Engineering Lab routes do not match this capability. Its permission file
-  allows the six PTY/core-status commands only; `build.rs` also registers
+  allows the seven PTY/core-status commands only; `build.rs` also registers
   only that custom command allowlist. The backend child is monitored and an unexpected exit
   closes the desktop process rather than leaving a trusted-origin takeover
   window.
@@ -83,23 +84,21 @@ match tested artifacts, not merely Rust cross-compilation.
   optional; local workspace operations should work without them wherever the
   feature does not require a remote model/provider.
 
-The desktop now exposes a managed native PTY console through a typed
+The desktop exposes a managed native PTY terminal through a typed
 Tauri-to-daemon bridge and a least-privilege remote capability for the fixed
-loopback origin. The first UI supports ordinary shell input/output,
-resize, interrupt and close; it is not a full VT/xterm emulator and does not
-support colour/cursor control, alternate screens or full-screen terminal
-applications. Output delivery is windowed to 32 unacknowledged Tauri events
-per session, backed by its own 32-entry acknowledgement queue. The daemon
-uses a bounded 64-frame socket-writer queue and a bounded 64-chunk PTY-reader
-queue; the desktop session manager uses a separate bounded 64-command
-input/resize/close queue. Saturated input and resize requests return a busy
-error. The daemon keeps accepting input while
-socket output is congested. Stress testing under slow-renderer and disconnect
-conditions remains required. Desktop Build & Verify jobs are still not routed
-through the daemon; the existing web worker remains Docker-first. Linux PTY
-execution still requires dedicated cgroup-v2 delegation and a provisioned
-default runner rootfs containing the requested shell. macOS and Windows
-require real-host sandbox tests.
+loopback origin. xterm.js 6 with Fit and Serialize renders VT sequences,
+colour, cursor movement, alternate screens and full-screen terminal programs
+supported by the emulator. A 2 MiB replay buffer and locally serialized screen
+allow webview reload recovery while the desktop process remains alive; desktop
+exit still terminates PTY sessions. Output delivery is windowed to 32
+unacknowledged Tauri events per session. The daemon uses bounded socket-writer
+and PTY-reader queues, while each desktop session has a separate bounded
+input/resize/close queue. Slow-renderer and disconnect fault injection remains
+required. Desktop Build & Verify jobs are still not routed through the daemon;
+Docker remains the default worker backend. Linux PTY execution requires a
+provisioned rootfs and delegated cgroup v2; macOS Seatbelt and Windows
+AppContainer/Job Object execution must pass real-host tests before sandbox
+readiness can be claimed.
 
 ## Installer and release gates
 
