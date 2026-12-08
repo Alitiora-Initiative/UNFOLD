@@ -160,11 +160,46 @@ jobs:
         run: python3 scripts/generate_desktop_icon.py
       - name: Build the shared core desktop sidecars
         run: |
-          cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-sandbox-exec
+          cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-sandbox-exec --bin unfold-corectl
           mkdir -p desktop/src-tauri/resources/unfold-server desktop/src-tauri/resources/unfold-core
           touch desktop/src-tauri/resources/unfold-server/.keep
           cp native/rust/target/debug/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-core-daemon
           cp native/rust/target/debug/unfold-sandbox-exec desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
+      - name: Smoke-test native daemon IPC lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          socket="$work/core.sock"
+          export UNFOLD_CORE_DATABASE="$work/snapshots.sqlite3"
+          export UNFOLD_SANDBOX_EXEC="$PWD/native/rust/target/debug/unfold-sandbox-exec"
+          export UNFOLD_CORE_SOCKET="$socket"
+          native/rust/target/debug/unfold-core-daemon >"$work/daemon.log" 2>&1 &
+          daemon_pid=$!
+          cleanup() {
+            if kill -0 "$daemon_pid" 2>/dev/null; then
+              kill "$daemon_pid" 2>/dev/null || true
+            fi
+            wait "$daemon_pid" 2>/dev/null || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 100); do
+            if native/rust/target/debug/unfold-corectl ping >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$daemon_pid" 2>/dev/null; then
+              cat "$work/daemon.log"
+              exit 1
+            fi
+            sleep 0.1
+          done
+          test "$ready" -eq 1
+          native/rust/target/debug/unfold-corectl shutdown
+          wait "$daemon_pid"
+          test ! -e "$socket"
       - name: Compile and test Tauri desktop host
         run: |
           cargo check --manifest-path desktop/src-tauri/Cargo.toml
