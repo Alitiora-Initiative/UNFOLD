@@ -397,6 +397,7 @@ fn run_linux(
         (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cgroup v2 is required but no delegated cgroup root is configured")),
         (None, false) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Linux sandbox execution requires cgroup v2; host execution is not permitted")),
     };
+    let limits = request.limits.clone();
     let helper = linux_sandbox_helper_path()
         .map_err(|error| sandbox_stage_error("locate trusted sandbox child helper", error))?;
     let payload = rmp_serde::to_vec_named(&LinuxSandboxChildConfig {
@@ -474,7 +475,7 @@ fn run_linux(
             &mut child,
             cgroup.as_ref(),
             &cancellation,
-            request.limits.timeout_ms,
+            limits.timeout_ms,
         ).map_err(|error| sandbox_stage_error("wait for interactive sandbox child", error))?;
         if let Some(group) = &cgroup { group.kill_all(); }
         drop(cgroup);
@@ -491,13 +492,13 @@ fn run_linux(
 
     let stdout = child.stdout.take().ok_or_else(|| sandbox_stage_error("take sandbox stdout pipe", io::Error::other("stdout pipe was not created")))?;
     let stderr = child.stderr.take().ok_or_else(|| sandbox_stage_error("take sandbox stderr pipe", io::Error::other("stderr pipe was not created")))?;
-    let out_reader = bounded_reader(stdout, request.limits.max_output_bytes);
-    let err_reader = bounded_reader(stderr, request.limits.max_output_bytes);
+    let out_reader = bounded_reader(stdout, limits.max_output_bytes);
+    let err_reader = bounded_reader(stderr, limits.max_output_bytes);
     let (status, timed_out, _cancelled) = wait_linux_child(
         &mut child,
         cgroup.as_ref(),
         &cancellation,
-        request.limits.timeout_ms,
+        limits.timeout_ms,
     ).map_err(|error| sandbox_stage_error("wait for captured sandbox child", error))?;
     if let Some(group) = &cgroup { group.kill_all(); }
     let (stdout_bytes, stdout_truncated) = join_reader(out_reader)
