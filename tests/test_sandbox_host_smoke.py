@@ -22,7 +22,7 @@ def test_windows_ordinary_path_is_left_unchanged() -> None:
 
 def test_windows_probe_uses_relative_workspace_file_and_reports_cwd() -> None:
     command = windows_probe_command_text("UNFOLD_TEST_MARKER")
-    assert command == "cd & echo UNFOLD_TEST_MARKER > sandbox-host-proof.txt & type sandbox-host-proof.txt"
+    assert command == 'cd & <nul set /p "=UNFOLD_TEST_MARKER" > sandbox-host-proof.txt & type sandbox-host-proof.txt'
     assert ":\\" not in command
 
 def test_marker_file_matches_without_line_ending() -> None:

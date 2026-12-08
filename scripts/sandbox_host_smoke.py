@@ -24,7 +24,7 @@ def windows_normalize_path(path: str) -> str:
 
 def windows_probe_command_text(marker: str) -> str:
     """Build a cmd.exe probe that writes relative to its assigned CWD."""
-    return f"cd & echo {marker} > sandbox-host-proof.txt & type sandbox-host-proof.txt"
+    return f'cd & <nul set /p "={marker}" > sandbox-host-proof.txt & type sandbox-host-proof.txt'
 
 
 def marker_file_matches(content: str, marker: str) -> bool:

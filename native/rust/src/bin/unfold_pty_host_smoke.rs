@@ -22,7 +22,12 @@ async fn receive_until(
     tokio::time::timeout(limit, async {
         while !contains_bytes(output, marker) {
             let chunk = receiver.recv().await.ok_or_else(|| {
-                io::Error::new(io::ErrorKind::BrokenPipe, "PTY closed before the expected marker")
+                let transcript = String::from_utf8_lossy(output);
+                let diagnostic = transcript.chars().take(4096).collect::<String>();
+                io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    format!("PTY closed before the expected marker; transcript: {diagnostic:?}"),
+                )
             })?;
             if output.len().saturating_add(chunk.len()) > MAX_OUTPUT_BYTES {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "PTY smoke output exceeded its bound"));
