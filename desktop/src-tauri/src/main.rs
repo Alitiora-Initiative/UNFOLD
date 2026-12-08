@@ -76,6 +76,15 @@ async fn pty_close(
     state.close(&session_id).await
 }
 
+#[tauri::command]
+fn pty_ack_output(
+    state: tauri::State<'_, PtySessionManager>,
+    session_id: String,
+    sequence: u64,
+) -> Result<(), String> {
+    state.acknowledge_output(&session_id, sequence)
+}
+
 fn start_core_daemon(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let daemon = CoreDaemonProcess::start(app)?;
     let data_dir = app.path().app_data_dir()?;
@@ -288,7 +297,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            core_engine_status, pty_open, pty_input, pty_resize, pty_close
+            core_engine_status, pty_open, pty_input, pty_resize, pty_close, pty_ack_output
         ])
         .build(tauri::generate_context!())
         .expect("UNFOLD desktop host could not initialize");
