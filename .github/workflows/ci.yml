@@ -178,6 +178,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      - name: Apply rustfmt and capture the exact formatting patch
+        run: |
+          cargo fmt --manifest-path desktop/src-tauri/Cargo.toml
+          git diff -- desktop/src-tauri > /tmp/unfold-desktop-rustfmt.patch
+      - name: Upload rustfmt patch for repository commit
+        uses: actions/upload-artifact@v4
+        with:
+          name: unfold-desktop-rustfmt-patch
+          path: /tmp/unfold-desktop-rustfmt.patch
+          if-no-files-found: error
+          retention-days: 2
       - name: Check Rust formatting
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
       - name: Generate desktop app icon

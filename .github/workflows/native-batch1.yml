@@ -86,7 +86,7 @@ jobs:
           grep -qw pids "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
           cat "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
       - name: Provision the default Build & Verify rootfs
-        run: sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs scripts/provision_core_rootfs.sh default
+        run: sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs bash scripts/provision_core_rootfs.sh default
       - name: Build native daemon, control client and sandbox launcher
         run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec --bin unfold-pty-host-smoke
       - name: Run real-host Linux sandbox probe

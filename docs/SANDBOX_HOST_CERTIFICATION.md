@@ -34,7 +34,7 @@ Linux additionally requires a provisioned default rootfs with `/dev/tty` as a ch
 Use a dedicated test machine or disposable VM. The rootfs provisioning script must run as root and exports the reviewed runner image. To provision only the default profile:
 
 ```sh
-sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs scripts/provision_core_rootfs.sh default
+sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs bash scripts/provision_core_rootfs.sh default
 ```
 
 Create an empty delegated cgroup directory and ensure the kernel exposes cgroup v2 with the required controllers. The rootfs provisioning script creates a real `/dev/tty` character device (major 5, minor 0), a private `/dev/pts` mountpoint and the `/dev/ptmx -> pts/ptmx` symlink. Set the runtime variables:

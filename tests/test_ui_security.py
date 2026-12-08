@@ -109,31 +109,42 @@ def test_workspace_exposes_engineering_lab_navigation():
 
 
 def test_native_terminal_is_wired_to_tauri_pty_channels_and_not_browser_process_access():
+    root = Path(__file__).resolve().parents[1]
     client = TestClient(app)
     page = client.get("/static/terminal.html")
     javascript = client.get("/static/terminal.js").text
     workspace = client.get("/").text
+    native_bridge = (root / "desktop/src-tauri/src/pty_bridge.rs").read_text()
+    replay_buffer = (root / "desktop/src-tauri/src/pty_replay.rs").read_text()
 
     assert page.status_code == 200
     assert 'href="/static/terminal.html"' in workspace
     assert "window.__TAURI__" in javascript
     assert "new core.Channel()" in javascript
     assert 'invoke("pty_open"' in javascript
+    assert 'invoke("pty_attach"' in javascript
     assert 'invoke("pty_input"' in javascript
     assert 'invoke("pty_resize"' in javascript
     assert 'invoke("pty_close"' in javascript
     assert 'invoke("pty_ack_output"' in javascript
-    assert "pendingOutputAcks" in javascript
-    assert "pendingTerminalEvent" in javascript
-    assert "finishSession(pendingTerminalEvent)" in javascript
+    assert "loadTerminalRecovery" in javascript
+    assert "persistTerminalRecovery" in javascript
+    assert "serializeAddon.serialize" in javascript
+    assert "afterSequence: lastOutputSequence" in javascript
+    assert "pagehide" in javascript
     assert "event.sequence" in javascript
     assert "onEvent: streamChannel" in javascript
-    assert "managed sandbox workspace" in javascript
     assert "cannot open a shell in a normal browser" in javascript
     assert "window.__TAURI_INTERNALS__" not in javascript
     assert "WebSocket" not in javascript
-    assert 'id="terminal-output"' in page.text
-    assert 'id="terminal-input"' in page.text
+    assert "MAX_PENDING_OUTPUT_EVENTS" in native_bridge
+    assert "output_window_available" in native_bridge
+    assert "broadcast::channel" in native_bridge
+    assert "snapshot_after" in native_bridge
+    assert "MAX_REPLAY_BYTES" in replay_buffer
+    assert 'id="terminal-emulator"' in page.text
+    assert 'id="terminal-start"' in page.text
+    assert 'id="terminal-input"' not in page.text
 
 def test_tauri_terminal_remote_capability_is_pinned_and_least_privileged():
     root = Path(__file__).resolve().parents[1]
