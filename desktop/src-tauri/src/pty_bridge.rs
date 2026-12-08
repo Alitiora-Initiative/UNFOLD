@@ -330,6 +330,10 @@ where
                 forward_output(&on_event, &payload)?;
                 continue;
             }
+            if message_type == IPC_PTY_RESIZE {
+                validate_ack(&payload)?;
+                continue;
+            }
             if message_type == IPC_ERROR {
                 let error: WireError = decode_message(&payload)?;
                 return Err(io::Error::other(format!("{}: {}", error.code, error.message)));
@@ -345,6 +349,7 @@ where
                 let (message_type, payload) = incoming?;
                 match message_type {
                     IPC_PTY_OUTPUT => forward_output(&on_event, &payload)?,
+                    IPC_PTY_RESIZE => validate_ack(&payload)?,
                     IPC_PTY_EXIT => {
                         let exit: PtyExit = decode_message(&payload)?;
                         on_event.send(PtyEvent::Exit {
@@ -388,6 +393,17 @@ where
             }
         }
     }
+}
+
+fn validate_ack(payload: &[u8]) -> io::Result<()> {
+    let acknowledgement: AckResponse = decode_message(payload)?;
+    if acknowledgement.result != "acknowledged" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "native daemon did not acknowledge PTY resize",
+        ));
+    }
+    Ok(())
 }
 
 fn forward_output(on_event: &Channel<PtyEvent>, payload: &[u8]) -> io::Result<()> {
