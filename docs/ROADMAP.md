@@ -256,6 +256,8 @@ is protected at rest; all supported OS builds pass security tests.
 **Acceptance:** a learner or experienced developer can select a supported profile, inspect the toolchain constraints, create a real source project, run the available verification steps and export a portable project without confusing generation with a successful build.
 
 
+
+The proposed next-step ordering, native execution release gates, reproducible environment work and acceptance criteria are maintained in [Technical Recommendations and Engineering Priorities](TECHNICAL_RECOMMENDATIONS.md).
 ## M16 — Private Space and confidential work
 
 **Status: product design only; no encrypted vault or hide-secret feature shipped**
