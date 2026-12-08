@@ -102,6 +102,9 @@
   async function startSession() {
     if (sessionId) return;
     startButton.disabled = true;
+    pendingOutputAcks = [];
+    pendingTerminalEvent = null;
+    decoder = new TextDecoder("utf-8");
     setStatus("CONNECTING TO CORE", "");
     appendOutput("\nConnecting to the UNFOLD native daemon…\n");
     try {
@@ -141,6 +144,8 @@
     } catch (error) {
       sessionId = null;
       streamChannel = null;
+      pendingOutputAcks = [];
+      pendingTerminalEvent = null;
       setConnected(false);
       setStatus("SESSION UNAVAILABLE", "error");
       appendOutput("\n[Could not start a sandboxed PTY: " + (error?.message || String(error)) + "]\n");
@@ -172,6 +177,7 @@
       sessionId = null;
       streamChannel = null;
       pendingOutputAcks = [];
+      pendingTerminalEvent = null;
       setConnected(false);
       setStatus("NOT CONNECTED", "");
     }
