@@ -5,13 +5,14 @@ Tauri 2 (Rust). It starts the bundled Python/FastAPI engine on a loopback-only
 HTTP origin and separately supervises the bundled Rust shared-core daemon
 through local IPC.
 
-## Current Phase 5 scope
+## Desktop capabilities and current scope
 
 - Native desktop host source for Windows, macOS and Linux.
 - Local API binds only to 127.0.0.1 on an ephemeral port.
-- The desktop host allocates a per-user application-data directory for SQLite.
-- The host waits for the backend before opening the product window.
-- Closing the desktop application terminates its child backend process.
+- The host allocates a per-user application-data directory for the Python engine and native snapshot database.
+- The Python service is ready-checked over loopback before the webview opens.
+- The Rust core daemon is ready-checked over versioned local IPC before the Python/UI setup completes.
+- Closing the desktop application requests a bounded graceful shutdown of the daemon and terminates the Python sidecar.
 - No cloud account is required for the local single-user desktop mode.
 - Remote MCP/agent connections remain optional integrations.
 
