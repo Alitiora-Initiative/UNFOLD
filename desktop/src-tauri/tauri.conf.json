@@ -10,6 +10,7 @@
     "withGlobalTauri": true,
     "windows": [],
     "security": {
+      "capabilities": ["desktop-local-terminal"],
       "csp": null
     }
   },
