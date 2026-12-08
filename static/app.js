@@ -263,6 +263,7 @@ async function loadConfig() {
     } catch (_) {
       // Keep the server-rendered fallback options when the capability endpoint is unavailable.
     }
+    applyStarterFromQuery();
     state.authConfigured = Boolean(config.auth?.configured);
     if (state.authRequired && state.authConfigured) {
       if (!window.supabase || typeof window.supabase.createClient !== "function") {
@@ -683,6 +684,31 @@ function setMode(mode) {
   $("project-form").classList.toggle("hidden", workspaceMode);
   $("refine-area").classList.toggle("hidden", !workspaceMode);
   $("panel-divider").classList.toggle("hidden", !workspaceMode);
+}
+
+function applyStarterFromQuery() {
+  const params = new URLSearchParams(window.location.search);
+  const prompt = params.get("prompt");
+  const stack = params.get("stack");
+  if (!prompt || !stack) return false;
+  const select = $("project-stack");
+  const option = Array.from(select.options).find((item) => item.value === stack || item.textContent === stack);
+  if (!option) {
+    toast("This starter uses a project type that is not available in this build.");
+    return false;
+  }
+  select.value = option.value;
+  $("project-prompt").value = prompt.slice(0, 5000);
+  updateProjectStackStatus();
+  setMode("code");
+  // Remove the brief from the address bar after loading to avoid retaining it in copied URLs.
+  params.delete("prompt");
+  params.delete("stack");
+  params.delete("track");
+  const remaining = params.toString();
+  window.history.replaceState(null, "", window.location.pathname + (remaining ? "?" + remaining : ""));
+  toast("Starter brief loaded. Review it, then create your project.");
+  return true;
 }
 
 

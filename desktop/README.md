@@ -16,7 +16,7 @@ sidecar and opens the product UI from a loopback-only HTTP origin.
 
 ## Build prerequisites
 
-Install Rust stable, platform Tauri system dependencies, Python 3.11.18,
+Install Rust stable, platform Tauri system dependencies, Python 3.12.x (the version pinned in `.python-version`),
 and requirements.txt. Install Tauri CLI 2 and PyInstaller.
 
 From the repository root:
@@ -69,3 +69,16 @@ The hosted MCP HTTP gateway is deliberately disabled when
 UNFOLD_DESKTOP_MODE is active. The desktop's future local agent integration
 will use a separately authenticated local bridge; it must not expose the hosted
 remote-agent transport on the loopback desktop service.
+
+
+## Learn & Build entry point
+
+The browser workspace includes a guided starter catalogue at
+[`/static/learn.html`](../static/learn.html). It opens supported briefs in
+Code Studio; it does not bypass the configured model, project ownership,
+Build & Verify worker, or download controls. The same route is available
+when the browser UI is hosted locally by the desktop sidecar.
+
+The desktop installer remains a development artifact until the release gates
+above pass. A Learn & Build page being present does not mean a signed desktop
+installer is available.

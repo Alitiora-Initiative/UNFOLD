@@ -239,3 +239,54 @@ is protected at rest; all supported OS builds pass security tests.
 **Remaining:** complete CI build/known-answer tests on all three images; add vetted and signed dependency manifests/SBOMs; support reviewed third-party packages and safe dependency updates; add Windows/macOS desktop toolchain parity; implement a separate OS-backed key-management/signing permission layer before any real wallet or chain interaction.
 
 **Security boundary:** this phase supports source development, cryptographic primitives, contract compilation and local tests only. It does not create or custody wallet keys, connect to RPC endpoints, deploy contracts, sign transactions or broadcast to a blockchain. Those operations need explicit owner approval, OS credential-manager storage, a separately reviewed signing process and network-enabled policy distinct from this offline runner.
+
+
+## M15 — Guided learning and first-contribution paths
+
+**Status: first Learn & Build catalogue implemented; curriculum, progress and mentoring services pending**
+
+- A learner-facing starter catalogue is available at `/static/learn.html`.
+- Starter briefs open Code Studio with a registered project type and a concrete task.
+- Initial tracks cover static web projects, Python CLI work, C++20, Rust hashing and Solidity local-EVM fundamentals.
+- The page links contributors to the existing Developer Extension Lab.
+- The catalogue explains model, runner and platform limits.
+
+**Remaining:** reviewed lesson sequences, saved private learning progress, challenge acceptance criteria, mentor review, localisation and beginner usability tests. Do not introduce public leaderboards or public profiles before moderation and youth-safety controls exist.
+
+**Acceptance:** a first-time user can complete a starter without knowing runner internals; each starter uses an available stack, includes tests and honest limits, and can be downloaded as a normal project ZIP.
+
+## M16 — Private Space and confidential work
+
+**Status: product design only; no encrypted vault or hide-secret feature shipped**
+
+- Preserve current owner-scoped project and workspace access.
+- Design local-private, account-private, invite-only and public visibility as distinct server-enforced states.
+- Keep credentials out of prompts, source files, ordinary logs and build containers.
+
+**Remaining:** OS credential-manager integration, encrypted local data-at-rest strategy, managed cloud key lifecycle, explicit visibility permissions, share-link expiry/revocation, lock-on-idle, access audit history, retention/deletion policy and independent security review.
+
+**Acceptance:** access tests cover read, search, preview, build, export, restore and delete paths; a hidden UI panel is never treated as access control.
+
+## M17 — Community, collaboration and hackathons
+
+**Status: product research and policy design only; no public social network or hackathon host shipped**
+
+- Centre participation on useful projects, documentation, reproducible issues and peer review.
+- Publish project pages only after explicit owner action.
+- Plan supervised, moderated group activities before mixed-age public interaction.
+
+**Remaining:** role-based collaboration, report/block/mute, moderation queue, appeals, age-appropriate defaults, mentor controls, event rules, judging rubric, conflict-of-interest handling, submission consent, anti-spam controls and region-specific safeguarding/privacy review.
+
+**Acceptance:** no unrestricted direct messages or public location sharing for minors; reports reach a staffed moderation process; project visibility and event consent are explicit and reversible.
+
+## M18 — Game-development and downloadable starter catalogue
+
+**Status: planned; no game assets or game-engine runner is distributed from Learn & Build**
+
+- Start with one small Godot starter project after its engine version and export workflow are reproducible.
+- Record each asset's source, creator, licence, attribution, modification and redistribution rights, and checksum.
+- Make downloadable bundles include a manifest, licence notices and file checksums.
+
+**Remaining:** verify asset permissions, import/export on supported desktops, archive scanning, source provenance, project-size handling and a safe update/deprecation process. Unity and Unreal should wait until licensing and toolchain costs are understood.
+
+**Acceptance:** every downloadable asset has a traceable redistribution grant; no third-party asset is included merely because it is publicly viewable.

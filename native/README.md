@@ -4,7 +4,7 @@ UNFOLD's native layer provides headless operating-system services used by the de
 
 ## Shared Rust execution core
 
-The main shared runtime is in [`rust/`](rust/README.md). It contains:
+The main shared runtime is in [rust/](rust/README.md). It contains:
 
 - `unfold-core-daemon`: owner-local IPC service for execution, PTY sessions, shell operations and snapshots
 - `unfold-corectl`: headless client for daemon health, commands, snapshots and execution requests
@@ -42,11 +42,11 @@ zig test zig/path_secret_scanner.zig
 zig build-exe -O ReleaseSafe zig/path_secret_scanner.zig
 ```
 
-Run the AVX2 executable only on x86-64 hardware with AVX2 and FMA support. The native Batch 1 GitHub Actions workflow currently verifies Linux native algorithms and Rust tests, and compiles the shared Rust targets on Windows and macOS. A compile check is not a real-host sandbox smoke test.
+Run the AVX2 executable only on x86-64 hardware with AVX2 and FMA support. The native Batch 1 GitHub Actions workflow verifies Linux native algorithms and Rust tests, and compiles shared Rust targets on Windows and macOS. A compile check is not a real-host sandbox smoke test.
 
 ## Build & Verify integration status
 
-The existing Docker runner remains the default. The Python worker also supports an explicit `UNFOLD_BUILD_EXECUTION_BACKEND=core-daemon` path. Enabling it requires a dedicated Linux execution host, the matching daemon and worker versions, cgroup v2 delegation, and a provisioned root filesystem for each registered runner profile. Use `scripts/provision_core_rootfs.sh` to prepare the runner rootfs directories, then configure the service and worker as described in [the Rust core guide](rust/README.md).
+The existing Docker runner remains the default. The Python worker also supports an explicit `UNFOLD_BUILD_EXECUTION_BACKEND=core-daemon` path. Enabling it requires a dedicated Linux execution host, matching daemon and worker versions, cgroup v2 delegation, and a provisioned root filesystem for each registered runner profile. Use `scripts/provision_core_rootfs.sh` to prepare the runner rootfs directories, then configure the service and worker as described in [the Rust core guide](rust/README.md).
 
 The core-daemon path must fail closed when the daemon, cgroup or registered rootfs is missing. Do not switch production jobs to it merely because the binaries compile. First run real sandbox escape, cancellation, resource-limit and cross-tenant tests on the target host. Keep Docker as the operational fallback until that evidence exists.
 
@@ -58,4 +58,4 @@ The core-daemon path must fail closed when the daemon, cgroup or registered root
 - The desktop installer is not yet a verified release and does not yet bundle and manage the shared core daemon end to end.
 - The Rust gateway uses configured static key material; automated JWKS discovery and key rotation are not part of this batch.
 
-See [`docs/BUILD_WORKER.md`](../docs/BUILD_WORKER.md), [`docs/SECURITY_AUDIT.md`](../docs/SECURITY_AUDIT.md), [`docs/TERMINAL_ARCHITECTURE.md`](../docs/TERMINAL_ARCHITECTURE.md) and [`docs/ROADMAP.md`](../docs/ROADMAP.md) before operating this layer.
+See [the project README](../README.md), [Learn & Build](../static/learn.html), [Build Worker](../docs/BUILD_WORKER.md), [Security Audit](../docs/SECURITY_AUDIT.md), [Terminal Architecture](../docs/TERMINAL_ARCHITECTURE.md) and [Roadmap](../docs/ROADMAP.md) before operating this layer.

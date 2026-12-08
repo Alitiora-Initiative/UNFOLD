@@ -12,11 +12,21 @@ It is intended for students and self-taught makers, independent developers, open
 
 The product is deliberately not a general social network or a chatbot wrapper. The differentiator should be the complete project lifecycle: **understand → create → verify → preserve → export → optionally share**.
 
+## Learn & Build: start with a guided project
+
+New to software development? Open the [Learn & Build starter catalogue](static/learn.html) from the workspace sidebar. It offers practical briefs for a first web project, a Python CLI tool, C++ systems programming, Rust cryptographic hashing and Solidity smart-contract fundamentals. Each brief opens Code Studio with its project type and requirements filled in; the user reviews and submits the generation request.
+
+The starters use registered project types. Code generation requires an operator-configured model. Build checks require the separately configured PostgreSQL queue and isolated worker. Generated projects can be inspected, refined, versioned and downloaded as ZIP files. This is a guided entry point, not a full course platform or a guarantee that generated code is correct.
+
+See [the learner and starter guide](docs/LEARN_AND_BUILD.md) for the workflow and support boundaries.
+
 ## Privacy and community direction
 
 The roadmap includes explicit local/private, invite-only and public sharing choices; a separate protected place for credentials; downloadable project and build evidence; and an opt-in developer community for project discovery, learning, peer review and hackathons. These are product goals, not claims that a public community, encrypted cloud vault or hackathon platform is already live.
 
 Private work must never become public through a default setting. Secrets must not be disguised as ordinary project files, placed in prompts or written to logs. Public sharing and collaboration must be explicit, revocable and subject to moderation. See [the product strategy and growth roadmap](docs/PRODUCT_STRATEGY_AND_GROWTH.md) for priorities, research and acceptance criteria.
+
+The current application enforces owner-scoped access for saved work, but it does not yet provide an encrypted personal vault, per-project visibility controls, invite-based collaboration, public project publishing, direct messages or hackathon hosting. These are roadmap items, not live features. Do not store passwords, API tokens, private keys, recovery phrases or other secrets in prompts, uploaded source or generated files.
 
 ## Standalone desktop application
 

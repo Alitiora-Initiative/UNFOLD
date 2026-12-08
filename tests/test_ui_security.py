@@ -68,3 +68,29 @@ def test_interactive_workspace_version_history_and_restore_ui_are_present():
     assert "loadWorkspaceVersions" in javascript
     assert "restoreWorkspaceVersion" in javascript
     assert '"/versions"' in javascript
+
+
+def test_learn_and_build_catalogue_uses_supported_code_studio_starters():
+    client = TestClient(app)
+    page = client.get("/static/learn.html")
+    assert page.status_code == 200
+    html = page.text
+    javascript = client.get("/static/learn.js").text
+    app_javascript = client.get("/static/app.js").text
+
+    assert "Your first web project" in html
+    assert "A small task planner" in html
+    assert "Cryptographic hash explorer" in html
+    assert 'data-stack="Rust crypto project"' in html
+    assert "Game-maker starter catalogue" in html
+    assert "no game assets are being distributed" in html
+    assert "new URLSearchParams()" in javascript
+    assert "applyStarterFromQuery" in app_javascript
+    assert 'href="/static/learn.css"' in html
+
+
+def test_workspace_exposes_learn_and_build_navigation():
+    client = TestClient(app)
+    html = client.get("/").text
+    assert 'href="/static/learn.html"' in html
+    assert "New to coding? Start with a guided project" in html
