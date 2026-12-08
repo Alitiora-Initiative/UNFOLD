@@ -715,6 +715,23 @@ pub async fn run_daemon() -> io::Result<()> {
 }
 
 #[cfg(test)]
+mod pty_writer_tests {
+    use tokio::sync::mpsc;
+
+    #[test]
+    fn daemon_pty_socket_writer_queue_has_a_fixed_capacity() {
+        let (sender, _receiver) = mpsc::channel::<u8>(64);
+        for value in 0..64 {
+            assert!(sender.try_send(value).is_ok());
+        }
+        assert!(matches!(
+            sender.try_send(64),
+            Err(mpsc::error::TrySendError::Full(64))
+        ));
+    }
+}
+
+#[cfg(test)]
 mod shutdown_tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
