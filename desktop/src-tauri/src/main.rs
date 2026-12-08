@@ -169,7 +169,11 @@ fn service_ready(address: &str, local_token: &str) -> bool {
     let Ok(payload) = serde_json::from_str::<DesktopHandshakeResponse>(body.trim()) else {
         return false;
     };
-    let Ok(proof) = hex::decode(payload.proof) else {
+    verify_desktop_handshake(local_token, &challenge, &payload.proof)
+}
+
+fn verify_desktop_handshake(local_token: &str, challenge: &str, proof: &str) -> bool {
+    let Ok(proof) = hex::decode(proof) else {
         return false;
     };
     let Ok(mut mac) = HmacSha256::new_from_slice(local_token.as_bytes()) else {
@@ -344,6 +348,23 @@ fn stop_backend(handle: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::MODEL_PROVIDER_ENV;
+
+    #[test]
+    fn desktop_handshake_verifies_nonce_bound_hmac_and_rejects_tampering() {
+        use super::{verify_desktop_handshake, HmacSha256};
+        use hmac::Mac;
+
+        let token = "a".repeat(64);
+        let challenge = "b".repeat(64);
+        let mut mac = HmacSha256::new_from_slice(token.as_bytes()).expect("valid HMAC key");
+        mac.update(challenge.as_bytes());
+        let proof = hex::encode(mac.finalize().into_bytes());
+
+        assert!(verify_desktop_handshake(&token, &challenge, &proof));
+        assert!(!verify_desktop_handshake(&token, &"c".repeat(64), &proof));
+        assert!(!verify_desktop_handshake(&"d".repeat(64), &challenge, &proof));
+        assert!(!verify_desktop_handshake(&token, &challenge, "not-hex"));
+    }
 
     #[test]
     fn model_environment_allowlist_excludes_database_and_unrelated_credentials() {
