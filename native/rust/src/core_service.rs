@@ -448,12 +448,24 @@ where
     // a slow renderer cannot stop this handler from receiving input or close.
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<Frame>(64);
     let (writer_space_tx, mut writer_space_rx) = watch::channel(0u64);
-    let mut writer_task = tokio::spawn(async move {
+    let writer_task = tokio::spawn(async move {
         let mut space_epoch = 0u64;
-        while let Some(frame) = outbound_rx.recv().await {
+        let writer_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let frame = tokio::select! {
+                _ = tokio::time::sleep_until(writer_deadline) => {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "PTY socket writer drain deadline exceeded"));
+                }
+                frame = outbound_rx.recv() => match frame {
+                    Some(frame) => frame,
+                    None => break,
+                }
+            };
             space_epoch = space_epoch.wrapping_add(1);
             let _ = writer_space_tx.send(space_epoch);
-            write_frame(&mut writer, &frame).await?;
+            tokio::time::timeout_at(writer_deadline, write_frame(&mut writer, &frame))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "PTY socket writer drain deadline exceeded"))??;
         }
         Ok::<(), io::Error>(())
     });
@@ -532,14 +544,8 @@ where
                             std::time::Duration::from_secs(2),
                             outbound_tx.send(exit_frame),
                         ).await;
-                        drop(outbound_tx);
-                        let flushed = tokio::time::timeout(
-                            std::time::Duration::from_secs(2),
-                            &mut writer_task,
-                        ).await;
-                        if flushed.is_err() {
-                            writer_task.abort();
-                        }
+                        // The bounded writer drains asynchronously and has a fixed
+                        // five-second deadline, so a slow peer cannot strand a task.
                         output_task.0.abort();
                         return Ok(());
                     }
@@ -579,14 +585,8 @@ where
                             std::time::Duration::from_secs(2),
                             outbound_tx.send(frame),
                         ).await;
-                        drop(outbound_tx);
-                        let flushed = tokio::time::timeout(
-                            std::time::Duration::from_secs(2),
-                            &mut writer_task,
-                        ).await;
-                        if flushed.is_err() {
-                            writer_task.abort();
-                        }
+                        // The bounded writer drains asynchronously and has a fixed
+                        // five-second deadline, so a slow peer cannot strand a task.
                         output_task.0.abort();
                         return Ok(());
                     }
