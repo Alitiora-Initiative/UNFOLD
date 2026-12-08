@@ -344,12 +344,12 @@ fn run_linux(
     unsafe {
         command.pre_exec(move || {
             libc::close(release_write);
-            mark_inherited_fds_close_on_exec(release_read)?;
+            mark_inherited_fds_close_on_exec(release_read).map_err(|error| sandbox_stage_error("mark inherited descriptors close-on-exec", error))?;
             if libc::setsid() != 0 { return Err(sandbox_stage_error("create sandbox session", io::Error::last_os_error())); }
             if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
                 return Err(sandbox_stage_error("claim inherited PTY as controlling terminal", io::Error::last_os_error()));
             }
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 { return Err(sandbox_stage_error("set parent-death signal", io::Error::last_os_error())); }
             let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
             if libc::unshare(namespaces) != 0 { return Err(sandbox_stage_error("create Linux namespaces", io::Error::last_os_error())); }
             if libc::mount(
@@ -370,7 +370,12 @@ fn run_linux(
             let read_count = libc::read(release_read, &mut release as *mut u8 as *mut libc::c_void, 1);
             libc::close(release_read);
             if read_count != 1 || release != 1 {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "sandbox parent did not authorize process release"));
+                let error = if read_count < 0 {
+                    io::Error::last_os_error()
+                } else {
+                    io::Error::new(io::ErrorKind::PermissionDenied, "sandbox parent did not authorize process release")
+                };
+                return Err(sandbox_stage_error("wait for parent-authorized sandbox release", error));
             }
             Ok(())
         });
