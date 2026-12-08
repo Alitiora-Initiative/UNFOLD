@@ -148,7 +148,7 @@ def test_tauri_terminal_remote_capability_is_pinned_and_least_privileged():
     assert capability["identifier"] == "desktop-local-terminal"
     assert capability["windows"] == ["main"]
     assert capability["local"] is False
-    assert capability["remote"]["urls"] == ["http://127.0.0.1:43829/**"]
+    assert capability["remote"]["urls"] == ["http://127.0.0.1:43829/static/terminal.html"]
     assert capability["permissions"] == ["core:default", "terminal"]
     assert "shell:allow-open" not in permission_text
     assert "http://*:*/" not in permission_text
@@ -182,5 +182,5 @@ def test_native_terminal_has_no_generic_remote_ipc_capability():
     assert len(urls) == 1
     assert "*" not in urls[0]
     assert "localhost" not in urls[0]
-    assert "127.0.0.1:43829" in urls[0]
+    assert urls[0] == "http://127.0.0.1:43829/static/terminal.html"
 
