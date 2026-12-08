@@ -106,13 +106,13 @@ impl Default for ResourceLimits {
 enum PtyCommand {
     Input(Vec<u8>),
     Resize { rows: u16, columns: u16 },
-    AcknowledgeOutput(u64),
     Close,
 }
 
 #[derive(Clone)]
 struct PtySessionEntry {
     command_tx: mpsc::Sender<PtyCommand>,
+    ack_tx: mpsc::Sender<u64>,
     done_rx: watch::Receiver<bool>,
 }
 
@@ -209,6 +209,7 @@ impl PtySessionManager {
 
         let session_id = random_session_id().map_err(|error| error.to_string())?;
         let (command_tx, command_rx) = mpsc::channel(MAX_PENDING_COMMANDS);
+        let (ack_tx, ack_rx) = mpsc::channel(MAX_PENDING_OUTPUT_EVENTS);
         let (done_tx, done_rx) = watch::channel(false);
         {
             let mut sessions = self.sessions.lock()
@@ -218,6 +219,7 @@ impl PtySessionManager {
             }
             sessions.insert(session_id.clone(), PtySessionEntry {
                 command_tx,
+                ack_tx,
                 done_rx,
             });
         }
@@ -225,7 +227,7 @@ impl PtySessionManager {
         let sessions = Arc::clone(&self.sessions);
         let task_session_id = session_id.clone();
         tauri::async_runtime::spawn(async move {
-            let result = run_session(stream, command_rx, on_event.clone()).await;
+            let result = run_session(stream, command_rx, ack_rx, on_event.clone()).await;
             if let Err(error) = result {
                 let _ = on_event.send(PtyEvent::Error {
                     message: error.to_string(),
@@ -264,9 +266,9 @@ impl PtySessionManager {
 
     pub fn acknowledge_output(&self, session_id: &str, sequence: u64) -> Result<(), String> {
         self.with_session(session_id, |entry| {
-            entry.command_tx.try_send(PtyCommand::AcknowledgeOutput(sequence))
+            entry.ack_tx.try_send(sequence)
                 .map_err(|error| match error {
-                    mpsc::error::TrySendError::Full(_) => "PTY acknowledgement queue is full.".to_string(),
+                    mpsc::error::TrySendError::Full(_) => "PTY acknowledgement window is full.".to_string(),
                     mpsc::error::TrySendError::Closed(_) => "PTY session is no longer accepting acknowledgements.".to_string(),
                 })
         })
@@ -332,6 +334,7 @@ fn output_window_available(pending_events: usize) -> bool {
 async fn run_session<S>(
     stream: S,
     mut command_rx: mpsc::Receiver<PtyCommand>,
+    mut ack_rx: mpsc::Receiver<u64>,
     on_event: Channel<PtyEvent>,
 ) -> io::Result<()>
 where
@@ -403,6 +406,11 @@ where
                     )),
                 }
             }
+            acknowledged = ack_rx.recv() => {
+                if let Some(sequence) = acknowledged {
+                    pending_output.remove(&sequence);
+                }
+            }
             command = command_rx.recv() => {
                 match command {
                     Some(PtyCommand::Input(bytes)) => {
@@ -414,9 +422,6 @@ where
                         let payload = rmp_serde::to_vec_named(&PtyResizeRequest { rows, columns })
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                         write_frame(&mut writer, IPC_PTY_RESIZE, &payload).await?;
-                    }
-                    Some(PtyCommand::AcknowledgeOutput(sequence)) => {
-                        pending_output.remove(&sequence);
                     }
                     Some(PtyCommand::Close) => {
                         write_frame(&mut writer, IPC_PTY_CLOSE, &[0x80]).await?;
