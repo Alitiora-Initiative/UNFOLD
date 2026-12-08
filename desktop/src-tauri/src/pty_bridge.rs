@@ -124,14 +124,40 @@ pub struct PtySessionManager {
 
 impl PtySessionManager {
     pub(crate) fn new(endpoint: CoreEndpoint, app_data_dir: &Path) -> io::Result<Self> {
-        let workspace = app_data_dir.join("terminal-workspaces").join("default");
-        std::fs::create_dir_all(&workspace)?;
-        let metadata = std::fs::symlink_metadata(&workspace)?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "managed terminal workspace must be a real directory",
-            ));
+        let terminal_root = app_data_dir.join("terminal-workspaces");
+        std::fs::create_dir_all(app_data_dir)?;
+        match std::fs::symlink_metadata(&terminal_root) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "terminal workspace root must be a real directory",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                std::fs::create_dir(&terminal_root)?;
+            }
+            Err(error) => return Err(error),
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&terminal_root, std::fs::Permissions::from_mode(0o700))?;
+        }
+
+        let workspace = terminal_root.join("default");
+        match std::fs::symlink_metadata(&workspace) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "managed terminal workspace must be a real directory",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                std::fs::create_dir(&workspace)?;
+            }
+            Err(error) => return Err(error),
         }
         #[cfg(unix)]
         {
