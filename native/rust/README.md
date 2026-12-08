@@ -1,6 +1,6 @@
 # UNFOLD shared core engine
 
-This Rust crate is the shared headless execution core for UNFOLD's native execution architecture. One framed IPC protocol connects the daemon, terminal client, snapshots and job execution. The Python worker has an opt-in `core-daemon` transport; Docker remains the default backend until a dedicated host has passed operational sandbox tests. The Tauri desktop host now bundles the matching daemon and sandbox launcher, starts the daemon on a per-launch local IPC endpoint, waits for a protocol Ping, and requests acknowledged shutdown on application exit. This is process lifecycle supervision only; a visible desktop PTY terminal and real-host sandbox certification remain release gates. For the overall component map, see [the native core guide](../README.md).
+This Rust crate is the shared headless execution core for UNFOLD's native execution architecture. One framed IPC protocol connects the daemon, terminal client, snapshots and job execution. The Python worker has an opt-in `core-daemon` transport; Docker remains the default backend until a dedicated host has passed operational sandbox tests. The Tauri desktop host bundles the matching daemon and sandbox launcher, starts the daemon on a per-launch local IPC endpoint, verifies a protocol Ping, and requests acknowledged shutdown on application exit. It exposes PTY open/input/resize/close commands to a managed desktop console through per-session typed Tauri Channels. The console is an early text-mode interface, not a full VT/xterm emulator; real-host sandbox certification remains a separate release gate. For the overall component map, see [the native core guide](../README.md).
 
 ## Build
 
@@ -39,7 +39,7 @@ The SQLite database runs in WAL mode with FULL synchronous durability and foreig
 
 The shell parser creates a bounded token stream and supports typed process-table operations such as `ps | where cpu > 10 | sort rss`, `select` and `to-json`. Other commands are invoked through the platform shell fallback or a resolved absolute binary, but still go through the same sandbox runner. Structured table generation is a daemon-side read-only process query; it is not a command execution escape hatch.
 
-PTY sessions are always launched through `unfold-sandbox-exec`. The daemon streams input/output and resizes the native terminal through the shared IPC session types. Each PTY handler subscribes to daemon shutdown, terminates and reaps its child, and is supervised by the daemon's connection-task set. Dropping a PTY session also kills/reaps its child as a final cleanup guard. The Tauri desktop host does not yet expose a visible terminal UI.
+PTY sessions are always launched through `unfold-sandbox-exec`. The daemon streams input/output and resizes the native terminal through the shared IPC session types. Each PTY handler subscribes to daemon shutdown, terminates and reaps its child, and is supervised by the daemon's connection-task set. Dropping a PTY session also kills/reaps its child as a final cleanup guard. The Tauri host exposes these sessions through a managed workspace and per-session typed Channels; the first console supports ordinary shell interaction but not full-screen VT applications.
 
 ## Build & Verify worker integration
 
@@ -47,4 +47,4 @@ Docker remains the default Build & Verify backend. On a dedicated Linux executio
 
 ## Product integration boundary
 
-The learner-facing entry point is [Learn & Build](../../static/learn.html). Its starter briefs use registered project types and the existing Build & Verify queue; they do not start a PTY or select an arbitrary runner image. The Tauri host now supervises the daemon process and exposes an IPC health command, but it does not yet expose a native PTY terminal or bridge desktop project checks into the daemon.
+The learner-facing entry point is [Learn & Build](../../static/learn.html). Its starter briefs use registered project types and the existing Build & Verify queue; they do not start a PTY or select an arbitrary runner image. The Tauri host supervises the daemon process, exposes an IPC health command and provides an early native PTY console. Desktop Build & Verify jobs are not yet bridged into the daemon.
