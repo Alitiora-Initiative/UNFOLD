@@ -5,7 +5,7 @@
   "windows": ["main"],
   "local": false,
   "remote": {
-    "urls": ["http://127.0.0.1:43829/**"]
+    "urls": ["http://127.0.0.1:43829/static/terminal.html"]
   },
   "permissions": [
     "core:default",
