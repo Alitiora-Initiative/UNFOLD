@@ -34,6 +34,18 @@ pub struct CoreState {
 }
 
 impl CoreState {
+    fn cancel_active_executions(&self) {
+        if let Ok(active) = self.active_executions.lock() {
+            for cancellation in active.values() {
+                cancellation.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    fn active_execution_count(&self) -> usize {
+        self.active_executions.lock().map(|active| active.len()).unwrap_or(0)
+    }
+
     pub fn from_environment(shutdown: watch::Sender<bool>) -> io::Result<Self> {
         let database = std::env::var_os("UNFOLD_CORE_DATABASE")
             .map(PathBuf::from)
@@ -464,6 +476,13 @@ pub async fn run_daemon() -> io::Result<()> {
                 }
                 changed = shutdown_rx.changed() => {
                     if changed.is_ok() && *shutdown_rx.borrow() {
+                        state.cancel_active_executions();
+                        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        while state.active_execution_count() > 0
+                            && std::time::Instant::now() < deadline
+                        {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
                         break;
                     }
                 }
@@ -496,6 +515,13 @@ pub async fn run_daemon() -> io::Result<()> {
                 }
                 changed = shutdown_rx.changed() => {
                     if changed.is_ok() && *shutdown_rx.borrow() {
+                        state.cancel_active_executions();
+                        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        while state.active_execution_count() > 0
+                            && std::time::Instant::now() < deadline
+                        {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
                         break;
                     }
                 }
