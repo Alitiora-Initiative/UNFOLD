@@ -76,7 +76,7 @@ jobs:
               esac
             done
             if (("${#missing[@]}" > 0)); then
-              printf "%s\\n" "${missing[*]}" > "$root/cgroup.subtree_control"
+              printf "%s\n" "${missing[*]}" > "$root/cgroup.subtree_control"
             fi
           '
           sudo mkdir -p "$UNFOLD_CGROUP_ROOT"
