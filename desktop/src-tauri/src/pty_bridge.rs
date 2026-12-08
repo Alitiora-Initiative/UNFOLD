@@ -325,6 +325,10 @@ impl Drop for PtySessionManager {
     }
 }
 
+fn output_window_available(pending_events: usize) -> bool {
+    pending_events < MAX_PENDING_OUTPUT_EVENTS
+}
+
 async fn run_session<S>(
     stream: S,
     mut command_rx: mpsc::Receiver<PtyCommand>,
@@ -370,7 +374,7 @@ where
         }
 
         tokio::select! {
-            incoming = read_frame(&mut reader), if pending_output.len() < MAX_PENDING_OUTPUT_EVENTS => {
+            incoming = read_frame(&mut reader), if output_window_available(pending_output.len()) => {
                 let (message_type, payload) = incoming?;
                 match message_type {
                     IPC_PTY_OUTPUT => {
@@ -609,6 +613,26 @@ fn default_shell_arguments() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pty_command_queue_rejects_overload_instead_of_growing() {
+        let (sender, _receiver) = mpsc::channel::<PtyCommand>(MAX_PENDING_COMMANDS);
+        for _ in 0..MAX_PENDING_COMMANDS {
+            assert!(sender.try_send(PtyCommand::Input(vec![b'x'])).is_ok());
+        }
+        assert!(matches!(
+            sender.try_send(PtyCommand::Input(vec![b'x'])),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
+    }
+
+    #[test]
+    fn pty_output_ack_window_stops_reading_at_its_limit() {
+        assert!(output_window_available(0));
+        assert!(output_window_available(MAX_PENDING_OUTPUT_EVENTS - 1));
+        assert!(!output_window_available(MAX_PENDING_OUTPUT_EVENTS));
+        assert!(!output_window_available(MAX_PENDING_OUTPUT_EVENTS + 1));
+    }
 
     #[test]
     fn frame_codec_round_trips_typed_pty_messages_and_checks_crc() {
