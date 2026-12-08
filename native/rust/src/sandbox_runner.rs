@@ -379,7 +379,7 @@ fn run_linux(
     output_mode: OutputMode,
     cancellation: Arc<AtomicBool>,
 ) -> io::Result<SandboxExecResult> {
-    use std::os::unix::process::CommandExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     let start = Instant::now();
     let configured_rootfs = request.runner_profile.as_deref()
         .and_then(|profile| policy.rootfs_profiles.get(profile))
@@ -520,7 +520,7 @@ pub fn linux_sandbox_child_entrypoint() -> ! {
         if raw_fd < 3 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "sandbox child config descriptor must be >= 3"));
         }
-        let mut reader = unsafe { std::fs::File::from_raw_fd(raw_fd) };
+        let reader = unsafe { std::fs::File::from_raw_fd(raw_fd) };
         let mut payload = Vec::new();
         reader.take((LINUX_CHILD_MAX_CONFIG_BYTES + 1) as u64).read_to_end(&mut payload)?;
         if payload.is_empty() || payload.len() > LINUX_CHILD_MAX_CONFIG_BYTES {
@@ -587,8 +587,8 @@ fn execute_linux_sandbox_child(config: LinuxSandboxChildConfig) -> io::Result<()
     // setup_linux_rootfs leaves cwd at /workspace. exec(2) replaces this
     // already cgroup-contained helper process; target code never runs in the
     // host namespace and inherits all restrictions and the same process PID.
-    unsafe { command.exec() }
-        .map_err(|error| sandbox_stage_error("exec requested sandbox command", error))
+    let error = unsafe { command.exec() };
+    Err(sandbox_stage_error("exec requested sandbox command", error))
 }
 
 #[cfg(target_os = "linux")]
@@ -956,15 +956,6 @@ fn write_control(path: &Path, value: &[u8]) -> io::Result<()> {
     file.write_all(value).map_err(|error| {
         io::Error::new(error.kind(), format!("write cgroup control {}: {error}", path.display()))
     })
-}
-
-#[cfg(target_os = "linux")]
-fn create_inheritable_config_pipe() -> io::Result<(i32, i32)> {
-    let mut descriptors = [-1; 2];
-    if unsafe { libc::pipe(descriptors.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok((descriptors[0], descriptors[1]))
 }
 
 #[cfg(target_os = "linux")]
