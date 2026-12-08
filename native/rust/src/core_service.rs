@@ -419,12 +419,12 @@ impl<T> Drop for AbortOnDrop<T> {
 async fn handle_pty_connection<R, W>(
     frame: Frame,
     mut reader: R,
-    mut writer: W,
+    writer: W,
     state: Arc<CoreState>,
 ) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
 {
     let mut shutdown_rx = state.shutdown.subscribe();
     if state.shutting_down.load(Ordering::Acquire) {
@@ -443,14 +443,27 @@ where
     let session = tokio::task::spawn_blocking(move || PtySession::spawn_sandboxed(launch))
         .await.map_err(|error| io::Error::other(format!("PTY spawn task failed: {error}")))??;
     let session = Arc::new(session);
+
+    // PTY output can be noisy. Keep socket writes on a bounded writer task so
+    // a slow renderer cannot stop this handler from receiving input or close.
+    let (outbound_tx, mut outbound_rx) = mpsc::channel::<Frame>(64);
+    let writer_task = AbortOnDrop(tokio::spawn(async move {
+        while let Some(frame) = outbound_rx.recv().await {
+            write_frame(&mut writer, &frame).await?;
+        }
+        Ok::<(), io::Error>(())
+    }));
+
     let (output_sender, mut output_receiver) = mpsc::channel::<Vec<u8>>(64);
     let output_session = Arc::clone(&session);
     let output_task = AbortOnDrop(tokio::spawn(async move {
         output_session.stream_output(output_sender).await
     }));
+
     let open_ack = encode_message(MessageType::PtyOpen, &CoreResponse::Acknowledged)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    write_frame(&mut writer, &open_ack).await?;
+    outbound_tx.send(open_ack).await
+        .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "PTY socket writer has closed"))?;
 
     loop {
         tokio::select! {
@@ -485,7 +498,9 @@ where
                         session.resize(dimensions.rows, dimensions.columns)?;
                         let ack = encode_message(MessageType::PtyResize, &CoreResponse::Acknowledged)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                        write_frame(&mut writer, &ack).await?;
+                        // A resize acknowledgement is advisory. Never block the input
+                        // loop behind an output backlog just to send it.
+                        let _ = outbound_tx.try_send(ack);
                     }
                     MessageType::PtyClose => {
                         let _ = session.terminate();
@@ -500,7 +515,12 @@ where
                         };
                         let exit_frame = encode_message(MessageType::PtyExit, &exit)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                        write_frame(&mut writer, &exit_frame).await?;
+                        // Give a healthy client time to read the exit event; if its
+                        // renderer has disappeared, don't strand the daemon handler.
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            outbound_tx.send(exit_frame),
+                        ).await;
                         output_task.0.abort();
                         return Ok(());
                     }
@@ -510,12 +530,18 @@ where
                     }
                 }
             }
-            output = output_receiver.recv() => {
+            output = output_receiver.recv(), if outbound_tx.capacity() > 0 => {
                 match output {
                     Some(bytes) => {
                         let frame = encode_message(MessageType::PtyOutput, &PtyOutput { bytes })
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                        write_frame(&mut writer, &frame).await?;
+                        // The branch is enabled only while the bounded outbound queue
+                        // has capacity. try_send keeps this loop non-blocking.
+                        if let Err(error) = outbound_tx.try_send(frame) {
+                            if !matches!(error, mpsc::error::TrySendError::Full(_)) {
+                                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "PTY socket writer has closed"));
+                            }
+                        }
                     }
                     None => {
                         let status = tokio::task::spawn_blocking({
@@ -529,7 +555,10 @@ where
                         };
                         let frame = encode_message(MessageType::PtyExit, &exit)
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                        write_frame(&mut writer, &frame).await?;
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            outbound_tx.send(frame),
+                        ).await;
                         output_task.0.abort();
                         return Ok(());
                     }
