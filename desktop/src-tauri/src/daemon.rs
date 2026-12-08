@@ -263,7 +263,7 @@ impl CoreDaemonProcess {
         }
 
         if let Ok(mut child) = self.child.lock() {
-            let deadline = Instant::now() + Duration::from_secs(4);
+            let deadline = Instant::now() + Duration::from_secs(12);
             loop {
                 match child.try_wait() {
                     Ok(Some(_)) => break,
