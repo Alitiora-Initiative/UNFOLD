@@ -673,7 +673,7 @@ impl Cgroup {
             .map(|controller| format!("+{controller}"))
             .collect::<Vec<_>>();
         if !missing.is_empty() {
-            let update = format!("{}\\n", missing.join(" "));
+            let update = format!("{}\n", missing.join(" "));
             write_control(&subtree_control, update.as_bytes()).map_err(|error| {
                 io::Error::new(error.kind(), format!("cannot enable delegated cgroup controllers: {error}"))
             })?;

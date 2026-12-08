@@ -128,8 +128,8 @@ for profile in "${requested_profiles[@]}"; do
         rust) provision_profile rust Dockerfile.build-runner-rust unfold-build-runner-rust:1 /usr/bin/python3 ;;
         typescript) provision_profile typescript Dockerfile.build-runner-typescript unfold-build-runner-typescript:1 /usr/bin/python3 ;;
         solidity) provision_profile solidity Dockerfile.build-runner-solidity unfold-build-runner-solidity:1 /usr/bin/python3 ;;
-        *) printf 'Unsupported runner profile: %s\\n' "$profile" >&2; exit 64 ;;
+        *) printf 'Unsupported runner profile: %s\n' "$profile" >&2; exit 64 ;;
     esac
 done
 
-printf '%s\\n' "Rootfs provisioning complete. Configure the printed UNFOLD_SANDBOX_ROOTFS_* variables on unfold-core-daemon."
+printf '%s\n' "Rootfs provisioning complete. Configure the printed UNFOLD_SANDBOX_ROOTFS_* variables on unfold-core-daemon."

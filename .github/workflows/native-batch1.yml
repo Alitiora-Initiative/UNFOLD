@@ -65,8 +65,25 @@ jobs:
           grep -qw cpu /sys/fs/cgroup/cgroup.controllers
           grep -qw memory /sys/fs/cgroup/cgroup.controllers
           grep -qw pids /sys/fs/cgroup/cgroup.controllers
+          sudo bash -euo pipefail -c '
+            root=/sys/fs/cgroup
+            enabled=$(cat "$root/cgroup.subtree_control")
+            missing=()
+            for controller in cpu memory pids; do
+              case " $enabled " in
+                *" $controller "*) ;;
+                *) missing+=("+$controller") ;;
+              esac
+            done
+            if (("${#missing[@]}" > 0)); then
+              printf "%s\\n" "${missing[*]}" > "$root/cgroup.subtree_control"
+            fi
+          '
           sudo mkdir -p "$UNFOLD_CGROUP_ROOT"
           sudo chmod 0755 "$UNFOLD_CGROUP_ROOT"
+          grep -qw cpu "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
+          grep -qw memory "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
+          grep -qw pids "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
           cat "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
       - name: Provision the default Build & Verify rootfs
         run: sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs scripts/provision_core_rootfs.sh default
