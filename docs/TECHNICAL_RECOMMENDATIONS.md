@@ -33,12 +33,13 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 
 **Goal:** desktop lifecycle and execution safety should be dependable before expanding the desktop feature surface.
 
-1. **Complete the Tauri-to-daemon PTY bridge.**
-   - Add a typed host API for opening, writing to, resizing and closing a PTY session.
-   - Stream output through Tauri channels with bounded buffering and back-pressure.
-   - Make window close, app exit, renderer reload, daemon restart and lost IPC connection close sessions and reap child processes.
+1. **Harden the delivered Tauri-to-daemon PTY bridge.**
+   - The first bridge is implemented: the native host opens a daemon PTY, forwards input and resize messages, streams typed output events, and closes sessions. The host chooses the platform shell and managed workspace; the renderer cannot choose an executable or host path.
+   - Upgrade the first text console to a full VT/xterm-compatible terminal with colour, cursor addressing, alternate screen buffers, keyboard protocol and full-screen application support.
+   - Add explicit output flow control so a slow renderer cannot build an unbounded channel queue. Prefer bounded per-session windows with frontend acknowledgements or equivalent flow-control.
+   - Make app exit, renderer reload, daemon restart, lost IPC, terminal page navigation and window close close sessions and reap child processes. Add reconnection or clear terminal-expired states.
    - Keep executable paths, workspace roots and resource limits validated by the native service. The UI must never be allowed to bypass the sandbox launcher.
-   - Expose a terminal only after session lifecycle, cancellation, resize, output limits and reconnect behaviour have tests.
+   - Add end-to-end session tests for open, input, resize, interrupt, output, natural exit, explicit close, disconnect, app shutdown and session-limit enforcement.
 
 2. **Make runtime readiness explicit and multi-dimensional.**
    - Keep **ipc_ready** separate from **sandbox_ready**, **pty_ready**, **rootfs_ready** and **cgroup_ready**.
@@ -58,7 +59,7 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
    - Sign installers and binaries; add macOS notarization; publish checksums, SBOMs and signed update metadata.
    - Test update signature verification before replacing any executable. Do not allow an update channel to change the daemon independently of its IPC protocol compatibility contract.
 
-**Exit criteria:** all CI checks pass; real-host adversarial suites pass for each claimed platform/profile; no silent host-execution fallback; signed installers install and uninstall cleanly; visible terminal lifecycle tests pass. A compile-only job is not a sandbox certification.
+**Exit criteria:** all CI checks pass; real-host adversarial suites pass for each claimed platform/profile; no silent host-execution fallback; signed installers install and uninstall cleanly; full terminal session and flow-control tests pass. A working console or compile-only job is not a sandbox certification.
 
 ### P1 — make project environments portable and reproducible
 
@@ -114,7 +115,7 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 
 **Goal:** make systems tasks inspectable without attempting to recreate every existing IDE.
 
-- Finish the PTY UI and connect terminal tabs to daemon session IDs.
+- Upgrade the existing native PTY console to full VT compatibility, bounded output flow-control and resumable session lifecycle.
 - Add a unified run panel for compile, test, lint, static analysis, sandbox diagnostics and artifact inspection.
 - Add project health checks for missing compilers, incorrect target architecture, stale lockfiles, unavailable rootfs profiles, cgroup delegation and unsupported host features.
 - Make logs searchable and link diagnostics to exact source files/line locations where the tool provides that information.
@@ -167,7 +168,7 @@ AI should reduce friction around the engineering workflow, not become the produc
 |---|---|---|---|
 | 1 | Stabilise daemon supervisor, shutdown and cross-platform CI | Prevent orphaned processes and broken desktop startup | CI passes; Linux IPC lifecycle smoke; Windows/macOS compile and host tests |
 | 2 | Real-host sandbox certification | Execution is the most security-sensitive capability | Adversarial test reports per OS and runner profile |
-| 3 | Tauri PTY bridge and terminal UI | Makes the shared native core useful from the desktop | Open/input/resize/output/cancel/close tests |
+| 3 | Full VT terminal, output flow control and session recovery | Completes the first delivered PTY console | ANSI/VT, resize, back-pressure, disconnect and lifecycle tests |
 | 4 | Versioned project manifest and environment lock | Makes projects portable and build plans explicit | Same project resolves consistently on a clean second host |
 | 5 | Build evidence/provenance and artifact verification | Makes results trustworthy and auditable | Run records link immutable inputs to outputs |
 | 6 | Security and supply-chain hardening | Protects users as capability and contributor count grows | Secret-leak, fuzz, signing, SBOM and egress tests |
