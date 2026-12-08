@@ -169,6 +169,8 @@ def test_tauri_terminal_remote_capability_is_pinned_and_least_privileged():
     assert "service_ready(&address, &local_token)" in desktop_host
     assert "mac.verify_slice(&proof).is_ok()" in desktop_host
     assert "monitor_backend(app.handle().clone(), stop_monitor)" in desktop_host
+    desktop_server = (root / "scripts/desktop_server.py").read_text()
+    assert 'uvicorn.run(app, host="127.0.0.1", port=port' in desktop_server
 
 
 def test_native_terminal_has_no_generic_remote_ipc_capability():
