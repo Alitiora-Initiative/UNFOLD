@@ -325,11 +325,11 @@ fn run_linux(
         (None, false) => None,
     };
     let cgroup = match (&policy.cgroup_root, policy.require_cgroup_v2) {
-        (Some(root), _) => Some(Cgroup::create(root, &request.limits)?),
+        (Some(root), _) => Some(Cgroup::create(root, &request.limits).map_err(|error| sandbox_stage_error("create and configure cgroup-v2 job", error))?),
         (None, true) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cgroup v2 is required but no delegated cgroup root is configured")),
         (None, false) => None,
     };
-    let (release_read, release_write) = create_release_pipe()?;
+    let (release_read, release_write) = create_release_pipe().map_err(|error| sandbox_stage_error("create sandbox release pipe", error))?;
     let mut command = base_command(&request);
     match output_mode {
         OutputMode::Capture => { command.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null()); }
@@ -345,9 +345,9 @@ fn run_linux(
         command.pre_exec(move || {
             libc::close(release_write);
             mark_inherited_fds_close_on_exec(release_read)?;
-            if libc::setsid() != 0 { return Err(io::Error::last_os_error()); }
+            if libc::setsid() != 0 { return Err(sandbox_stage_error("create sandbox session", io::Error::last_os_error())); }
             if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
-                return Err(io::Error::last_os_error());
+                return Err(sandbox_stage_error("claim inherited PTY as controlling terminal", io::Error::last_os_error()));
             }
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
             let namespaces = libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
@@ -358,13 +358,13 @@ fn run_linux(
                 std::ptr::null(),
                 (libc::MS_REC | libc::MS_PRIVATE) as libc::c_ulong,
                 std::ptr::null(),
-            ) != 0 { return Err(io::Error::last_os_error()); }
+            ) != 0 { return Err(sandbox_stage_error("make sandbox mount propagation private", io::Error::last_os_error())); }
             let rootfs_path = rootfs_for_child.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "filesystem-isolation rootfs is missing"))?;
             setup_linux_rootfs(rootfs_path, &workspace_for_child, sandbox_uid, sandbox_gid, attach_terminal).map_err(|error| sandbox_stage_error("prepare isolated runner rootfs", error))?;
             if set_linux_limits(&limits) != 0 { return Err(sandbox_stage_error("apply Linux resource limits", io::Error::last_os_error())); }
-            set_linux_identity(sandbox_uid, sandbox_gid)?;
-            if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
-            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 { return Err(io::Error::last_os_error()); }
+            set_linux_identity(sandbox_uid, sandbox_gid).map_err(|error| sandbox_stage_error("drop sandbox UID/GID", error))?;
+            if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 { return Err(sandbox_stage_error("disable sandbox process dumpability", io::Error::last_os_error())); }
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 { return Err(sandbox_stage_error("set no-new-privileges", io::Error::last_os_error())); }
             if install_network_seccomp() != 0 { return Err(sandbox_stage_error("install network seccomp policy", io::Error::last_os_error())); }
             let mut release = 0u8;
             let read_count = libc::read(release_read, &mut release as *mut u8 as *mut libc::c_void, 1);
@@ -385,7 +385,7 @@ fn run_linux(
     };
     unsafe { libc::close(release_read); }
     if let Some(group) = &cgroup {
-        if let Err(error) = group.attach(child.id()) {
+        if let Err(error) = group.attach(child.id()).map_err(|error| sandbox_stage_error("attach sandbox process to cgroup-v2 job", error)) {
             unsafe { libc::close(release_write); }
             unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
             let _ = child.kill();
@@ -400,7 +400,7 @@ fn run_linux(
         unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
         let _ = child.kill();
         let _ = child.wait();
-        return Err(io::Error::new(io::ErrorKind::BrokenPipe, "failed to release sandbox process"));
+        return Err(sandbox_stage_error("release sandbox process after cgroup attachment", io::Error::new(io::ErrorKind::BrokenPipe, "failed to write release byte")));
     }
 
     if matches!(output_mode, OutputMode::Inherit) {
@@ -724,7 +724,7 @@ impl Cgroup {
             }
         }
         let subtree_control = root.join("cgroup.subtree_control");
-        let enabled = fs::read_to_string(&subtree_control)?;
+        let enabled = fs::read_to_string(&subtree_control).map_err(|error| sandbox_stage_error("read delegated cgroup subtree controllers", error))?;
         let missing = required
             .into_iter()
             .filter(|controller| !enabled.split_whitespace().any(|item| item == *controller))
@@ -732,11 +732,9 @@ impl Cgroup {
             .collect::<Vec<_>>();
         if !missing.is_empty() {
             let update = format!("{}\n", missing.join(" "));
-            write_control(&subtree_control, update.as_bytes()).map_err(|error| {
-                io::Error::new(error.kind(), format!("cannot enable delegated cgroup controllers: {error}"))
-            })?;
+            write_control(&subtree_control, update.as_bytes()).map_err(|error| sandbox_stage_error("enable delegated cgroup controllers", error))?;
         }
-        let enabled = fs::read_to_string(&subtree_control)?;
+        let enabled = fs::read_to_string(&subtree_control).map_err(|error| sandbox_stage_error("verify delegated cgroup controllers", error))?;
         for controller in required {
             if !enabled.split_whitespace().any(|item| item == controller) {
                 return Err(io::Error::new(io::ErrorKind::Unsupported, format!("delegated cgroup root did not enable the {controller} controller")));
@@ -780,8 +778,12 @@ impl Drop for Cgroup {
 #[cfg(target_os = "linux")]
 fn write_control(path: &Path, value: &[u8]) -> io::Result<()> {
     use std::io::Write;
-    let mut file = fs::OpenOptions::new().write(true).open(path)?;
-    file.write_all(value)
+    let mut file = fs::OpenOptions::new().write(true).open(path).map_err(|error| {
+        io::Error::new(error.kind(), format!("open cgroup control {}: {error}", path.display()))
+    })?;
+    file.write_all(value).map_err(|error| {
+        io::Error::new(error.kind(), format!("write cgroup control {}: {error}", path.display()))
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -1173,6 +1175,25 @@ fn run_windows(
 }
 
 #[cfg(windows)]
+fn windows_process_path(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    const EXTENDED_UNC_PREFIX: &[u16] = &[92, 92, 63, 92, 85, 78, 67, 92];
+    const EXTENDED_PREFIX: &[u16] = &[92, 92, 63, 92];
+    let encoded = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    if encoded.starts_with(EXTENDED_UNC_PREFIX) {
+        let mut normalized = vec![92, 92];
+        normalized.extend_from_slice(&encoded[EXTENDED_UNC_PREFIX.len()..]);
+        return PathBuf::from(std::ffi::OsString::from_wide(&normalized));
+    }
+    if encoded.starts_with(EXTENDED_PREFIX) {
+        let remainder = &encoded[EXTENDED_PREFIX.len()..];
+        if remainder.len() >= 3 && remainder[1] == 58 {
+            return PathBuf::from(std::ffi::OsString::from_wide(remainder));
+        }
+    }
+    path.to_path_buf()
+}
+#[cfg(windows)]
 fn create_private_directory(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
@@ -1294,7 +1315,8 @@ unsafe fn windows_create_process(
 
     let executable = fs::canonicalize(&request.executable)?;
     let executable_w = wide(executable.as_os_str());
-    let workspace_w = wide(workspace.as_os_str());
+    let process_workspace = windows_process_path(workspace);
+    let workspace_w = wide(process_workspace.as_os_str());
     let mut command_w = wide(&quote_windows_command_line(&executable, &request.arguments));
     let mut environment = windows_environment(request)?;
     let mut token: HANDLE = ptr::null_mut();
@@ -1603,6 +1625,21 @@ fn windows_environment(request: &SandboxExecRequest) -> io::Result<Vec<u16>> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_process_working_directory_removes_extended_drive_prefix() {
+        use std::os::windows::ffi::OsStringExt;
+        let extended = std::ffi::OsString::from_wide(&[92, 92, 63, 92, 67, 58, 92, 85, 115, 101, 114, 115]);
+        assert_eq!(windows_process_path(Path::new(&extended)), PathBuf::from(r"C:\Users"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_process_working_directory_converts_extended_unc_prefix() {
+        use std::os::windows::ffi::OsStringExt;
+        let extended = std::ffi::OsString::from_wide(&[92, 92, 63, 92, 85, 78, 67, 92, 98, 117, 105, 108, 100]);
+        assert_eq!(windows_process_path(Path::new(&extended)), PathBuf::from(r"\\build"));
+    }
     #[cfg(target_os = "linux")]
     #[test]
     fn descriptor_cleanup_preserves_rust_exec_error_reporting_pipe() {

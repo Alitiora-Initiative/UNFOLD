@@ -5,6 +5,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "core_engine_status",
                 "pty_open",
+                "pty_attach",
                 "pty_input",
                 "pty_resize",
                 "pty_close",

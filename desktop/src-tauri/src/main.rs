@@ -69,7 +69,6 @@ async fn pty_open(
 }
 
 #[tauri::command]
-#[tauri::command]
 fn pty_attach(
     state: tauri::State<'_, PtySessionManager>,
     session_id: String,

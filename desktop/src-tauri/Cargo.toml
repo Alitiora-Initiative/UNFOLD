@@ -6,10 +6,10 @@ authors = ["Alitiora Initiative"]
 edition = "2021"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "=2.8.0", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "=2.13.0", features = [] }
 url = "2"
 getrandom = "0.2"
 serde = { version = "=1.0.215", features = ["derive"] }

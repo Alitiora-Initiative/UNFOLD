@@ -56,7 +56,7 @@ jobs:
             chmod 755 desktop/src-tauri/resources/unfold-server/unfold-server desktop/src-tauri/resources/unfold-core/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
           fi
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
       - name: Generate desktop app icon
         run: python scripts/generate_desktop_icon.py
       - name: Build native installer

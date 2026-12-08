@@ -168,6 +168,7 @@ def test_tauri_terminal_remote_capability_is_pinned_and_least_privileged():
     for command in [
         "core_engine_status",
         "pty_open",
+        "pty_attach",
         "pty_input",
         "pty_resize",
         "pty_close",
