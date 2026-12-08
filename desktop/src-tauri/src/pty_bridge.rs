@@ -123,7 +123,7 @@ pub struct PtySessionManager {
 }
 
 impl PtySessionManager {
-    pub fn new(endpoint: CoreEndpoint, app_data_dir: &Path) -> io::Result<Self> {
+    pub(crate) fn new(endpoint: CoreEndpoint, app_data_dir: &Path) -> io::Result<Self> {
         let workspace = app_data_dir.join("terminal-workspaces").join("default");
         std::fs::create_dir_all(&workspace)?;
         let metadata = std::fs::symlink_metadata(&workspace)?;
