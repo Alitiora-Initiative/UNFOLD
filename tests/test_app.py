@@ -255,7 +255,12 @@ def test_generated_code_project_zip_download(tmp_path, monkeypatch):
     downloaded = client.get("/api/projects/" + record["id"] + "/download")
     assert downloaded.status_code == 200
     with zipfile.ZipFile(io.BytesIO(downloaded.content)) as archive:
-        assert set(archive.namelist()) == {"index.html", "app.js"}
+        names = set(archive.namelist())
+        assert {"index.html", "app.js"} <= names
+        assert {
+            "UNFOLD_EXPORT_MANIFEST.json",
+            "UNFOLD_EXPORT_SHA256SUMS.txt",
+        } <= names
 
 
 def test_security_headers_and_static_assets(tmp_path, monkeypatch):
