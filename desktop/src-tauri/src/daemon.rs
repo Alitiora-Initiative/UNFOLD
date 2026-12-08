@@ -4,7 +4,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{atomic::{AtomicBool, Ordering}, mpsc as std_mpsc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -55,6 +55,7 @@ pub struct CoreDaemonProcess {
     endpoint: CoreEndpoint,
     #[cfg(unix)]
     runtime_dir: PathBuf,
+    stopped: AtomicBool,
 }
 
 impl CoreDaemonProcess {
@@ -133,6 +134,7 @@ impl CoreDaemonProcess {
             endpoint,
             #[cfg(unix)]
             runtime_dir,
+            stopped: AtomicBool::new(false),
         };
         process.wait_until_ready(Duration::from_secs(20))?;
         Ok(process)
@@ -181,22 +183,7 @@ impl CoreDaemonProcess {
     }
 
     fn exchange(&self, message_type: u16, payload: &[u8]) -> io::Result<(u16, Vec<u8>)> {
-        let request = encode_frame(message_type, payload)?;
-        match &self.endpoint {
-            #[cfg(unix)]
-            CoreEndpoint::Unix(path) => {
-                use std::os::unix::net::UnixStream;
-                let mut stream = UnixStream::connect(path)?;
-                stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-                stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-                exchange_stream(&mut stream, &request)
-            }
-            #[cfg(windows)]
-            CoreEndpoint::NamedPipe(name) => {
-                let mut stream = OpenOptions::new().read(true).write(true).open(name)?;
-                exchange_stream(&mut stream, &request)
-            }
-        }
+        exchange_endpoint(&self.endpoint, message_type, payload)
     }
 
     pub fn status(&self) -> CoreEngineStatus {
@@ -218,7 +205,7 @@ impl CoreDaemonProcess {
             }
             Err(_) => {
                 return CoreEngineStatus {
-                    available: false,
+                    ipc_ready: false,
                     process_id: None,
                     protocol_version: None,
                     daemon: None,
@@ -228,7 +215,7 @@ impl CoreDaemonProcess {
         };
         if process_id.is_none() {
             return CoreEngineStatus {
-                available: false,
+                ipc_ready: false,
                 process_id: None,
                 protocol_version: None,
                 daemon: None,
@@ -244,7 +231,7 @@ impl CoreDaemonProcess {
                 error: None,
             },
             Err(error) => CoreEngineStatus {
-                available: false,
+                ipc_ready: false,
                 process_id,
                 protocol_version: None,
                 daemon: None,
@@ -258,8 +245,18 @@ impl CoreDaemonProcess {
     }
 
     fn stop_inner(&self) {
-        let empty_map = [0x80];
-        if let Ok((message_type, response)) = self.exchange(MSG_SHUTDOWN, &empty_map) {
+        if self.stopped.swap(true, Ordering::AcqRel) {
+            return;
+        }
+
+        let endpoint = self.endpoint.clone();
+        let (sender, receiver) = std_mpsc::sync_channel(1);
+        let shutdown_payload = vec![0x80];
+        thread::spawn(move || {
+            let result = exchange_endpoint(&endpoint, MSG_SHUTDOWN, &shutdown_payload);
+            let _ = sender.send(result);
+        });
+        if let Ok(Ok((message_type, response))) = receiver.recv_timeout(Duration::from_secs(2)) {
             if message_type == MSG_SHUTDOWN {
                 let _ = rmp_serde::from_slice::<CoreReply>(&response);
             }
@@ -349,6 +346,29 @@ fn random_hex(bytes: usize) -> io::Result<String> {
     let mut random = vec![0u8; bytes];
     getrandom::getrandom(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
     Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn exchange_endpoint(
+    endpoint: &CoreEndpoint,
+    message_type: u16,
+    payload: &[u8],
+) -> io::Result<(u16, Vec<u8>)> {
+    let request = encode_frame(message_type, payload)?;
+    match endpoint {
+        #[cfg(unix)]
+        CoreEndpoint::Unix(path) => {
+            use std::os::unix::net::UnixStream;
+            let mut stream = UnixStream::connect(path)?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+            exchange_stream(&mut stream, &request)
+        }
+        #[cfg(windows)]
+        CoreEndpoint::NamedPipe(name) => {
+            let mut stream = OpenOptions::new().read(true).write(true).open(name)?;
+            exchange_stream(&mut stream, &request)
+        }
+    }
 }
 
 fn encode_frame(message_type: u16, payload: &[u8]) -> io::Result<Vec<u8>> {
