@@ -88,12 +88,19 @@ creates a fresh private runtime directory and a mode-0600 socket; on Windows,
 it uses a per-launch named pipe that rejects remote clients. Startup fails if
 the daemon or adjacent sandbox launcher is missing, if the daemon exits during
 startup, or if the versioned Ping handshake does not return the matching nonce.
-On normal application exit, the host requests Shutdown, waits briefly for the
-daemon to exit, and force-terminates it only if the graceful path fails.
+On normal application exit, the host requests Shutdown and allows up to
+12 seconds for the daemon to finish its bounded cleanup before force-terminating
+it. The daemon rejects new work after shutdown begins, cancels registered
+SandboxExecute and ShellExecute processes, notifies PTY handlers to terminate
+and reap their child process, and joins active IPC connection handlers for a
+bounded period. The daemon removes the Unix socket only after that handler
+drain.
 
 The native endpoint is local IPC, not a network API or a cross-user security
 boundary. A process running as the same OS user may be able to access that
 user's local IPC resources. Do not put long-lived secrets in IPC payloads.
+The shutdown deadline is a process-cleanup bound, not a guarantee that an
+uncooperative or kernel-stuck child can be safely reaped before the host timeout.
 
 The next desktop milestone is a separately reviewed Tauri-to-daemon PTY bridge
 and truthful runtime capability reporting. Until then, the IPC status command
