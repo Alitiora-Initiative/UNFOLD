@@ -5,6 +5,10 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Instant,
 };
 
@@ -66,6 +70,22 @@ impl ShellVm {
     }
 
     pub fn execute(&self, workspace: impl AsRef<Path>, source: &str) -> std::io::Result<ShellResult> {
+        self.execute_with_cancellation(
+            workspace,
+            source,
+            Arc::new(AtomicBool::new(false)),
+        )
+    }
+
+    pub fn execute_with_cancellation(
+        &self,
+        workspace: impl AsRef<Path>,
+        source: &str,
+        cancellation: Arc<AtomicBool>,
+    ) -> std::io::Result<ShellResult> {
+        if cancellation.load(Ordering::Acquire) {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "shell command was cancelled"));
+        }
         if source.is_empty() || source.len() > MAX_COMMAND_BYTES || source.contains('\0') {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "shell source is empty, oversized or contains NUL"));
         }
@@ -73,6 +93,9 @@ impl ShellVm {
         let start = Instant::now();
         if is_structured_pipeline(&pipeline) {
             let bytecode = compile_structured_pipeline(&pipeline)?;
+            if cancellation.load(Ordering::Acquire) {
+                return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "shell command was cancelled"));
+            }
             let output = execute_bytecode(&bytecode)?;
             return Ok(ShellResult {
                 exit_code: 0,
@@ -93,7 +116,7 @@ impl ShellVm {
             environment: safe_runtime_environment(),
             limits: self.limits.clone(),
         };
-        let result = self.runner.execute(request)?;
+        let result = self.runner.execute_with_cancellation(request, cancellation)?;
         Ok(from_process_result(result))
     }
 }
