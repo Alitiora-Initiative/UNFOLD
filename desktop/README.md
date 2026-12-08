@@ -83,11 +83,16 @@ database encryption and native IPC hardening remain future release gates.
 ## Shared-core integration status
 
 The Tauri host now owns the daemon process lifecycle. The daemon database and log
-are stored under the per-user application-data directory. On Unix, the host
-creates a fresh private runtime directory and a mode-0600 socket; on Windows,
-it uses a per-launch named pipe that rejects remote clients. Startup fails if
-the daemon or adjacent sandbox launcher is missing, if the daemon exits during
-startup, or if the versioned Ping handshake does not return the matching nonce.
+are stored under the per-user application-data directory. The host clears the
+child environment before startup, then passes only the daemon database path,
+sandbox-launcher path, logging level, per-launch IPC endpoint, and allowlisted
+cgroup/rootfs/UID/GID configuration (plus `SystemRoot` on Windows). Unrelated
+API keys and developer environment variables are not inherited. On Unix, the
+host creates a fresh private runtime directory and a mode-0600 socket; on
+Windows, it uses a per-launch named pipe that rejects remote clients. Startup
+fails if the daemon or adjacent sandbox launcher is missing, if the daemon
+exits during startup, or if the versioned Ping handshake does not return the
+matching nonce.
 On normal application exit, the host requests Shutdown and allows up to
 12 seconds for the daemon to finish its bounded cleanup before force-terminating
 it. The daemon rejects new work after shutdown begins, cancels registered
