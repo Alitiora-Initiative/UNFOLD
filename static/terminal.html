@@ -71,7 +71,7 @@ session will fail closed instead of running directly on the host.</pre>
         </section>
         <section class="info-card">
           <h2>Current console scope</h2>
-          <p>This first console supports ordinary shell commands and streamed PTY output. It is not yet a full VT emulator for interactive full-screen applications, advanced cursor controls or terminal colour rendering.</p>
+          <p>This first console supports ordinary shell commands and streamed PTY output. Output is acknowledged in a 32-event window per session, with bounded native input and socket queues. It is not yet a full VT emulator for interactive full-screen applications, advanced cursor controls or terminal colour rendering.</p>
         </section>
         <section class="info-card">
           <h2>Host readiness</h2>
