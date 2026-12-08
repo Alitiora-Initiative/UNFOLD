@@ -451,6 +451,14 @@ fn internal_error(message: String) -> ErrorResponse {
     ErrorResponse { code: "internal_error".into(), message }
 }
 
+async fn cancel_and_drain_active_executions(state: &CoreState) {
+    state.cancel_active_executions();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while state.active_execution_count() > 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 pub async fn run_daemon() -> io::Result<()> {
     let (shutdown, mut shutdown_rx) = watch::channel(false);
     let state = Arc::new(CoreState::from_environment(shutdown)?);
@@ -472,17 +480,12 @@ pub async fn run_daemon() -> io::Result<()> {
                 }
                 signal = tokio::signal::ctrl_c() => {
                     signal?;
+                    cancel_and_drain_active_executions(&state).await;
                     break;
                 }
                 changed = shutdown_rx.changed() => {
                     if changed.is_ok() && *shutdown_rx.borrow() {
-                        state.cancel_active_executions();
-                        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                        while state.active_execution_count() > 0
-                            && std::time::Instant::now() < deadline
-                        {
-                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                        }
+                        cancel_and_drain_active_executions(&state).await;
                         break;
                     }
                 }
@@ -511,17 +514,12 @@ pub async fn run_daemon() -> io::Result<()> {
                 }
                 signal = tokio::signal::ctrl_c() => {
                     signal?;
+                    cancel_and_drain_active_executions(&state).await;
                     break;
                 }
                 changed = shutdown_rx.changed() => {
                     if changed.is_ok() && *shutdown_rx.borrow() {
-                        state.cancel_active_executions();
-                        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                        while state.active_execution_count() > 0
-                            && std::time::Instant::now() < deadline
-                        {
-                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                        }
+                        cancel_and_drain_active_executions(&state).await;
                         break;
                     }
                 }
