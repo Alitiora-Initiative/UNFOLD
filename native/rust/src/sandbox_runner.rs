@@ -598,11 +598,6 @@ fn wait_linux_child(
     cancellation: &AtomicBool,
     timeout_ms: u64,
 ) -> io::Result<(ExitStatus, bool, bool)> {
-    child: &mut std::process::Child,
-    cgroup: Option<&Cgroup>,
-    cancellation: &AtomicBool,
-    timeout_ms: u64,
-) -> io::Result<(ExitStatus, bool, bool)> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     loop {
         if cancellation.load(Ordering::Acquire) {
