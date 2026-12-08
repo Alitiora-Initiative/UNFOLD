@@ -16,6 +16,7 @@
   let sessionId = null;
   let streamChannel = null;
   let pendingOutputAcks = [];
+  let pendingTerminalEvent = null;
   let decoder = new TextDecoder("utf-8");
   let resizeObserver = null;
   let resizeQueued = false;
@@ -58,6 +59,22 @@
     if (connected) input.focus();
   }
 
+  function finishSession(event) {
+    if (event.kind === "exit") {
+      appendOutput(decoder.decode());
+      appendOutput("\n[PTY exited: " + (event.status || (event.success ? "success" : "failed")) + "]\n");
+      setStatus("SESSION ENDED", "");
+    } else {
+      appendOutput("\n[PTY error: " + (event.message || "unknown error") + "]\n");
+      setStatus("SESSION ERROR", "error");
+    }
+    sessionId = null;
+    streamChannel = null;
+    pendingOutputAcks = [];
+    pendingTerminalEvent = null;
+    setConnected(false);
+  }
+
   function tauriCore() {
     const core = window.__TAURI__?.core;
     if (!core || typeof core.invoke !== "function" || typeof core.Channel !== "function") {
@@ -96,18 +113,13 @@
           const bytes = new Uint8Array(event.bytes || []);
           appendOutput(decoder.decode(bytes, { stream: true }));
           acknowledgeOutput(event.sequence);
-        } else if (event.kind === "exit") {
-          appendOutput("\n[PTY exited: " + (event.status || (event.success ? "success" : "failed")) + "]\n");
-          sessionId = null;
-          streamChannel = null;
-          setConnected(false);
-          setStatus("SESSION ENDED", "");
-        } else if (event.kind === "error") {
-          appendOutput("\n[PTY error: " + (event.message || "unknown error") + "]\n");
-          sessionId = null;
-          streamChannel = null;
-          setConnected(false);
-          setStatus("SESSION ERROR", "error");
+        } else if (event.kind === "exit" || event.kind === "error") {
+          // A very short-lived shell may finish before pty_open returns its ID.
+          if (!sessionId) {
+            pendingTerminalEvent = event;
+            return;
+          }
+          finishSession(event);
         }
       };
       sessionId = await core.invoke("pty_open", {
@@ -118,6 +130,10 @@
       const acknowledgements = pendingOutputAcks;
       pendingOutputAcks = [];
       acknowledgements.forEach(acknowledgeOutput);
+      if (pendingTerminalEvent) {
+        finishSession(pendingTerminalEvent);
+        return;
+      }
       setConnected(true);
       setStatus("PTY SESSION ACTIVE", "live");
       appendOutput("[Connected. Commands run inside the managed sandbox workspace.]\n");
