@@ -24,6 +24,14 @@ pub struct PtySession {
     child: Mutex<Box<dyn Child + Send + Sync>>,
 }
 
+impl Drop for PtySession {
+    fn drop(&mut self) {
+        if let Ok(child) = self.child.get_mut() {
+            let _ = child.kill();
+        }
+    }
+}
+
 impl PtySession {
     pub fn spawn_sandboxed(request: PtyLaunchRequest) -> io::Result<Self> {
         if !request.sandbox_launcher.is_absolute()
