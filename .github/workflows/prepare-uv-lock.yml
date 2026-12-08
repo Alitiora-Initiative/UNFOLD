@@ -9,7 +9,11 @@ on:
       - ".github/workflows/prepare-uv-lock.yml"
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: uv-lock-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   resolve:
@@ -28,10 +32,14 @@ jobs:
         run: |
           uv lock --python 3.12
           uv sync --no-dev --locked --no-editable
-      - name: Upload generated lockfile
-        uses: actions/upload-artifact@v4
-        with:
-          name: unfold-uv-lockfile
-          path: uv.lock
-          if-no-files-found: error
-          retention-days: 2
+      - name: Commit regenerated lockfile
+        run: |
+          if [ -z "$(git status --short -- uv.lock)" ]; then
+            echo "uv.lock is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          git commit -m "chore(deps): refresh uv lockfile"
+          git push origin "HEAD:$GITHUB_REF_NAME"
