@@ -431,9 +431,9 @@ where
                 return Ok(());
             }
             if message_type == IPC_PTY_OUTPUT {
-                let sequence = next_output_sequence;
-                next_output_sequence = next_output_sequence.saturating_add(1);
-                forward_output(&on_event, &payload, sequence)?;
+                // Once the user closes a session, drain trailing PTY data without
+                // creating new renderer events. The close path must not bypass the
+                // bounded acknowledgement window.
                 continue;
             }
             if message_type == IPC_PTY_RESIZE {
