@@ -238,9 +238,7 @@ impl PtySessionManager {
     }
 
     pub fn input(&self, session_id: &str, bytes: Vec<u8>) -> Result<(), String> {
-        if bytes.is_empty() || bytes.len() > MAX_INPUT_BYTES {
-            return Err("PTY input must contain between 1 byte and 16 KiB.".into());
-        }
+        validate_input(&bytes).map_err(|error| error.to_string())?;
         self.with_session(session_id, |entry| {
             entry.command_tx.send(PtyCommand::Input(bytes))
                 .map_err(|_| "PTY session is no longer accepting input.".to_string())
@@ -507,6 +505,16 @@ fn random_session_id() -> io::Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+fn validate_input(bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() || bytes.len() > MAX_INPUT_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "PTY input must contain between 1 byte and 16 KiB",
+        ));
+    }
+    Ok(())
+}
+
 fn validate_dimensions(rows: u16, columns: u16) -> io::Result<()> {
     if !(10..=100).contains(&rows) || !(40..=300).contains(&columns) {
         return Err(io::Error::new(
@@ -557,7 +565,6 @@ mod tests {
             bytes: vec![0x03, b'\n'],
         }).expect("MessagePack PTY input");
         let frame = encode_frame(IPC_PTY_INPUT, &payload).expect("encoded PTY frame");
-        let mut cursor = std::io::Cursor::new(frame.clone());
         let header = &frame[..IPC_HEADER_LEN];
         assert_eq!(u32::from_be_bytes(header[0..4].try_into().expect("magic")), IPC_MAGIC);
         assert_eq!(u16::from_be_bytes([header[5], header[6]]), IPC_PTY_INPUT);
@@ -567,13 +574,13 @@ mod tests {
         );
         let decoded: PtyInputRequest = rmp_serde::from_slice(&payload).expect("decode PTY input");
         assert_eq!(decoded.bytes, vec![0x03, b'\n']);
-        cursor.set_position(0);
     }
 
     #[test]
-    fn pty_input_limit_rejects_large_renderer_payloads() {
-        assert!(MAX_INPUT_BYTES == 16 * 1024);
-        assert!(validate_dimensions(28, 100).is_ok());
+    fn pty_input_limit_rejects_empty_and_oversized_renderer_payloads() {
+        assert!(validate_input(&[b'x']).is_ok());
+        assert!(validate_input(&[]).is_err());
+        assert!(validate_input(&vec![b'x'; MAX_INPUT_BYTES + 1]).is_err());
     }
 
     #[test]
