@@ -40,9 +40,12 @@ match tested artifacts, not merely Rust cross-compilation.
 
 - The Tauri host locates the bundled Python/FastAPI service, Rust core daemon
   and sandbox launcher. The binaries must match the host OS and architecture.
-- It allocates an ephemeral loopback port for the Python service, starts it with
-  the user's application-data directory and a per-launch local API credential,
-  and waits for the readiness route before creating the main webview.
+- It reserves the fixed loopback origin `http://127.0.0.1:43829`, starts
+  the Python service with the user's application-data directory and a per-launch
+  local API credential, and verifies a fresh HMAC-SHA256 challenge-response at
+  `/api/desktop/handshake` before creating the main webview. The launch
+  credential is never sent in the readiness probe. The generic read-only
+  `/api/ready` endpoint remains a health check, not an identity proof.
 - The host separately creates a per-launch local IPC endpoint for the Rust
   daemon. Unix uses a private runtime directory and owner-only socket; Windows
   uses a unique local named pipe that rejects remote clients.
@@ -57,6 +60,12 @@ match tested artifacts, not merely Rust cross-compilation.
 - The daemon stores immutable snapshots in its own SQLite database under the
   application-data directory. The host waits for a version-1 Ping with a
   matching random nonce before it considers daemon IPC ready.
+- The external main webview receives a Tauri remote capability only
+  for `http://127.0.0.1:43829/**`. Its permission file allows the six
+  PTY/core-status commands only; `build.rs` also registers only that custom
+  command allowlist. The backend child is monitored and an unexpected exit
+  closes the desktop process rather than leaving a trusted-origin takeover
+  window.
 - A Tauri diagnostic command reports IPC readiness only. It does not claim
   that the OS sandbox can run on the current machine or that a terminal UI is
   present.
@@ -74,7 +83,8 @@ match tested artifacts, not merely Rust cross-compilation.
   feature does not require a remote model/provider.
 
 The desktop now exposes a managed native PTY console through a typed
-Tauri-to-daemon bridge. The first UI supports ordinary shell input/output,
+Tauri-to-daemon bridge and a least-privilege remote capability for the fixed
+loopback origin. The first UI supports ordinary shell input/output,
 resize, interrupt and close; it is not a full VT/xterm emulator and does not
 support colour/cursor control, alternate screens or full-screen terminal
 applications. Output delivery is windowed to 32 unacknowledged Tauri events
