@@ -447,8 +447,12 @@ where
     // PTY output can be noisy. Keep socket writes on a bounded writer task so
     // a slow renderer cannot stop this handler from receiving input or close.
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<Frame>(64);
-    let writer_task = AbortOnDrop(tokio::spawn(async move {
+    let (writer_space_tx, mut writer_space_rx) = watch::channel(0u64);
+    let _writer_task = AbortOnDrop(tokio::spawn(async move {
+        let mut space_epoch = 0u64;
         while let Some(frame) = outbound_rx.recv().await {
+            space_epoch = space_epoch.wrapping_add(1);
+            let _ = writer_space_tx.send(space_epoch);
             write_frame(&mut writer, &frame).await?;
         }
         Ok::<(), io::Error>(())
@@ -467,6 +471,11 @@ where
 
     loop {
         tokio::select! {
+            writer_space = writer_space_rx.changed() => {
+                if writer_space.is_err() {
+                    return Err(io::Error::new(io::ErrorKind::BrokenPipe, "PTY socket writer has closed"));
+                }
+            }
             changed = shutdown_rx.changed() => {
                 if changed.is_ok() && *shutdown_rx.borrow() {
                     let _ = session.terminate();
