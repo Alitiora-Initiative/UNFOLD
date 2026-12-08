@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tokio::{
@@ -33,6 +33,7 @@ pub struct CoreState {
     pub sandbox_launcher: PathBuf,
     active_executions: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     shutdown: watch::Sender<bool>,
+    shutting_down: Arc<AtomicBool>,
 }
 
 impl CoreState {
@@ -80,6 +81,7 @@ impl CoreState {
             sandbox_launcher,
             active_executions: Arc::new(Mutex::new(HashMap::new())),
             shutdown,
+            shutting_down: Arc::new(AtomicBool::new(false)),
         })
     }
 }
@@ -625,6 +627,7 @@ mod shutdown_tests {
             sandbox_launcher: std::env::current_exe().expect("test executable"),
             active_executions: Arc::new(Mutex::new(HashMap::new())),
             shutdown,
+            shutting_down: Arc::new(AtomicBool::new(false)),
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let active = Arc::clone(&state.active_executions);
@@ -661,6 +664,7 @@ mod shutdown_tests {
             sandbox_launcher: std::env::current_exe().expect("test executable"),
             active_executions: Arc::new(Mutex::new(HashMap::new())),
             shutdown,
+            shutting_down: Arc::new(AtomicBool::new(false)),
         });
 
         let (mut client, server) = tokio::io::duplex(2048);
