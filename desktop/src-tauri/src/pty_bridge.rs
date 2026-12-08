@@ -25,6 +25,7 @@ const IPC_PTY_OUTPUT: u16 = 10;
 const IPC_PTY_EXIT: u16 = 11;
 const IPC_ERROR: u16 = 12;
 const MAX_INPUT_BYTES: usize = 16 * 1024;
+const MAX_PENDING_COMMANDS: usize = 64;
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -109,7 +110,7 @@ enum PtyCommand {
 
 #[derive(Clone)]
 struct PtySessionEntry {
-    command_tx: mpsc::UnboundedSender<PtyCommand>,
+    command_tx: mpsc::Sender<PtyCommand>,
     done_rx: watch::Receiver<bool>,
 }
 
@@ -205,7 +206,7 @@ impl PtySessionManager {
         }
 
         let session_id = random_session_id().map_err(|error| error.to_string())?;
-        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        let (command_tx, command_rx) = mpsc::channel(MAX_PENDING_COMMANDS);
         let (done_tx, done_rx) = watch::channel(false);
         {
             let mut sessions = self.sessions.lock()
@@ -240,16 +241,22 @@ impl PtySessionManager {
     pub fn input(&self, session_id: &str, bytes: Vec<u8>) -> Result<(), String> {
         validate_input(&bytes).map_err(|error| error.to_string())?;
         self.with_session(session_id, |entry| {
-            entry.command_tx.send(PtyCommand::Input(bytes))
-                .map_err(|_| "PTY session is no longer accepting input.".to_string())
+            entry.command_tx.try_send(PtyCommand::Input(bytes))
+                .map_err(|error| match error {
+                    mpsc::error::TrySendError::Full(_) => "PTY input queue is full; wait for the terminal to catch up.".to_string(),
+                    mpsc::error::TrySendError::Closed(_) => "PTY session is no longer accepting input.".to_string(),
+                })
         })
     }
 
     pub fn resize(&self, session_id: &str, rows: u16, columns: u16) -> Result<(), String> {
         validate_dimensions(rows, columns).map_err(|error| error.to_string())?;
         self.with_session(session_id, |entry| {
-            entry.command_tx.send(PtyCommand::Resize { rows, columns })
-                .map_err(|_| "PTY session is no longer accepting resize requests.".to_string())
+            entry.command_tx.try_send(PtyCommand::Resize { rows, columns })
+                .map_err(|error| match error {
+                    mpsc::error::TrySendError::Full(_) => "PTY command queue is full; wait for the terminal to catch up.".to_string(),
+                    mpsc::error::TrySendError::Closed(_) => "PTY session is no longer accepting resize requests.".to_string(),
+                })
         })
     }
 
@@ -260,7 +267,9 @@ impl PtySessionManager {
             sessions.get(session_id).cloned()
                 .ok_or_else(|| "PTY session was not found or is already closed.".to_string())?
         };
-        entry.command_tx.send(PtyCommand::Close)
+        tokio::time::timeout(Duration::from_secs(1), entry.command_tx.send(PtyCommand::Close))
+            .await
+            .map_err(|_| "PTY command queue did not accept the close request.".to_string())?
             .map_err(|_| "PTY session has already disconnected.".to_string())?;
         let mut done = entry.done_rx;
         tokio::time::timeout(Duration::from_secs(4), async {
@@ -280,7 +289,7 @@ impl PtySessionManager {
     pub fn shutdown(&self) {
         if let Ok(sessions) = self.sessions.lock() {
             for entry in sessions.values() {
-                let _ = entry.command_tx.send(PtyCommand::Close);
+                let _ = entry.command_tx.try_send(PtyCommand::Close);
             }
         }
     }
@@ -306,7 +315,7 @@ impl Drop for PtySessionManager {
 
 async fn run_session<S>(
     stream: S,
-    mut command_rx: mpsc::UnboundedReceiver<PtyCommand>,
+    mut command_rx: mpsc::Receiver<PtyCommand>,
     on_event: Channel<PtyEvent>,
 ) -> io::Result<()>
 where
