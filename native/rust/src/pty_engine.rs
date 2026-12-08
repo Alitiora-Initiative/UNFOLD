@@ -18,15 +18,20 @@ pub struct PtyLaunchRequest {
     pub limits: ResourceLimits,
 }
 
+fn output_budget_exceeded(emitted_bytes: usize, incoming_bytes: usize, limit_bytes: usize) -> bool {
+    incoming_bytes > limit_bytes.saturating_sub(emitted_bytes)
+}
+
 pub struct PtySession {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    child: Mutex<Box<dyn Child + Send + Sync>>,
+    child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
+    output_limit_bytes: usize,
 }
 
 impl Drop for PtySession {
     fn drop(&mut self) {
-        if let Ok(child) = self.child.get_mut() {
+        if let Ok(mut child) = self.child.lock() {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -39,9 +44,11 @@ impl PtySession {
             || !request.executable.is_absolute()
             || request.rows == 0
             || request.columns == 0
+            || request.limits.max_output_bytes == 0
         {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "PTY launcher, executable and dimensions must be valid"));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "PTY launcher, executable, dimensions and output budget must be valid"));
         }
+        let output_limit_bytes = request.limits.max_output_bytes;
         let pty_system = native_pty_system();
         let pair = pty_system.openpty(PtySize {
             rows: request.rows,
@@ -115,22 +122,40 @@ impl PtySession {
         Ok(Self {
             master: Mutex::new(pair.master),
             writer: Arc::new(Mutex::new(writer)),
-            child: Mutex::new(child),
+            child: Arc::new(Mutex::new(child)),
+            output_limit_bytes,
         })
     }
 
     pub async fn stream_output(&self, sender: mpsc::Sender<Vec<u8>>) -> io::Result<()> {
         let mut reader = self.master.lock()
-            .map_err(|_| io::Error::other("PTY master lock is poisoned"))?
+            .map_err(|error| io::Error::other(format!("PTY master lock is poisoned: {error}")))?
             .try_clone_reader()
             .map_err(|error| io::Error::other(format!("PTY reader clone failed: {error}")))?;
+        let output_limit_bytes = self.output_limit_bytes;
+        let child = Arc::clone(&self.child);
         tokio::task::spawn_blocking(move || {
             let mut buffer = [0u8; 16 * 1024];
+            let mut emitted_bytes = 0usize;
             loop {
                 let count = reader.read(&mut buffer)?;
                 if count == 0 {
                     return Ok(());
                 }
+                if output_budget_exceeded(emitted_bytes, count, output_limit_bytes) {
+                    let remaining = output_limit_bytes.saturating_sub(emitted_bytes);
+                    if remaining > 0 {
+                        let _ = sender.blocking_send(buffer[..remaining].to_vec());
+                    }
+                    if let Ok(mut child) = child.lock() {
+                        let _ = child.kill();
+                    }
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "PTY session exceeded its configured output byte budget and was terminated",
+                    ));
+                }
+                emitted_bytes = emitted_bytes.saturating_add(count);
                 if sender.blocking_send(buffer[..count].to_vec()).is_err() {
                     return Ok(());
                 }
@@ -200,6 +225,14 @@ pub fn launcher_request_from_cli(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_budget_rejects_chunks_that_exceed_the_cumulative_session_limit() {
+        assert!(!output_budget_exceeded(0, 16, 16));
+        assert!(output_budget_exceeded(15, 2, 16));
+        assert!(output_budget_exceeded(16, 1, 16));
+        assert!(output_budget_exceeded(usize::MAX, 1, 16));
+    }
 
     #[test]
     fn pty_launch_requires_absolute_executables_and_nonzero_dimensions() {

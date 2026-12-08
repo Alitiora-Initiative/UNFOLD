@@ -11,7 +11,7 @@
     "test:terminal": "node --test tests/terminal/*.test.mjs"
   },
   "dependencies": {
-    "@xterm/addon-fit": "0.10.0",
+    "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/xterm": "6.0.0"
   },

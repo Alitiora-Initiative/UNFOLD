@@ -111,7 +111,7 @@ impl Default for ResourceLimits {
             memory_bytes: 1024 * 1024 * 1024,
             max_processes: 64,
             max_open_files: 256,
-            max_output_bytes: 2 * 1024 * 1024,
+            max_output_bytes: 32 * 1024 * 1024,
         }
     }
 }

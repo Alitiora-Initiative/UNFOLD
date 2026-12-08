@@ -5,6 +5,8 @@
 venv/
 env/
 node_modules/
+/static/terminal.bundle.js
+/static/vendor/xterm.css
 vendor/
 __pycache__/
 *.py[cod]

@@ -238,6 +238,7 @@ import {
   async function startSession() {
     if (sessionId || connecting) return;
     connecting = true;
+    lastOutputSequence = 0;
     setConnected(false);
     pendingEvents = [];
     setStatus("STARTING SANDBOXED PTY", "");
