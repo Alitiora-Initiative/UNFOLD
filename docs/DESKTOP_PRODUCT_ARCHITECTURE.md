@@ -78,9 +78,11 @@ Tauri-to-daemon bridge. The first UI supports ordinary shell input/output,
 resize, interrupt and close; it is not a full VT/xterm emulator and does not
 support colour/cursor control, alternate screens or full-screen terminal
 applications. Output delivery is windowed to 32 unacknowledged Tauri events
-per session. The daemon's socket writer has a bounded 64-frame queue, and the
-desktop session manager has a bounded 64-command queue; saturated input and
-resize requests return a busy error. The daemon keeps accepting input while
+per session, backed by its own 32-entry acknowledgement queue. The daemon
+uses a bounded 64-frame socket-writer queue and a bounded 64-chunk PTY-reader
+queue; the desktop session manager uses a separate bounded 64-command
+input/resize/close queue. Saturated input and resize requests return a busy
+error. The daemon keeps accepting input while
 socket output is congested. Stress testing under slow-renderer and disconnect
 conditions remains required. Desktop Build & Verify jobs are still not routed
 through the daemon; the existing web worker remains Docker-first. Linux PTY
