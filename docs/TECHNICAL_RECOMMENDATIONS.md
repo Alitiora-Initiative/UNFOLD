@@ -44,7 +44,7 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 2. **Make runtime readiness explicit and multi-dimensional.**
    - Keep **ipc_ready** separate from **sandbox_ready**, **pty_ready**, **rootfs_ready** and **cgroup_ready**.
    - A successful Ping proves only that the daemon is alive and speaking the expected protocol.
-   - The Python sidecar startup proof now uses a fresh challenge and HMAC-SHA256 response; the launch secret is not sent to the candidate listener. The webview is pinned to one loopback origin, and its remote Tauri capability is limited to the main window and six PTY/core-status commands.
+   - The Python sidecar startup proof now uses a fresh challenge and HMAC-SHA256 response; the launch secret is not sent to the candidate listener. The Tauri remote capability matches only `http://127.0.0.1:43829/static/terminal.html`, is attached to the main window, and exposes six PTY/core-status commands; other webview routes do not match it.
    - Monitor the sidecar after launch and terminate the desktop if the trusted backend exits; do not leave the fixed origin available for a replacement process.
    - Return structured diagnostic codes with remediation steps. A missing runner rootfs, delegated cgroup, platform policy or sidecar must be visible and fail closed.
    - Never silently substitute an unsandboxed host subprocess.
