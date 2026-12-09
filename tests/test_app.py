@@ -447,21 +447,21 @@ def test_project_environment_lock_download_is_owner_scoped_and_deterministic(
         "files": [
             {
                 "path": "Cargo.toml",
-                "content": '[package]\\nname = "portable"\\nversion = "0.1.0"\\nedition = "2021"\\n',
+                "content": '[package]\nname = "portable"\nversion = "0.1.0"\nedition = "2021"\n',
             },
-            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\\n"},
+            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\n"},
             {
                 "path": "unfold.project.toml",
                 "content": (
-                    'format = "unfold.project"\\n'
-                    'format_version = 1\\n'
-                    '[project]\\n'
-                    'name = "Portable Rust project"\\n'
-                    'stack = "Rust"\\n'
-                    '[environment]\\n'
-                    'runner_profile = "rust"\\n'
-                    'target = "linux-x86_64"\\n'
-                    'dependency_policy = "registered-profile"\\n'
+                    'format = "unfold.project"\n'
+                    'format_version = 1\n'
+                    '[project]\n'
+                    'name = "Portable Rust project"\n'
+                    'stack = "Rust"\n'
+                    '[environment]\n'
+                    'runner_profile = "rust"\n'
+                    'target = "linux-x86_64"\n'
+                    'dependency_policy = "registered-profile"\n'
                 ),
             },
         ],
@@ -495,7 +495,7 @@ def test_project_environment_lock_download_requires_valid_descriptor(
         "name": "Default project",
         "summary": "No environment declaration.",
         "stack": "Python",
-        "files": [{"path": "main.py", "content": "print('hello')\\n"}],
+        "files": [{"path": "main.py", "content": "print('hello')\n"}],
     }
     monkeypatch.setattr(storage, "get_code_project", lambda project_id, owner_id: record)
 
