@@ -219,6 +219,8 @@ The durable queue requires server-side PostgreSQL. To activate the default Docke
     docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
     python -m app.build_worker
 
+A finished job can be downloaded with `GET /api/build-jobs/{job_id}/download`. The owner-only ZIP contains the immutable source snapshot, queue-time manifest, execution evidence, bounded build logs, a result summary and SHA-256 checksums. It is a **source-and-evidence bundle**, not a compiled binary package or signed attestation; jobs still running cannot be downloaded.
+
 See [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md) for worker environment, local-image pinning, limits, evidence fields and host-hardening requirements.
 
 Before production use, run the API migration preflight:
