@@ -1,3 +1,4 @@
+import hashlib
 import io
 import zipfile
 
@@ -374,6 +375,8 @@ def test_build_result_download_returns_owner_scoped_deterministic_bundle(tmp_pat
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
+    assert response.headers["X-UNFOLD-Bundle-Format"] == "unfold.build-result.v1"
+    assert response.headers["X-UNFOLD-Bundle-SHA256"] == hashlib.sha256(response.content).hexdigest()
     assert 'filename="tiny-calculator-build-1234567890-build.zip"' in response.headers["content-disposition"]
     assert calls["job_id"] == "build-1234567890"
     assert isinstance(calls["owner_id"], str) and calls["owner_id"]
