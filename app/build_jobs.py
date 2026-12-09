@@ -10,6 +10,7 @@ import os
 from uuid import uuid4
 
 from app import database, storage
+from app.build_manifest import canonical_json, create_build_manifest
 from app.project_schema import CodeProjectDocument
 
 MAX_LOG_CHARS = 24_000
@@ -67,7 +68,11 @@ def _connect():
             logs TEXT NOT NULL DEFAULT '',
             error_code TEXT,
             cancel_requested INTEGER NOT NULL DEFAULT 0,
-            evidence_json TEXT NOT NULL DEFAULT '{}'
+            evidence_json TEXT NOT NULL DEFAULT '{}',
+            build_manifest_json TEXT NOT NULL DEFAULT '{}',
+            build_manifest_sha256 TEXT,
+            runner_profile TEXT,
+            runner_image_reference TEXT
         )
         """
     )
@@ -78,6 +83,15 @@ def _connect():
         connection.execute(
             "ALTER TABLE build_jobs ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '{}'"
         )
+    manifest_columns = {
+        "build_manifest_json": "TEXT NOT NULL DEFAULT '{}'",
+        "build_manifest_sha256": "TEXT",
+        "runner_profile": "TEXT",
+        "runner_image_reference": "TEXT",
+    }
+    for name, definition in manifest_columns.items():
+        if name not in columns:
+            connection.execute(f"ALTER TABLE build_jobs ADD COLUMN {name} {definition}")
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_build_jobs_owner_queued ON build_jobs(owner_id, queued_at DESC)"
     )
@@ -97,9 +111,26 @@ def _row_to_public(row) -> dict:
             evidence = {}
     except (KeyError, TypeError, ValueError):
         evidence = {}
+    try:
+        manifest_value = row["build_manifest_json"]
+        manifest = json.loads(manifest_value) if isinstance(manifest_value, str) else manifest_value
+        if not isinstance(manifest, dict):
+            manifest = {}
+    except (KeyError, TypeError, ValueError):
+        manifest = {}
+    try:
+        manifest_sha256 = row["build_manifest_sha256"]
+        runner_profile = row["runner_profile"]
+        runner_image_reference = row["runner_image_reference"]
+    except (KeyError, IndexError):
+        manifest_sha256 = runner_profile = runner_image_reference = None
     return {
         "id": row["id"],
         "source_sha256": hashlib.sha256(source_json.encode("utf-8")).hexdigest(),
+        "build_manifest": manifest,
+        "build_manifest_sha256": manifest_sha256,
+        "runner_profile": runner_profile,
+        "runner_image_reference": runner_image_reference,
         "build_evidence": evidence,
         "project_id": row["project_id"],
         "project_version": int(row["project_version"]),
@@ -137,6 +168,14 @@ def create_job(
         ensure_ascii=False,
         separators=(",", ":"),
     )
+    manifest, manifest_sha256 = create_build_manifest(
+        project_id=project_id,
+        project_version=int(project["version_number"]),
+        source_json=source,
+    )
+    manifest_json = canonical_json(manifest)
+    runner_profile = manifest["runner"]["profile"]
+    runner_image_reference = manifest["runner"]["image_reference"]
     now = _now()
     job_id = str(uuid4())
     with _connect() as connection:
@@ -158,12 +197,14 @@ def create_job(
             """
             INSERT INTO build_jobs
             (id, owner_id, project_id, project_version, project_name, stack,
-             source_json, status, queued_at, logs)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '')
+             source_json, status, queued_at, logs, build_manifest_json,
+             build_manifest_sha256, runner_profile, runner_image_reference)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', ?, ?, ?, ?)
             """,
             (
                 job_id, owner_id, project_id, int(project["version_number"]),
-                document.name, document.stack, source, now,
+                document.name, document.stack, source, now, manifest_json,
+                manifest_sha256, runner_profile, runner_image_reference,
             ),
         )
         row = connection.execute(
