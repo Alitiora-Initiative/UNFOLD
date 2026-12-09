@@ -5,6 +5,7 @@ DATABASE_URL pointing at the same PostgreSQL database as the API. The worker
 process has Docker-daemon privileges; generated containers do not.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,56 @@ MAX_STORED_LOG_CHARS = 24_000
 def _docker_path() -> str | None:
     """Resolve Docker once per invocation so PATH lookup cannot be spoofed downstream."""
     return shutil.which("docker")
+
+
+def _docker_image_id(docker_bin: str, image: str) -> str | None:
+    """Return the immutable local Docker image ID without pulling or resolving tags remotely."""
+    try:
+        result = subprocess.run(
+            [docker_bin, "image", "inspect", "--format", "{{.Id}}", image],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    image_id = (result.stdout or "").strip()
+    if result.returncode != 0 or not image_id.startswith("sha256:") or len(image_id) != 71:
+        return None
+    if any(character not in "0123456789abcdef" for character in image_id[7:]):
+        return None
+    return image_id
+
+
+def _source_snapshot_sha256(job: dict) -> str | None:
+    """Hash the exact validated JSON snapshot that the queue gave the worker."""
+    source_json = job.get("source_json")
+    if not isinstance(source_json, str):
+        return None
+    return hashlib.sha256(source_json.encode("utf-8")).hexdigest()
+
+
+def _build_evidence(
+    job: dict,
+    *,
+    backend: str,
+    profile: str,
+    **details,
+) -> dict:
+    """Create bounded provenance metadata; it is an integrity record, not a signature."""
+    evidence = {
+        "schema_version": 1,
+        "snapshot_format": "unfold.build-snapshot.v1",
+        "source_snapshot_sha256": _source_snapshot_sha256(job),
+        "project_version": job.get("project_version"),
+        "execution_backend": backend,
+        "runner_profile": profile,
+        "started_at": job.get("started_at"),
+        "worker_attempt": job.get("attempts"),
+    }
+    evidence.update(details)
+    return evidence
 
 
 def _kill_container(name: str) -> None:
@@ -445,6 +496,23 @@ def run_isolated(
             "error_code": "runner_profile_invalid",
         }
 
+    image_id = _docker_image_id(docker_bin, image)
+    evidence = _build_evidence(
+        job,
+        backend="docker",
+        profile=profile,
+        runner_image=image,
+        runner_image_id=image_id,
+        network_access=False,
+    )
+    if image_id is None:
+        return {
+            "status": "failed", "exit_code": None, "duration_ms": 0,
+            "logs": "The configured runner image is not available locally with a valid immutable image ID. Images are never pulled by a build job.",
+            "error_code": "docker_runner_image_missing",
+            "evidence": evidence,
+        }
+
     logs = bytearray()
     total_output = 0
     default_timeout = 180 if profile in {"dotnet", "rust", "solidity"} else MAX_RUNTIME_SECONDS
@@ -474,8 +542,25 @@ def run_isolated(
             memory_limit = "1024m" if heavy_profile else "768m" if typescript_profile else "512m"
             nofile_limit = "1024:1024" if heavy_profile else "256:256" if typescript_profile else "64:64"
             build_tmp_size = "512m" if heavy_profile else "256m" if typescript_profile else "128m"
+            evidence["execution_limits"] = {
+                "timeout_seconds": timeout,
+                "memory": memory_limit,
+                "cpu_cores": 1,
+                "processes": pids_limit,
+                "open_files": nofile_limit,
+                "temporary_build_storage": build_tmp_size,
+                "output_bytes": MAX_CONTAINER_OUTPUT_BYTES,
+            }
+            evidence["security_boundary"] = {
+                "network": "disabled",
+                "root_filesystem": "read-only",
+                "source_mount": "read-only",
+                "container_user": "65534:65534",
+                "capabilities": "all-dropped",
+                "no_new_privileges": True,
+            }
             command = [
-                docker_bin, "run", "--rm", "--name", container_name,
+                docker_bin, "run", "--rm", "--pull=never", "--name", container_name,
                 "--network=none", "--read-only",
                 "--cap-drop=ALL", "--security-opt=no-new-privileges",
                 f"--pids-limit={pids_limit}",
@@ -497,7 +582,7 @@ def run_isolated(
                 "--env", "NPM_CONFIG_OFFLINE=true",
                 "--env", "FOUNDRY_OFFLINE=true",
                 "--env", "FOUNDRY_SOLC=/usr/local/bin/solc",
-                image,
+                image_id,
             ]
             process = subprocess.Popen(  # nosec B603 - fixed Docker argv, shell defaults to False
                 command,
@@ -513,6 +598,7 @@ def run_isolated(
                 "duration_ms": int((time.monotonic() - started) * 1000),
                 "logs": "Could not start the isolated runner: " + exc.__class__.__name__,
                 "error_code": "docker_start_failed",
+                "evidence": evidence,
             }
 
         error_code = None
@@ -612,6 +698,7 @@ def run_isolated(
             "duration_ms": int((time.monotonic() - started) * 1000),
             "logs": ("Runner profile: " + profile + "\\n" + bytes(logs).decode("utf-8", errors="replace"))[-MAX_STORED_LOG_CHARS:],
             "error_code": error_code,
+            "evidence": evidence,
         }
 
 
@@ -658,6 +745,7 @@ def run_worker(*, once: bool = False, poll_interval: float = 2.0) -> None:
             duration_ms=result["duration_ms"],
             logs=result["logs"],
             error_code=result["error_code"],
+            evidence=result.get("evidence"),
         )
         if not saved:
             print("Build job could not be settled after execution.", flush=True)
