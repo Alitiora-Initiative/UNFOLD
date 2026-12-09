@@ -712,7 +712,10 @@ async fn forward_events(
                 if delivery_failed {
                     break;
                 }
-                last_output_sequence = last_output_sequence.max(latest_sequence);
+                // The replay snapshot is authoritative even when the previous
+                // renderer cursor was ahead of this PTY session. Never preserve
+                // that stale high-water mark or future live output would be dropped.
+                last_output_sequence = latest_sequence;
                 continue;
             }
         };
