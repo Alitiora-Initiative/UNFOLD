@@ -1388,6 +1388,21 @@ unsafe fn appcontainer_local_data_folder(
             "AppContainer LocalAppData path is not absolute",
         ));
     }
+    let metadata = fs::symlink_metadata(&path)?;
+    check_copy_entry(&path, &metadata)?;
+    let ends_in_ac = path
+        .file_name()
+        .map(|name| name.to_string_lossy().eq_ignore_ascii_case("AC"))
+        .unwrap_or(false);
+    let under_packages = path.components().any(|component| {
+        component.as_os_str().to_string_lossy().eq_ignore_ascii_case("Packages")
+    });
+    if !metadata.is_dir() || !ends_in_ac || !under_packages {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "GetAppContainerFolderPath did not return a real Packages\\...\\AC directory",
+        ));
+    }
     Ok(path)
 }
 
@@ -1660,7 +1675,10 @@ fn run_windows(
             true,
             &mut WorkspaceCopyBudget::default(),
         )?;
-        create_private_directory(&execution_workspace.join(".unfold-home"))?;
+        let private_home = execution_workspace.join(".unfold-home");
+        create_private_directory(&private_home)?;
+        fs::create_dir_all(private_home.join("AppData").join("Roaming"))?;
+        fs::create_dir_all(private_home.join("AppData").join("Local"))?;
         create_private_directory(&execution_workspace.join(".unfold-tmp"))?;
         Ok(())
     })();
