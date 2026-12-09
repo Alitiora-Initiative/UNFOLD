@@ -15,6 +15,7 @@ pub struct ReplaySnapshot {
     pub oldest_sequence: u64,
     pub latest_sequence: u64,
     pub missed_output: bool,
+    pub cursor_ahead: bool,
 }
 
 #[derive(Debug, Default)]
@@ -52,8 +53,9 @@ impl PtyReplayBuffer {
             .front()
             .map(|chunk| chunk.sequence)
             .unwrap_or_else(|| self.latest_sequence.saturating_add(1));
+        let cursor_ahead = after_sequence > self.latest_sequence;
         let missed_output = after_sequence < oldest_sequence.saturating_sub(1)
-            || after_sequence > self.latest_sequence;
+            || cursor_ahead;
         let chunks = self
             .chunks
             .iter()
@@ -65,6 +67,7 @@ impl PtyReplayBuffer {
             oldest_sequence,
             latest_sequence: self.latest_sequence,
             missed_output,
+            cursor_ahead,
         }
     }
 
