@@ -54,6 +54,12 @@ When affected, also run the PostgreSQL suite with `POSTGRES_TEST_URL`, shared Re
 - Never force-push or rewrite shared history. Protect `main` with required CI checks and reviewed pull requests where repository administration permits.
 - Make small atomic commits with clear scope. Keep generated artefacts and secrets out of Git.
 
+## CI execution
+- Feature branches are validated by pull-request workflows; a feature-branch push does not launch a duplicate full push matrix.
+- Push-triggered full CI runs on `main`; changes to workflow definitions must retain pull-request coverage.
+- Runs use workflow/PR concurrency groups so superseded branch runs are cancelled in favour of the newest commit. Only the latest head commit's completed checks are authoritative.
+- A queued job is not a pass. Report a check as passed only after its conclusion is `success`; report skipped, cancelled, queued and failed states distinctly.
+
 ## Language runners and extensions
 - The initial runner profiles are deliberately offline and constrained. C/C++ use Ubuntu 24.04 with GCC/G++, CMake, Ninja and Make; C# uses package-free .NET 10; Go uses standard-library-only Go 1.27; Python/Node checks are dependency-free.
 - New package-enabled profiles require pinned dependencies, approved mirrors/caches, SBOM and vulnerability checks, resource limits and separate security review.
