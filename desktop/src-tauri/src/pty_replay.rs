@@ -27,10 +27,16 @@ pub struct PtyReplayBuffer {
 
 impl PtyReplayBuffer {
     pub fn push(&mut self, sequence: u64, bytes: Vec<u8>) {
-        if sequence <= self.latest_sequence || bytes.is_empty() {
+        if sequence <= self.latest_sequence {
             return;
         }
+        // Even an empty PTY frame consumes an output sequence. Keep the
+        // authoritative cursor in sync with the renderer while retaining only
+        // non-empty payloads in the bounded replay ring.
         self.latest_sequence = sequence;
+        if bytes.is_empty() {
+            return;
+        }
         if bytes.len() > MAX_REPLAY_BYTES {
             self.chunks.clear();
             self.bytes = 0;
@@ -123,7 +129,8 @@ mod tests {
         buffer.push(2, b"duplicate".to_vec());
         buffer.push(3, Vec::new());
         assert_eq!(buffer.snapshot_after(0).chunks.len(), 1);
-        assert_eq!(buffer.snapshot_after(0).latest_sequence, 2);
+        assert_eq!(buffer.snapshot_after(0).latest_sequence, 3);
+        assert!(!buffer.snapshot_after(3).missed_output);
     }
 
     #[test]
