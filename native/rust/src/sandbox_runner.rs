@@ -1848,7 +1848,7 @@ fn run_windows(
     // itself was created by the medium-integrity host with its default DACL.
     let profile_setup = (|| -> io::Result<AppContainerIntegrityGuard> {
         unsafe { grant_appcontainer_workspace_acl(&profile_root, app_sid)?; }
-        let guard = unsafe { apply_appcontainer_low_integrity(&profile_root)?; }
+        let guard = unsafe { apply_appcontainer_low_integrity(&profile_root)? };
         fs::create_dir_all(profile_root.join("Temp"))?;
         Ok(guard)
     })();
