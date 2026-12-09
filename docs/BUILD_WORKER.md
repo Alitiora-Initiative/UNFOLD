@@ -121,7 +121,7 @@ All endpoints require the authenticated owner identity when production auth is e
 - `GET /api/build-jobs/{job_id}/download` — download a deterministic ZIP result bundle after the job reaches a terminal status
 - `POST /api/build-jobs/{job_id}/cancel` — cancel a queued job or signal a running worker
 
-The result bundle contains the exact queued source under `source/`, the queue-time build manifest, execution evidence, bounded build logs, a result summary and `SHA256SUMS.txt`. It is source-and-evidence packaging, **not compiled binary output** and not a signed attestation. A running/queued job returns HTTP 409 for bundle download; another owner receives HTTP 404. The queue and result downloads are disabled in SQLite mode and return HTTP 503. A queued build remains queued until a worker is online. The application must not pretend that a queued job has passed.
+The result bundle contains the exact queued source under `source/`, the queue-time build manifest, execution evidence, bounded build logs, a result summary and `SHA256SUMS.txt`. The response also includes `X-UNFOLD-Bundle-Format: unfold.build-result.v1` and `X-UNFOLD-Bundle-SHA256`, which is the SHA-256 digest of the complete ZIP response bytes. It is source-and-evidence packaging, **not compiled binary output** and not a signed attestation. A running/queued job returns HTTP 409 for bundle download; another owner receives HTTP 404. The queue and result downloads are disabled in SQLite mode and return HTTP 503. A queued build remains queued until a worker is online. The application must not pretend that a queued job has passed.
 
 ## Operational release gate
 
