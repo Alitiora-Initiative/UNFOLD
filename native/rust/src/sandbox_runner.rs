@@ -1142,9 +1142,31 @@ fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
     fn quote(path: &Path) -> String {
         path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
     }
+
+    let workspace = quote(workspace);
+    let temp = quote(temp);
+    // Keep the policy deny-by-default. These are separate Seatbelt operations:
+    // allowing file-read* alone does not grant executable image mapping or
+    // metadata lookup needed by dyld and normal process startup.
     format!(
-        "(version 1)\n(deny default)\n(allow process*)\n(allow file-read* (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/Library/Developer\") (subpath \"/Applications/Xcode.app\") (subpath \"{}\") (subpath \"{}\") (literal \"/dev/tty\") (literal \"/dev/ptmx\"))\n(allow file-write* (subpath \"{}\") (subpath \"{}\") (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\"))\n(deny network*)\n(allow sysctl-read)\n",
-        quote(workspace), quote(temp), quote(workspace), quote(temp)
+        r#"(version 1)
+(deny default)
+(allow process-exec)
+(allow process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow file-read* (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/private/etc") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app") (subpath "{workspace}") (subpath "{temp}"))
+(allow file-read-metadata (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/private/etc") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app") (subpath "{workspace}") (subpath "{temp}"))
+(allow file-map-executable (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app") (subpath "{workspace}"))
+(allow file-write* (subpath "{workspace}") (subpath "{temp}"))
+(allow file-write-data (require-all (path "/dev/null") (vnode-type CHARACTER-DEVICE)))
+(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))
+(allow file-read* file-write* (literal "/dev/tty"))
+(allow file-ioctl (regex #"^/dev/ttys[0-9]+"))
+(allow pseudo-tty)
+(deny network*)
+(allow sysctl-read)
+"#
     )
 }
 
