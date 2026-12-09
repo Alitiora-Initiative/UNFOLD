@@ -25,6 +25,23 @@ EXPECTED_TABLES = (
     "extension_installs",
     "schema_migrations",
 )
+EXPECTED_BUILD_JOB_COLUMNS = (
+    "source_json",
+    "evidence_json",
+    "build_manifest_json",
+    "build_manifest_sha256",
+    "runner_profile",
+    "runner_image_reference",
+)
+
+
+def _valid_docker_image_id(value: str) -> bool:
+    return (
+        isinstance(value, str)
+        and value.startswith("sha256:")
+        and len(value) == 71
+        and all(character in "0123456789abcdef" for character in value[7:])
+    )
 
 
 class Preflight:
@@ -122,6 +139,10 @@ class Preflight:
             versions = connection.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
+            build_job_columns = connection.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'build_jobs'"
+            ).fetchall()
 
         actual = {row["relname"]: bool(row["relrowsecurity"]) for row in rows}
         missing = sorted(set(EXPECTED_TABLES) - set(actual))
@@ -142,13 +163,27 @@ class Preflight:
                 "Untrusted public roles still have table privileges in public schema; "
                 "apply the public-access revocation migration."
             )
+        actual_columns = {row["column_name"] for row in build_job_columns}
+        missing_columns = sorted(set(EXPECTED_BUILD_JOB_COLUMNS) - actual_columns)
+        if missing_columns:
+            raise RuntimeError(
+                "Build & Verify schema is missing required build_jobs columns: " + ", ".join(missing_columns)
+            )
         applied_versions = {int(row["version"]) for row in versions}
-        missing_versions = sorted({1, 2, 3, 4, 5} - applied_versions)
+        expected_versions = {
+            int(path.name.split("_", 1)[0])
+            for path in db_migrations.MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql")
+        }
+        missing_versions = sorted(expected_versions - applied_versions)
         if missing_versions:
             raise RuntimeError(
-                "Application migration ledger is incomplete. Apply checked-in migrations before starting the worker."
+                "Application migration ledger is missing checked-in versions: "
+                + ", ".join(f"{version:03d}" for version in missing_versions)
             )
-        self.passed("Schema and RLS", "All expected tables exist, RLS is enabled, and migrations 001 through 005 are recorded.")
+        self.passed(
+            "Schema and RLS",
+            "All expected tables and build manifest/evidence columns exist, RLS is enabled, and all checked-in migrations are recorded.",
+        )
 
     def check_worker(self) -> None:
         docker_bin = shutil.which("docker")
@@ -167,15 +202,21 @@ class Preflight:
             from app.capabilities import RUNNER_PROFILES, runner_image
             for profile in RUNNER_PROFILES:
                 image = runner_image(profile)
-                subprocess.run(
-                    [docker_bin, "image", "inspect", image],
+                inspected = subprocess.run(
+                    [docker_bin, "image", "inspect", "--format", "{{.Id}}", image],
                     stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
+                    text=True,
                     timeout=10,
                     check=True,
                 )
-            self.passed("Worker Docker", "Docker daemon responds and all trusted runner images are available.")
+                image_id = (inspected.stdout or "").strip()
+                if not _valid_docker_image_id(image_id):
+                    raise RuntimeError(
+                        f"Runner image for profile {profile!r} did not resolve to a valid local immutable Docker image ID."
+                    )
+            self.passed("Worker Docker", "Docker daemon responds and every trusted runner reference resolves locally to an immutable image ID; no image is pulled.")
         except (OSError, subprocess.SubprocessError) as exc:
             self.fail("Worker Docker", "Docker daemon or runner image check failed (" + exc.__class__.__name__ + ").")
 
