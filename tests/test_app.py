@@ -218,8 +218,22 @@ def test_code_project_fails_closed_without_model(tmp_path, monkeypatch):
 
 
 def test_project_path_validation_rejects_traversal_windows_and_secrets():
-    unsafe_paths = ("../escape.py", "/absolute.py", "C:/absolute.py", "nested/C:/absolute.py",
-                    ".env", "keys/private.pem", "node_modules/pkg/index.js")
+    unsafe_paths = (
+        "../escape.py",
+        "/absolute.py",
+        "C:/absolute.py",
+        "nested/C:/absolute.py",
+        ".env",
+        "keys/private.pem",
+        "node_modules/pkg/index.js",
+        "folder/name:stream.py",
+        "bad?.py",
+        "bad*.py",
+        "trailing./main.py",
+        "trailing /main.py",
+        "CONIN$.txt",
+        "cafe\\u0301.py",
+    )
     for path in unsafe_paths:
         try:
             ProjectFile(path=path, content="safe fixture")
@@ -231,6 +245,21 @@ def test_project_path_validation_rejects_traversal_windows_and_secrets():
         assert False, "credential-shaped data should be rejected"
     except ValueError:
         pass
+
+    try:
+        CodeProjectDocument(
+            name="Case collision",
+            summary="Portable files must not collide on Windows.",
+            stack="Python",
+            files=[
+                ProjectFile(path="README.md", content="# test"),
+                ProjectFile(path="main.py", content="print(1)"),
+                ProjectFile(path="Main.py", content="print(2)"),
+            ],
+        )
+        assert False, "case-insensitive file collisions should be rejected"
+    except ValueError as exc:
+        assert "case-insensitive" in str(exc)
 
 
 def test_generated_code_project_zip_download(tmp_path, monkeypatch):
