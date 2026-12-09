@@ -2164,6 +2164,106 @@ unsafe fn duplicate_inheritable_windows_handle(
 }
 
 #[cfg(windows)]
+unsafe fn verify_appcontainer_process_token(
+    process: windows_sys::Win32::Foundation::HANDLE,
+    expected_package_sid: windows_sys::Win32::Security::PSID,
+) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::PSID;
+
+    #[link(name = "Advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: HANDLE, desired_access: u32, token: *mut HANDLE) -> i32;
+        fn GetTokenInformation(
+            token: HANDLE,
+            information_class: u32,
+            information: *mut std::ffi::c_void,
+            information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+        fn EqualSid(first: PSID, second: PSID) -> i32;
+    }
+
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_IS_APPCONTAINER: u32 = 29;
+    const TOKEN_APPCONTAINER_SID: u32 = 31;
+
+    let mut token: HANDLE = std::ptr::null_mut();
+    if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("open suspended child token: {}", io::Error::last_os_error()),
+        ));
+    }
+
+    let result = (|| -> io::Result<()> {
+        let mut is_appcontainer = 0u32;
+        let mut returned = 0u32;
+        if GetTokenInformation(
+            token,
+            TOKEN_IS_APPCONTAINER,
+            &mut is_appcontainer as *mut u32 as *mut _,
+            std::mem::size_of::<u32>() as u32,
+            &mut returned,
+        ) == 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("read TokenIsAppContainer: {}", io::Error::last_os_error()),
+            ));
+        }
+        if is_appcontainer == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "CreateProcessW did not create an AppContainer token",
+            ));
+        }
+
+        let mut required = 0u32;
+        let _ = GetTokenInformation(
+            token,
+            TOKEN_APPCONTAINER_SID,
+            std::ptr::null_mut(),
+            0,
+            &mut required,
+        );
+        if required < std::mem::size_of::<PSID>() as u32 || required > 64 * 1024 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("TokenAppContainerSid returned an invalid buffer size: {required}"),
+            ));
+        }
+        let words = (required as usize + std::mem::size_of::<usize>() - 1)
+            / std::mem::size_of::<usize>();
+        let mut storage = vec![0usize; words];
+        if GetTokenInformation(
+            token,
+            TOKEN_APPCONTAINER_SID,
+            storage.as_mut_ptr() as *mut std::ffi::c_void,
+            required,
+            &mut returned,
+        ) == 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("read TokenAppContainerSid: {}", io::Error::last_os_error()),
+            ));
+        }
+        let actual_package_sid = *(storage.as_ptr() as *const PSID);
+        if actual_package_sid.is_null() || EqualSid(actual_package_sid, expected_package_sid) == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "suspended child AppContainer package SID does not match the created profile",
+            ));
+        }
+        Ok(())
+    })();
+
+    CloseHandle(token);
+    result
+}
+
+#[cfg(windows)]
 unsafe fn windows_create_process(
     request: &SandboxExecRequest,
     workspace: &Path,
@@ -2361,6 +2461,18 @@ unsafe fn windows_create_process(
     }
     if creation == 0 {
         return Err(io::Error::last_os_error());
+    }
+    // Validate the actual child token while it is still suspended. A process
+    // that merely has a Low Integrity label is not enough: require the exact
+    // AppContainer package SID before any project command is allowed to run.
+    if let Err(error) = verify_appcontainer_process_token(process_info.hProcess, app_sid) {
+        TerminateProcess(process_info.hProcess, 125);
+        CloseHandle(process_info.hThread);
+        CloseHandle(process_info.hProcess);
+        return Err(io::Error::new(
+            error.kind(),
+            format!("verify isolated AppContainer child token: {error}"),
+        ));
     }
 
     let job_name = wide(&format!(
