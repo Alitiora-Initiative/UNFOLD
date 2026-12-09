@@ -277,12 +277,31 @@ def run_core_daemon_isolated(
         "typescript": "/usr/local/bin:/usr/bin:/bin",
         "solidity": "/usr/local/bin:/usr/bin:/bin",
     }[profile]
+    evidence = _build_evidence(
+        job,
+        backend="core-daemon",
+        profile=profile,
+        runner_image_identity=None,
+        runner_image_identity_status="not exposed by the native daemon",
+        network_access=False,
+        execution_limits={
+            "timeout_seconds": timeout_seconds,
+            "cpu_seconds": timeout_seconds,
+            "memory_bytes": memory_bytes,
+            "processes": process_limit,
+            "open_files": file_limit,
+            "temporary_build_storage": build_tmp_size,
+            "output_bytes": MAX_CONTAINER_OUTPUT_BYTES,
+        },
+        sandbox_backend="linux-native-rootfs-cgroup-seccomp",
+    )
 
     if sys.platform != "linux":
         return {
             "status": "failed", "exit_code": None, "duration_ms": 0,
             "logs": "The rootfs/cgroup core-daemon worker backend is supported only on its dedicated Linux execution host.",
             "error_code": "core_backend_platform_unsupported",
+            "evidence": evidence,
         }
 
     logs = bytearray()
@@ -396,6 +415,7 @@ def run_core_daemon_isolated(
                 "duration_ms": int((time.monotonic() - started) * 1000),
                 "logs": "Core-daemon execution failed closed: " + exc.__class__.__name__ + ": " + str(exc),
                 "error_code": "core_execution_failed",
+                "evidence": evidence,
             }
 
     if message_type == CORE_MSG_ERROR:
@@ -404,6 +424,7 @@ def run_core_daemon_isolated(
             "duration_ms": int((time.monotonic() - started) * 1000),
             "logs": "Core-daemon rejected Build & Verify request: " + str(response),
             "error_code": "core_execution_rejected",
+            "evidence": evidence,
         }
     if message_type != CORE_MSG_SANDBOX_EXEC or response.get("result") != "sandbox_execution":
         return {
@@ -411,6 +432,7 @@ def run_core_daemon_isolated(
             "duration_ms": int((time.monotonic() - started) * 1000),
             "logs": "Core-daemon returned an unexpected execution response.",
             "error_code": "core_response_invalid",
+            "evidence": evidence,
         }
 
     stdout = response.get("stdout", "")
@@ -451,6 +473,7 @@ def run_core_daemon_isolated(
         "duration_ms": int((time.monotonic() - started) * 1000),
         "logs": ("Runner profile: " + profile + "\n" + logs.decode("utf-8", errors="replace"))[-MAX_STORED_LOG_CHARS:],
         "error_code": error_code,
+        "evidence": evidence,
     }
 
 
