@@ -21,11 +21,11 @@ through local IPC.
 ## Build prerequisites
 
 Install Rust stable, Node.js 22+, platform Tauri system dependencies, Python 3.12.x (the version pinned in `.python-version`),
-and requirements.txt. Install Tauri CLI 2.13.0 and PyInstaller. Direct terminal frontend dependency versions are pinned in `package.json`; npm generates a lockfile for each clean build.
+and requirements.txt. Install Tauri CLI 2.13.0 and PyInstaller. Terminal frontend dependencies are pinned in both `package.json` and the committed root `package-lock.json`; clean builds use `npm ci` and do not resolve fresh transitive versions.
 
 From the repository root:
 
-    npm install --no-audit --no-fund
+    npm ci --no-audit --no-fund
     npm run test:terminal
     npm run build:terminal
     python -m pip install -r requirements.txt

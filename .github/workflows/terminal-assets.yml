@@ -40,8 +40,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Generate npm lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          cache: npm
       - name: Install pinned frontend dependencies
         run: npm ci --no-audit --no-fund
       - name: Run terminal recovery unit tests

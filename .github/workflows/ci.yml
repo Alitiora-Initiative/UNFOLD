@@ -50,8 +50,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Resolve pinned terminal dependencies
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          cache: npm
       - name: Install terminal frontend dependencies
         run: npm ci --no-audit --no-fund
       - name: Test terminal recovery and build offline VT assets
@@ -165,8 +164,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Resolve pinned terminal dependencies
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          cache: npm
       - name: Build offline desktop terminal assets
         run: |
           npm ci --no-audit --no-fund
