@@ -37,6 +37,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Required README and test/verification file.
 - AI refinement and immutable project versions.
 - Owner-scoped version listing and restore-as-new-version.
+- Deterministic ZIP export with a versioned manifest and per-file SHA-256, plus a matching safe import endpoint that validates archive structure, paths, source hashes and checksum coverage before creating a new owner-scoped project version.
 - Restricted browser preview for static HTML projects with classic local JS/CSS.
 - Separate default, native C/C++, Go 1.27, .NET 10, Rust, TypeScript and Solidity runner images with source-driven profile selection.
 - Rust offline tests/build/format/Clippy using a pinned, vendored cryptography allowlist (SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize).
@@ -48,9 +49,9 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Optional `unfold.project.toml` v1 descriptor with a closed schema for saved project identity, registered runner profile, Linux x86-64 target and fixed offline dependency policy; arbitrary commands, images, mounts and network settings are rejected.
 - Derived `unfold.environment.lock` embedded in queue-time build manifests, optional committed `unfold.environment.lock.json` validation, owner-scoped lock download and inclusion in completed result bundles.
 
-**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, general npm/React and NuGet packages; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
+**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, general npm/React and NuGet packages; preserve/import full version-history bundles through a separately reviewed migration path; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
 
-**Acceptance:** a real deployed API queues a saved project, a dedicated worker claims it, checks execute under the isolation profile, logs/status return to the owning user, and cancelled or failed jobs stop safely.
+**Acceptance:** a real deployed API queues a saved project, a dedicated worker claims it, checks execute under the isolation profile, logs/status return to the owning user, and cancelled or failed jobs stop safely. Exported source projects can be imported as new owner-scoped projects only after all manifest and checksum checks pass; import never executes source or claims to restore historical jobs.
 
 ## M3 — Abuse and cost controls
 
