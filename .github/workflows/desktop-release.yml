@@ -75,6 +75,8 @@ jobs:
         run: |
           cd desktop/src-tauri
           cargo tauri build --bundles ${{ matrix.bundle }}
+      - name: Generate deterministic release manifest and checksums
+        run: python scripts/desktop_release_manifest.py --directory desktop/src-tauri/target/release/bundle
       - name: Upload unsigned package artifacts
         uses: actions/upload-artifact@v4
         with:
