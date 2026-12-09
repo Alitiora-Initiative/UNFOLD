@@ -50,3 +50,24 @@ def test_rejects_placeholders_and_empty_files():
     issues = validate_project_document(project)
     assert any("placeholder" in issue for issue in issues)
     assert any("empty.css" in issue for issue in issues)
+
+
+def test_foundry_solidity_test_contract_counts_as_project_verification():
+    project = CodeProjectDocument(
+        name="Solidity verification",
+        summary="Foundry .t.sol tests are real project verification.",
+        stack="Solidity",
+        files=[
+            ProjectFile(path="README.md", content="# Solidity verification\\n"),
+            ProjectFile(
+                path="src/Token.sol",
+                content="pragma solidity 0.8.39; contract Token {}\\n",
+            ),
+            ProjectFile(
+                path="test/Token.t.sol",
+                content="pragma solidity 0.8.39; contract TokenTest {}\\n",
+            ),
+        ],
+    )
+
+    assert validate_project_document(project) == []
