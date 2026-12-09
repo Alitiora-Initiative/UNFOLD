@@ -59,6 +59,7 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 
 4. **Complete packaged desktop lifecycle testing.**
    - Exercise clean install, first launch, missing/corrupt sidecar, upgrade, rollback, uninstall, interrupted shutdown and stale socket/pipe recovery.
+   - **Local data permission increment implemented:** Unix AppData is mode 0700 and SQLite/WAL/SHM files are mode 0600; desktop mode rejects symlinked database and sidecar paths. Windows checks reparse-point components but still relies on the inherited user-profile DACL. This is file-permission hardening, not encryption.
    - **Integrity increment implemented:** desktop packaging generates a source-commit-bound release manifest and complete SHA-256 checksum file; a standalone verifier validates schema, package inventory, paths, sizes and hashes, and CI runs it before uploading artifacts. This proves integrity only, not publisher identity.
    - Sign installers and binaries; add macOS notarization; publish SBOMs and signed update metadata.
    - Test update signature verification before replacing any executable. Do not allow an update channel to change the daemon independently of its IPC protocol compatibility contract.
