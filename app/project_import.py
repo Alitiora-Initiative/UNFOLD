@@ -43,7 +43,7 @@ def _safe_archive_path(value: Any, *, metadata: bool = False) -> str:
         raise ProjectImportError("Project archive contains an unsafe file path.")
     path = PurePosixPath(value)
     if path.is_absolute() or any(part in {"", ".", ".."} for part in value.split("/")):
-        raise ProjectImportError("Project archive path traversal is not permitted.")
+        raise ProjectImportError("Project archive contains an unsafe file path (path traversal is not permitted).")
     if metadata and path.name != value:
         raise ProjectImportError("UNFOLD export metadata files must be at the archive root.")
     return value
