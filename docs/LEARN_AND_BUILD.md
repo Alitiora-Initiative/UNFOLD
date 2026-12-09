@@ -12,9 +12,10 @@ The catalogue is a gateway into UNFOLD's engineering lifecycle. It is not a gene
 2. Choose a language or systems track.
 3. Open it in Code Studio and review the complete project brief.
 4. Edit requirements before submitting the generation request. A configured model provider is required.
-5. Inspect every generated source file, build manifest and README.
-6. Run Build & Verify only when the relevant registered profile, PostgreSQL queue and isolated worker are configured.
-7. Inspect the build result and logs, refine the project, preserve a new immutable version and export the project ZIP.
+5. For build-ready tracks, the trusted backend appends `unfold.project.toml` after validating the generated source; the model cannot choose runner images, commands or network policy. Inspect the descriptor with the source, README and tests.
+6. Download the derived `unfold.environment.lock.json` from `GET /api/projects/{project_id}/environment-lock` to keep the trusted profile/target declaration with your project. A committed lock is checked against the current descriptor and runner registry.
+7. Run Build & Verify only when the relevant registered profile, PostgreSQL queue and isolated worker are configured.
+8. Inspect the build result and logs, refine the project, preserve a new immutable version and export the project ZIP.
 
 ## Registered engineering tracks
 
@@ -31,7 +32,7 @@ The catalogue is a gateway into UNFOLD's engineering lifecycle. It is not a gene
 | Linux environment diagnostics | Ubuntu / Linux Bash CLI tool | Bash syntax and explicit shell tests in the default runner |
 | Engineering dashboard frontend | Vanilla HTML, CSS and JavaScript | Static HTML/CSS/JS checks; sandbox preview supports classic scripts |
 
-The current capability registry is authoritative. React/Vite and Python/FastAPI generation tracks do not yet have an approved dependency-enabled build profile. Do not describe them as build-ready until a reviewed frontend or Python-package runner exists.
+The current capability registry is authoritative. React/Vite and Python/FastAPI generation tracks do not yet have an approved dependency-enabled build profile. Do not describe them as build-ready until a reviewed frontend or Python-package runner exists. Build-ready registered tracks receive a server-generated environment descriptor; React/Vite and Python/FastAPI generation-only tracks do not receive a false build lock.
 
 ## How UNFOLD connects the systems layers
 
