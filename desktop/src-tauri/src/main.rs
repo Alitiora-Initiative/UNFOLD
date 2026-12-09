@@ -6,6 +6,7 @@ use sha2::Sha256;
 use std::{
     io::{BufReader, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -23,6 +24,37 @@ use daemon::{CoreDaemonProcess, CoreEngineStatus};
 use pty_bridge::{PtyEvent, PtySessionManager};
 
 const DESKTOP_BACKEND_PORT: u16 = 43829;
+
+fn secure_data_directory(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(path)?;
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(std::io::Error::other(
+            "UNFOLD desktop data directory must be a real, non-symlink directory",
+        ).into());
+    }
+
+    // The directory lives beneath Tauri's per-user AppData location. Unix
+    // builds enforce owner-only access explicitly. Windows currently relies on
+    // the inherited per-user profile DACL and rejects reparse-point targets;
+    // an explicit reviewed DACL policy remains a separate hardening task.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::other(
+                "UNFOLD desktop data directory cannot be a Windows reparse point",
+            ).into());
+        }
+    }
+    Ok(())
+}
 
 struct BackendProcess {
     child: Mutex<Child>,
@@ -115,8 +147,9 @@ fn pty_ack_output(
 }
 
 fn start_core_daemon(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let daemon = CoreDaemonProcess::start(app)?;
     let data_dir = app.path().app_data_dir()?;
+    secure_data_directory(&data_dir)?;
+    let daemon = CoreDaemonProcess::start(app)?;
     let terminal = PtySessionManager::new(daemon.endpoint(), &data_dir)?;
     app.manage(terminal);
     app.manage(daemon);
@@ -265,7 +298,7 @@ fn start_backend(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
     let local_token = launch_secret()?;
     let executable = backend_path(app).map_err(std::io::Error::other)?;
     let data_dir = app.path().app_data_dir()?;
-    std::fs::create_dir_all(&data_dir)?;
+    secure_data_directory(&data_dir)?;
     let mut command = Command::new(executable);
     command
         .env_clear()
@@ -382,6 +415,31 @@ mod tests {
             &proof
         ));
         assert!(!verify_desktop_handshake(&token, &challenge, "not-hex"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_data_directory_is_owner_only_and_rejects_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::path::PathBuf;
+
+        let unique = format!("unfold-data-permissions-{}-{}", std::process::id(), launch_secret().expect("secret"));
+        let root = std::env::temp_dir().join(unique);
+        let directory = root.join("private");
+        std::fs::create_dir_all(&root).expect("create test root");
+        secure_data_directory(&directory).expect("secure data directory");
+        assert_eq!(
+            std::fs::metadata(&directory).expect("directory metadata").permissions().mode() & 0o777,
+            0o700,
+        );
+
+        let target = root.join("target");
+        std::fs::create_dir(&target).expect("create symlink target");
+        let link = root.join("link");
+        symlink(&target, &link).expect("create symlink");
+        assert!(secure_data_directory(&link).is_err());
+
+        std::fs::remove_dir_all(PathBuf::from(root)).expect("remove test data");
     }
 
     #[test]
