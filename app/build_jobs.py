@@ -13,6 +13,7 @@ from app import database, storage
 from app.project_schema import CodeProjectDocument
 
 MAX_LOG_CHARS = 24_000
+MAX_EVIDENCE_BYTES = 16 * 1024
 MAX_ACTIVE_PER_OWNER = 5
 MAX_ATTEMPTS = 2
 
@@ -50,10 +51,18 @@ def _connect():
             duration_ms INTEGER,
             logs TEXT NOT NULL DEFAULT '',
             error_code TEXT,
-            cancel_requested INTEGER NOT NULL DEFAULT 0
+            cancel_requested INTEGER NOT NULL DEFAULT 0,
+            evidence_json TEXT NOT NULL DEFAULT '{}'
         )
         """
     )
+    # Existing local SQLite installations are upgraded without deleting
+    # queued jobs or their immutable source snapshots.
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(build_jobs)")}
+    if "evidence_json" not in columns:
+        connection.execute(
+            "ALTER TABLE build_jobs ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '{}'"
+        )
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_build_jobs_owner_queued ON build_jobs(owner_id, queued_at DESC)"
     )
@@ -65,8 +74,18 @@ def _connect():
 
 
 def _row_to_public(row) -> dict:
+    source_json = str(row["source_json"])
+    try:
+        evidence_value = row["evidence_json"]
+        evidence = json.loads(evidence_value) if isinstance(evidence_value, str) else evidence_value
+        if not isinstance(evidence, dict):
+            evidence = {}
+    except (KeyError, TypeError, ValueError):
+        evidence = {}
     return {
         "id": row["id"],
+        "source_sha256": hashlib.sha256(source_json.encode("utf-8")).hexdigest(),
+        "build_evidence": evidence,
         "project_id": row["project_id"],
         "project_version": int(row["project_version"]),
         "project_name": row["project_name"],
@@ -280,9 +299,21 @@ def finish_job(
     duration_ms: int,
     logs: str,
     error_code: str | None = None,
+    evidence: dict | None = None,
 ) -> bool:
     if status not in {"succeeded", "failed", "timed_out", "cancelled"}:
         raise ValueError("Invalid terminal build status.")
+    if evidence is not None and not isinstance(evidence, dict):
+        raise ValueError("Build evidence must be a JSON object.")
+    try:
+        evidence_json = json.dumps(
+            evidence or {}, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Build evidence must contain finite, JSON-serializable values.") from exc
+    if len(evidence_json.encode("utf-8")) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Build evidence exceeds the 16 KiB record limit.")
     now = _now()
     safe_logs = (logs or "")[-MAX_LOG_CHARS:]
     with database.connect_postgres() as connection:
@@ -291,10 +322,11 @@ def finish_job(
             UPDATE build_jobs
             SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE ? END,
                 exit_code = ?, duration_ms = ?, logs = ?, error_code = ?,
-                finished_at = ?, heartbeat_at = ?
+                evidence_json = ?, finished_at = ?, heartbeat_at = ?
             WHERE id = ? AND worker_id = ? AND status = 'running'
             """,
             (status, exit_code, max(0, min(int(duration_ms), 3_600_000)),
-             safe_logs, (error_code or "")[:80] or None, now, now, job_id, worker_id),
+             safe_logs, (error_code or "")[:80] or None, evidence_json,
+             now, now, job_id, worker_id),
         )
     return cursor.rowcount == 1
