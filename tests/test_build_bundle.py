@@ -168,3 +168,20 @@ def test_build_result_bundle_download_api_returns_only_finished_owner_job(
             app.dependency_overrides.pop(auth.current_owner_id, None)
         else:
             app.dependency_overrides[auth.current_owner_id] = previous_override
+
+
+
+def test_build_result_bundle_rejects_tampered_queue_manifest(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+    job["build_manifest_json"] = '{"format":"tampered"}'
+
+    with pytest.raises(ValueError, match="manifest failed integrity validation"):
+        build_build_result_bundle(job)
+
+
+def test_build_result_bundle_rejects_tampered_manifest_digest(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+    job["build_manifest_sha256"] = "0" * 64
+
+    with pytest.raises(ValueError, match="manifest failed integrity validation"):
+        build_build_result_bundle(job)
