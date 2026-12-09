@@ -63,7 +63,7 @@ running shell; a desktop process restart deliberately terminates PTYs while
 preserving the last local transcript. The loopback webview is pinned to port
 43829; only the exact `/static/terminal.html` document receives the seven
 native PTY/health commands through a least-privilege Tauri capability. A
-challenge-response HMAC verifies the local API sidecar before the webview opens.
+challenge-response HMAC verifies the local API sidecar before the webview opens. Unix desktop data storage is restricted to an owner-only AppData directory (0700) and SQLite database/WAL/SHM files (0600); symlinked paths fail closed. Windows rejects reparse-point data paths and currently relies on the inherited per-user AppData ACL. Local SQLite is not yet encrypted at rest, and OS keyring integration remains a release gate.
 This provides VT emulation, not a guarantee that every terminal application is
 compatible, and it does not certify sandbox execution on a user's desktop. Desktop installer artifacts are not yet a signed public release: the packaging workflow builds per-host packages, generates a source-bound release manifest/checksum set and verifies that inventory before upload. The release verifier can also be run on a downloaded bundle using `python scripts/verify_desktop_release.py --directory path/to/bundle`. The packages remain unsigned; code signing, macOS notarization, clean-machine installation, upgrade/uninstall tests, adversarial sandbox certification and signed auto-updates remain release gates. See [Desktop release verification](docs/DESKTOP_RELEASES.md).
 
