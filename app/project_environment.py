@@ -71,7 +71,11 @@ def parse_project_descriptor(
         raise ValueError(f"unfold.project.toml is invalid TOML: {exc}") from exc
 
     root = _exact_keys(raw, {"format", "format_version", "project", "environment"}, "Project descriptor")
-    if root["format"] != PROJECT_FORMAT or root["format_version"] != PROJECT_FORMAT_VERSION:
+    if (
+        root["format"] != PROJECT_FORMAT
+        or isinstance(root["format_version"], bool)
+        or root["format_version"] != PROJECT_FORMAT_VERSION
+    ):
         raise ValueError("unfold.project.toml format or version is not supported.")
 
     project = _exact_keys(root["project"], {"name", "stack"}, "Project descriptor [project]")
@@ -183,7 +187,6 @@ def resolve_project_environment(
         descriptor_sha256=descriptor_sha256,
         runner_image_reference=runner_image_reference,
     )
-    lock_json = json.dumps(lock, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
     lock_sha256 = sha256_text(canonical_json(lock))
     lock_status = "derived_at_queue_time"
 
@@ -212,6 +215,5 @@ def resolve_project_environment(
             "format_version": LOCK_FORMAT_VERSION,
             "status": lock_status,
             "document": lock,
-            "canonical_json": lock_json,
         },
     }
