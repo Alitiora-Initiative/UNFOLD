@@ -52,7 +52,7 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 
 3. **Complete native execution certification on real hosts.**
    - Linux: test in a dedicated VM/host with cgroup v2 delegation, real profile rootfs images, namespace isolation, mount restrictions, seccomp, UID/GID drop, network denial and process-tree cleanup.
-   - Windows: test AppContainer/restricted-token behaviour, Job Object limits, inherited handles, pipe ACLs, child-process cleanup and filesystem/network boundaries on supported Windows versions.
+   - Windows: test AppContainer package-SID creation, `CreateProcessW` security-capability attributes, explicit inherited-handle lists, Job Object limits, pipe ACLs, child-process cleanup, profile-owned workspace staging/copy-back and filesystem/network boundaries on supported Windows versions.
    - macOS: test Seatbelt policy behaviour, filesystem/network denial, process termination and supported OS releases.
    - Create adversarial test cases for path traversal, symlinks, environment leakage, inherited descriptors/handles, process forks, resource exhaustion and shutdown races.
    - Publish the host, OS version, kernel/runtime, tested profile, test suite version and limitations for every certification result.
