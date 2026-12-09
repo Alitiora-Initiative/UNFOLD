@@ -2,23 +2,25 @@
 
 ## What is implemented
 
-Build & Verify uses a durable PostgreSQL queue. The API creates a job from the exact source snapshot and version visible to that owner. It stores bounded output and status, and the worker claims jobs transactionally with `FOR UPDATE SKIP LOCKED`. A stale worker lease may be reclaimed once; a final stale attempt is failed. Users can inspect their own job and request cancellation.
+Build & Verify uses a durable PostgreSQL queue. The API creates a job from the exact validated source snapshot and project version visible to that owner. It stores bounded logs, terminal status and a bounded JSON evidence record. The worker claims jobs transactionally with `FOR UPDATE SKIP LOCKED`. A stale worker lease may be reclaimed once; a final stale attempt is failed. Users can inspect only their own jobs and request cancellation.
 
-The FastAPI server never executes project source. The worker invokes a fixed Docker command on a separate host, and the disposable project container is deliberately much less privileged than the worker host.
+Every job response exposes a SHA-256 digest of the exact stored `source_json` snapshot. On completion, the worker records the selected profile, execution backend, project version, worker attempt, start time and relevant execution limits. For Docker, it first resolves the configured local image tag to a `sha256:` image ID and runs that ID with `--pull=never`. If the configured image is missing, the job fails closed; it never downloads an image during a customer build.
+
+The evidence record is an integrity/provenance aid, not a digital signature, trusted timestamp, SBOM or security certification. The native core-daemon backend currently does not return its provisioned rootfs image digest, and its evidence explicitly records that identity as unavailable. The FastAPI server never executes project source. The worker invokes a fixed command on a separate host, and the disposable project container is deliberately much less privileged than the worker host.
 
 ## Current verification profile
 
-The runner is intentionally offline. It uses separately pinned toolchain images and does not install packages inside project jobs. It currently supports:
+The runner is intentionally offline. It uses seven operator-built toolchain images and does not install packages inside project jobs. It currently supports:
 
-- Python syntax using the AST parser
-- JSON and TOML validity
-- JavaScript syntax with Node
-- Basic HTML parsing and CSS brace balance
-- Standard-library Python `unittest` tests in `tests/`
-- Dependency-free Node.js `node --test` suites in `tests/*.test.js` or `tests/*.spec.js`
-- Explicit Bash test scripts under `tests/**/*.sh`, run in the disposable Linux container with a bounded timeout
+- Python AST syntax, standard-library `unittest`, JSON/TOML, basic HTML/CSS and dependency-free JavaScript/Node tests
+- C17/C++20 with GCC/G++, CMake, Ninja and Make
+- Go 1.27 standard-library projects with module downloads disabled
+- Package-free .NET 10 console projects
+- Rust 1.100 with a fixed offline vendor set for SHA-2, SHA-3/Keccak, Ed25519 verification and zeroize
+- TypeScript 7.0.2 / Node.js 26 with strict compilation and built-in Web Crypto tests
+- Solidity 0.8.39 / Foundry 1.10.1 with local-EVM tests
 
-A non-empty Python requirements file, Python package dependencies in pyproject.toml and external dependencies in package.json are rejected. TypeScript, Rust and Solidity have separate prebuilt offline profiles. React/JSX, arbitrary npm packages, arbitrary Cargo crates, external Solidity libraries and remote imports remain disabled. Unsupported dependencies fail explicitly; they are never silently skipped.
+A non-empty Python requirements file, external dependencies in package.json, third-party Go modules, unapproved Cargo crates, NuGet packages and external Solidity libraries are rejected. React/JSX, arbitrary packages, remote imports, server hosting, RPC endpoints and transaction operations remain disabled. Unsupported dependencies fail explicitly; they are never silently skipped.
 
 ## Required infrastructure
 
@@ -42,7 +44,7 @@ docker build -f Dockerfile.build-runner-typescript -t unfold-build-runner-typesc
 docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
 ```
 
-The CI pipeline runs a harmless fixture through the same image with the same core isolation flags.
+The CI pipeline runs harmless fixtures against the reviewed runner images and checks the language-specific test paths. Customer jobs do not pull from a registry. The worker requires all configured runner images to exist on the worker host before accepting jobs.
 
 ## Start the worker process
 
@@ -88,6 +90,22 @@ The worker uses a fixed argument array; it does not interpolate user strings int
 
 The source is re-validated against the same Pydantic project schema before it is staged. The host's temporary snapshot folder is unique per run and deleted afterwards. Old containers sharing a job name are removed before a retry so a crashed worker does not leave an orphaned container behind.
 
+## Build evidence and image identity
+
+The PostgreSQL migration `008_build_evidence.sql` adds `build_jobs.evidence_json`. Existing SQLite installations receive the same nullable-free `evidence_json` column additively when the queue is opened; existing queued jobs and source snapshots are preserved.
+
+The public job record exposes:
+
+- `source_sha256`: SHA-256 of the exact immutable `source_json` text stored when the job was queued.
+- `build_evidence.schema_version`: evidence JSON schema version (currently 1).
+- `project_version`, `runner_profile`, `execution_backend`, `started_at` and `worker_attempt`.
+- Docker-specific `runner_image` and `runner_image_id`, when the worker successfully inspects the local image.
+- Bounded `execution_limits` and `security_boundary` fields for the Docker backend.
+
+Evidence serialization is capped at 16 KiB, rejects non-JSON values and non-finite numbers, and is updated only by the worker that currently owns the job lease. Job reads remain owner-scoped through the existing API queries. The digest proves which queued snapshot the record refers to; it does not prove source authorship, compiler correctness, sandbox escape resistance or release signing. The Docker image ID identifies the local image config used by that run; it is not a signature or a registry publisher attestation.
+
+The native core-daemon backend records its profile, backend, source digest and requested limits, but the daemon does not yet return a content digest for the provisioned rootfs. Do not represent a native-daemon evidence record as having an image digest until the daemon exposes and verifies one.
+
 ## API endpoints
 
 All endpoints require the authenticated owner identity when production auth is enabled:
@@ -101,7 +119,7 @@ The queue is disabled in SQLite mode and returns HTTP 503. A queued build remain
 
 ## Operational release gate
 
-The code and CI tests do not provision the Supabase database password, hosting environment, worker VM, Docker daemon, backups, or SMTP delivery. End-to-end production status remains pending until the operator configures the database connection, deploys the separate worker, and runs a real job through the deployed API. Package-based Python, React/Vite, and server runtimes require reviewed, pinned prebuilt runner profiles before they can be enabled.
+The code and CI tests do not provision the Supabase database password, hosting environment, worker VM, local runner images, backups or SMTP delivery. End-to-end production status remains pending until the operator configures the database connection, deploys the separate worker, builds and preloads all required runner images, and runs real jobs through the deployed API. Package-based Python, React/Vite and server runtimes require reviewed, pinned prebuilt runner profiles before they can be enabled. Hostile sandbox escape tests, independent security review, signed provenance and clean-machine release tests remain separate release gates.
 
 
 ## systemd example for a dedicated worker VM
