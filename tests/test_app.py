@@ -232,7 +232,7 @@ def test_project_path_validation_rejects_traversal_windows_and_secrets():
         "trailing./main.py",
         "trailing /main.py",
         "CONIN$.txt",
-        "cafe\\u0301.py",
+        "cafe\u0301.py",
     )
     for path in unsafe_paths:
         try:
