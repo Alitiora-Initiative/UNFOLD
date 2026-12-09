@@ -71,3 +71,25 @@ def test_foundry_solidity_test_contract_counts_as_project_verification():
     )
 
     assert validate_project_document(project) == []
+
+
+def test_native_and_managed_language_tests_count_as_verification():
+    for path in (
+        "tests/test_core.rs",
+        "tests/test_runtime.cs",
+        "tests/test_parser.cpp",
+        "tests/test_driver.c",
+        "tests/test_shell.sh",
+        "test/Token.t.sol",
+    ):
+        project = CodeProjectDocument(
+            name="Polyglot verification",
+            summary="One supported source-language verification fixture.",
+            stack="Systems",
+            files=[
+                ProjectFile(path="README.md", content="# Verification fixture\n"),
+                ProjectFile(path=path, content="// labelled test fixture\n"),
+            ],
+        )
+        issues = validate_project_document(project)
+        assert not any("test file or repeatable verification script" in issue for issue in issues), path
