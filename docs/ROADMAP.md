@@ -188,13 +188,18 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
   gate and child-process shutdown handling.
 - Cross-platform desktop package workflow for Windows MSI/NSIS, macOS DMG and
   Linux deb/AppImage artifacts.
+- Per-platform `UNFOLD_DESKTOP_RELEASE.json` manifests and `SHA256SUMS.txt`
+  covering installer files and the manifest, including source commit, Tauri
+  version, OS/architecture, file sizes and SHA-256 digests. These are unsigned
+  integrity checks, not publisher signatures.
 
 **Remaining release blockers:** verify PyInstaller collection on all target
 platforms; compile and bundle each native target; test resource lookup and
 local data path; add authenticated local IPC against other processes; run
 clean-machine install/upgrade/uninstall tests; sign Windows/macOS/Linux
-artifacts; notarize macOS; produce SBOM and checksums; implement signed,
-rollback-capable updates. No installer is considered released until these pass.
+artifacts; notarize macOS; produce SBOM and signed provenance; implement
+signed, rollback-capable updates. No installer is considered released until
+these pass.
 
 **Acceptance:** a clean machine can install, launch, use the local workspace
 without a cloud account, preserve local data through an upgrade, uninstall
