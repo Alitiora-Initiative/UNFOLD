@@ -57,11 +57,24 @@ def _restrict_desktop_sqlite_file() -> None:
     if os.getenv("UNFOLD_DESKTOP_MODE", "").strip() != "1" or os.name != "posix":
         return
     try:
-        os.chmod(DB_PATH, 0o600)
-        for suffix in ("-wal", "-shm"):
-            sidecar = Path(str(DB_PATH) + suffix)
-            if sidecar.exists() and not sidecar.is_symlink() and sidecar.is_file():
-                os.chmod(sidecar, 0o600)
+        for candidate in (
+            DB_PATH,
+            Path(str(DB_PATH) + "-wal"),
+            Path(str(DB_PATH) + "-shm"),
+        ):
+            try:
+                metadata = candidate.lstat()
+            except FileNotFoundError:
+                if candidate == DB_PATH:
+                    raise RuntimeError("The desktop SQLite database disappeared while open.")
+                continue
+            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+                raise RuntimeError(
+                    "Desktop SQLite database and sidecar files must be regular, non-symlink files."
+                )
+            os.chmod(candidate, 0o600)
+    except RuntimeError:
+        raise
     except OSError as exc:
         raise RuntimeError("Could not enforce owner-only permissions on desktop SQLite storage.") from exc
 
