@@ -2197,6 +2197,16 @@ mod tests {
         // Do not silently treat the requested memory value as enforced.
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn delegated_cgroup_root_must_be_absolute() {
+        let result = Cgroup::create(Path::new("relative/cgroup"), &ResourceLimits::default());
+        assert!(matches!(
+            result,
+            Err(ref error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+    }
+
     #[test]
     fn resource_limits_have_bounded_defaults() {
         let limits = ResourceLimits::default();
