@@ -514,7 +514,7 @@ async def download_build_result_bundle(
             detail="The saved build record failed export validation; no result bundle was created.",
         ) from exc
     safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(record["project_name"])).strip("-").lower() or "unfold-build"
-    safe_job_id = re.sub(r"[^a-zA-Z0-9_-]+", "", str(record["id"]))[:12] or "result"
+    safe_job_id = re.sub(r"[^a-zA-Z0-9_-]+", "", str(record["id"]))[:36] or "result"
     return StreamingResponse(
         iter([archive]),
         media_type="application/zip",
