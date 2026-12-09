@@ -207,3 +207,65 @@ def test_build_result_bundle_rejects_tampered_manifest_digest(tmp_path, monkeypa
 
     with pytest.raises(ValueError, match="manifest failed integrity validation"):
         build_build_result_bundle(job)
+
+
+def test_build_result_bundle_contains_verified_environment_lock(tmp_path, monkeypatch):
+    from app.project_environment import canonical_json
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "build-environment-result.sqlite3")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("UNFOLD_BUILD_RUNNER_RUST_IMAGE", raising=False)
+    project = {
+        "name": "Locked Rust project",
+        "summary": "Portable environment bundle fixture.",
+        "stack": "Rust",
+        "version_number": 6,
+        "files": [
+            {
+                "path": "Cargo.toml",
+                "content": '[package]\\nname = "locked-fixture"\\nversion = "0.1.0"\\nedition = "2021"\\n',
+            },
+            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\\n"},
+            {
+                "path": "unfold.project.toml",
+                "content": (
+                    'format = "unfold.project"\\n'
+                    'format_version = 1\\n'
+                    '[project]\\n'
+                    'name = "Locked Rust project"\\n'
+                    'stack = "Rust"\\n'
+                    '[environment]\\n'
+                    'runner_profile = "rust"\\n'
+                    'target = "linux-x86_64"\\n'
+                    'dependency_policy = "registered-profile"\\n'
+                ),
+            },
+        ],
+    }
+    queued = build_jobs.create_job(
+        owner_id="alice",
+        project_id="project-locked-environment",
+        project=project,
+    )
+    with build_jobs._connect() as connection:
+        connection.execute(
+            """
+            UPDATE build_jobs
+            SET status = 'succeeded', exit_code = 0, duration_ms = 800,
+                logs = 'PASS: Rust checks completed offline.', finished_at = ?
+            WHERE id = ? AND owner_id = ?
+            """,
+            ("2026-12-10T00:00:00+00:00", queued["id"], "alice"),
+        )
+    record = build_jobs.get_job_bundle_record(queued["id"], "alice")
+    names, files = read_bundle(build_build_result_bundle(record))
+    result = json.loads(files["UNFOLD_BUILD_RESULT.json"])
+    lock = json.loads(files["unfold.environment.lock.json"])
+
+    assert "unfold.environment.lock.json" in names
+    assert result["environment"]["lock"]["path"] == "unfold.environment.lock.json"
+    assert result["environment"]["lock"]["sha256"] == hashlib.sha256(
+        canonical_json(lock).encode("utf-8")
+    ).hexdigest()
+    checksum_entries = files["SHA256SUMS.txt"].decode("utf-8")
+    assert "unfold.environment.lock.json" in checksum_entries
