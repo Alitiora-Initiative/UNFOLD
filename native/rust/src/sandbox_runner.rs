@@ -1841,10 +1841,32 @@ fn run_windows(
             return Err(error);
         }
     };
-    // Put each disposable session directly below the profile-owned AC root.
-    // Avoid host-created intermediate UNFOLD/session directories: AppContainer
-    // profiles grant package access to AC, and only this unique session subtree
-    // receives explicit inheritable Full Control.
+    // Configure the profile's AC root as Chromium's AppContainer launcher does:
+    // a package-SID inheritable Full Control ACE, Low Integrity with object and
+    // container inheritance, and the profile-owned Temp directory. Granting
+    // permissions only on a nested workspace is insufficient when the root
+    // itself was created by the medium-integrity host with its default DACL.
+    let profile_setup = (|| -> io::Result<AppContainerIntegrityGuard> {
+        unsafe { grant_appcontainer_workspace_acl(&profile_root, app_sid)?; }
+        let guard = unsafe { apply_appcontainer_low_integrity(&profile_root)?; }
+        fs::create_dir_all(profile_root.join("Temp"))?;
+        Ok(guard)
+    })();
+    let mut profile_integrity_guard = match profile_setup {
+        Ok(guard) => guard,
+        Err(error) => {
+            unsafe {
+                windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile(profile_name.as_ptr());
+                if !app_sid.is_null() { FreeSid(app_sid); }
+            }
+            return Err(io::Error::new(
+                error.kind(),
+                format!("prepare AppContainer profile AC directory: {error}"),
+            ));
+        }
+    };
+    // Put each disposable session directly below the now package-owned AC root.
+    // The session and workspace receive their own scoped ACEs as well.
     let session_root = profile_root.join(format!(
         "unfold-session-{}-{}",
         std::process::id(),
@@ -1933,6 +1955,19 @@ fn run_windows(
             }
         },
     };
+    let profile_restore = profile_integrity_guard.restore();
+    let execution = match (execution, profile_restore) {
+        (Ok(result), Ok(())) => Ok(result),
+        (Err(run_error), Ok(())) => Err(run_error),
+        (Ok(_), Err(restore_error)) => Err(io::Error::new(
+            restore_error.kind(),
+            format!("sandbox finished but AppContainer profile integrity-label restoration failed: {restore_error}"),
+        )),
+        (Err(run_error), Err(restore_error)) => Err(io::Error::new(
+            run_error.kind(),
+            format!("sandbox execution failed: {run_error}; AppContainer profile integrity-label restoration also failed: {restore_error}"),
+        )),
+    };
 
     let cleanup_result = if session_root.exists() {
         fs::remove_dir_all(&session_root)
@@ -1941,6 +1976,11 @@ fn run_windows(
     };
     let deletion = unsafe {
         windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile(profile_name.as_ptr())
+    };
+    let profile_data_cleanup = if profile_root.exists() {
+        fs::remove_dir_all(&profile_root)
+    } else {
+        Ok(())
     };
     unsafe { if !app_sid.is_null() { FreeSid(app_sid); } }
 
@@ -1955,6 +1995,12 @@ fn run_windows(
             "AppContainer profile cleanup failed: HRESULT 0x{:08X}",
             deletion as u32
         )));
+    }
+    if let Err(error) = profile_data_cleanup {
+        return Err(io::Error::new(
+            error.kind(),
+            format!("AppContainer profile data cleanup failed: {error}"),
+        ));
     }
     execution
 }
