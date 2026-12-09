@@ -306,7 +306,7 @@ impl PtySessionManager {
             );
         }
 
-        tauri::async_runtime::spawn(forward_events(event_receiver, on_event, 0));
+        tauri::async_runtime::spawn(forward_events(event_receiver, on_event, 0, Arc::clone(&replay)));
         let sessions = Arc::clone(&self.sessions);
         let task_session_id = session_id.clone();
         tauri::async_runtime::spawn(async move {
@@ -378,7 +378,7 @@ impl PtySessionManager {
                 })
                 .map_err(|error| error.to_string())?;
         }
-        tauri::async_runtime::spawn(forward_events(receiver, on_event, resume_sequence));
+        tauri::async_runtime::spawn(forward_events(receiver, on_event, resume_sequence, Arc::clone(&entry.replay)));
         Ok(())
     }
 
@@ -661,16 +661,48 @@ async fn forward_events(
     mut receiver: broadcast::Receiver<PtyEvent>,
     on_event: Channel<PtyEvent>,
     mut last_output_sequence: u64,
+    replay: Arc<Mutex<PtyReplayBuffer>>,
 ) {
     loop {
         let event = match receiver.recv().await {
             Ok(event) => event,
             Err(broadcast::error::RecvError::Closed) => break,
             Err(broadcast::error::RecvError::Lagged(_)) => {
-                let _ = on_event.send(PtyEvent::ReplayGap {
-                    oldest_sequence: last_output_sequence.saturating_add(1),
-                });
-                break;
+                // The broadcast queue is intentionally small. Before declaring
+                // output lost, recover every retained chunk from the separate
+                // bounded replay buffer and continue from its latest cursor.
+                let snapshot = match replay.lock() {
+                    Ok(buffer) => buffer.snapshot_after(last_output_sequence),
+                    Err(_) => {
+                        let _ = on_event.send(PtyEvent::ReplayGap {
+                            oldest_sequence: last_output_sequence.saturating_add(1),
+                        });
+                        break;
+                    }
+                };
+                if snapshot.missed_output
+                    && on_event.send(PtyEvent::ReplayGap {
+                        oldest_sequence: snapshot.oldest_sequence,
+                    }).is_err()
+                {
+                    break;
+                }
+                let latest_sequence = snapshot.latest_sequence;
+                let mut delivery_failed = false;
+                for chunk in snapshot.chunks {
+                    if on_event.send(PtyEvent::Output {
+                        sequence: chunk.sequence,
+                        bytes: chunk.bytes,
+                    }).is_err() {
+                        delivery_failed = true;
+                        break;
+                    }
+                }
+                if delivery_failed {
+                    break;
+                }
+                last_output_sequence = last_output_sequence.max(latest_sequence);
+                continue;
             }
         };
         if let PtyEvent::Output { sequence, .. } = &event {
