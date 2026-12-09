@@ -227,16 +227,18 @@ is protected at rest; all supported OS builds pass security tests.
 
 ## M14 — Cryptography and smart-contract development workspace
 
-**Status: offline Rust, TypeScript and Solidity runner implementation and CI fixtures added; image builds and profile tests pending**
+**Status: seven registered offline runner profiles and worker image definitions implemented; source-hash and bounded build-evidence records added; production worker operation and signed release provenance remain pending**
 
+- Default Python/JavaScript, native C17/C++20, Go 1.27 and package-free .NET 10 profiles.
 - Rust 1.100 offline Cargo profile with exact allowlisted, vendored RustCrypto crates: SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize.
 - TypeScript 7 on Node.js 26 with strict compilation, built-in Web Crypto and offline test execution.
 - Solidity 0.8.39 and Foundry 1.10.1 with local compilation and local-EVM tests.
-- Source-driven profiles registered in the trusted capability catalogue; users cannot select arbitrary container images.
-- Per-profile CPU, memory, process, file-descriptor and temporary-build storage ceilings.
-- Project build containers retain network isolation, read-only source mounts, non-root identity, dropped capabilities and no access to application credentials.
+- Source-driven profiles registered in the trusted capability catalogue; users cannot select arbitrary Docker arguments or images.
+- Docker worker resolves the configured local runner tag to a content-addressed image ID and uses `--pull=never`; missing images fail closed.
+- Immutable job snapshots expose a SHA-256 source digest. Completion stores bounded owner-scoped evidence with project version, profile, backend, attempt and available runner identity/limits.
+- Per-profile CPU, memory, process, file-descriptor and temporary-build storage ceilings; project Docker containers retain network isolation, read-only source mounts, non-root identity, dropped capabilities and no application credentials.
 
-**Remaining:** complete CI build/known-answer tests on all three images; add vetted and signed dependency manifests/SBOMs; support reviewed third-party packages and safe dependency updates; add Windows/macOS desktop toolchain parity; implement a separate OS-backed key-management/signing permission layer before any real wallet or chain interaction.
+**Remaining:** run all seven actual images through a clean dedicated worker VM, add known-answer and adversarial verifier fixtures across the full profiles, publish SBOMs and signed dependency manifests, support reviewed package caches and safe dependency updates, and add clean-host operational rehearsals. Build evidence is not signed and the native-daemon path does not yet expose a rootfs content digest. Keep that limitation visible. Windows/macOS desktop toolchain parity and any wallet/key-signing workflow remain separate engineering/security projects.
 
 **Security boundary:** this phase supports source development, cryptographic primitives, contract compilation and local tests only. It does not create or custody wallet keys, connect to RPC endpoints, deploy contracts, sign transactions or broadcast to a blockchain. Those operations need explicit owner approval, OS credential-manager storage, a separately reviewed signing process and network-enabled policy distinct from this offline runner.
 
