@@ -52,7 +52,8 @@ impl PtyReplayBuffer {
             .front()
             .map(|chunk| chunk.sequence)
             .unwrap_or_else(|| self.latest_sequence.saturating_add(1));
-        let missed_output = after_sequence < oldest_sequence.saturating_sub(1);
+        let missed_output = after_sequence < oldest_sequence.saturating_sub(1)
+            || after_sequence > self.latest_sequence;
         let chunks = self
             .chunks
             .iter()
