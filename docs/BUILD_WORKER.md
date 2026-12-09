@@ -2,11 +2,11 @@
 
 ## What is implemented
 
-Build & Verify uses a durable PostgreSQL queue. The API creates a job from the exact validated source snapshot and project version visible to that owner. It stores bounded logs, terminal status and a bounded JSON evidence record. The worker claims jobs transactionally with `FOR UPDATE SKIP LOCKED`. A stale worker lease may be reclaimed once; a final stale attempt is failed. Users can inspect only their own jobs and request cancellation.
+Build & Verify uses a durable PostgreSQL queue. The API creates a job from the exact validated source snapshot and project version visible to that owner. At queue time it also stores a canonical, versioned build manifest and its SHA-256 digest. The manifest records the project/version, exact source-snapshot digest, per-file hashes and sizes, selected trusted runner profile, configured runner image reference and declared offline limitations. The job also stores bounded logs, terminal status and a bounded JSON execution-evidence record. The worker claims jobs transactionally with `FOR UPDATE SKIP LOCKED`. A stale worker lease may be reclaimed once; a final stale attempt is failed. Users can inspect only their own jobs and request cancellation.
 
 Every job response exposes a SHA-256 digest of the exact stored `source_json` snapshot. On completion, the worker records the selected profile, execution backend, project version, worker attempt, start time and relevant execution limits. For Docker, it first resolves the configured local image tag to a `sha256:` image ID and runs that ID with `--pull=never`. If the configured image is missing, the job fails closed; it never downloads an image during a customer build.
 
-The evidence record is an integrity/provenance aid, not a digital signature, trusted timestamp, SBOM or security certification. The native core-daemon backend currently does not return its provisioned rootfs image digest, and its evidence explicitly records that identity as unavailable. The FastAPI server never executes project source. The worker invokes a fixed command on a separate host, and the disposable project container is deliberately much less privileged than the worker host.
+The build manifest is a deterministic description of queued source and trusted runner selection; it is not a complete OS/package lockfile and does not prove that two hosts have identical installed toolchains. The execution-evidence record is an integrity/provenance aid, not a digital signature, trusted timestamp, SBOM or security certification. The native core-daemon backend currently does not return its provisioned rootfs image digest, and its evidence explicitly records that identity as unavailable. The FastAPI server never executes project source. The worker invokes a fixed command on a separate host, and the disposable project container is deliberately much less privileged than the worker host.
 
 ## Current verification profile
 
@@ -92,17 +92,20 @@ The source is re-validated against the same Pydantic project schema before it is
 
 ## Build evidence and image identity
 
-The PostgreSQL migration `008_build_evidence.sql` adds `build_jobs.evidence_json`. Existing SQLite installations receive the same nullable-free `evidence_json` column additively when the queue is opened; existing queued jobs and source snapshots are preserved.
+The PostgreSQL migrations `008_build_evidence.sql` and `009_build_manifest.sql` add the bounded execution-evidence field and the queue-time manifest fields. Existing SQLite installations receive the same columns additively when the queue is opened; existing queued jobs and immutable source snapshots are preserved. Legacy jobs have an empty manifest and are not retroactively described as if a manifest had been recorded.
 
 The public job record exposes:
 
 - `source_sha256`: SHA-256 of the exact immutable `source_json` text stored when the job was queued.
-- `build_evidence.schema_version`: evidence JSON schema version (currently 1).
+- `build_manifest`: versioned `unfold.build-manifest` object containing project ID/version, source snapshot SHA-256, per-file SHA-256/size records, runner profile, configured image reference and offline limitations.
+- `build_manifest_sha256`: SHA-256 of canonical JSON serialization of `build_manifest` (format version 1).
+- `runner_profile` and `runner_image_reference`: the values selected from the trusted capability registry at queue time.
+- `build_evidence.schema_version`: execution-evidence JSON schema version (currently 1).
 - `project_version`, `runner_profile`, `execution_backend`, `started_at` and `worker_attempt`.
 - Docker-specific `runner_image` and `runner_image_id`, when the worker successfully inspects the local image.
 - Bounded `execution_limits` and `security_boundary` fields for the Docker backend.
 
-Evidence serialization is capped at 16 KiB, rejects non-JSON values and non-finite numbers, and is updated only by the worker that currently owns the job lease. Job reads remain owner-scoped through the existing API queries. The digest proves which queued snapshot the record refers to; it does not prove source authorship, compiler correctness, sandbox escape resistance or release signing. The Docker image ID identifies the local image config used by that run; it is not a signature or a registry publisher attestation.
+Evidence serialization is capped at 16 KiB, rejects non-JSON values and non-finite numbers, and is updated only by the worker that currently owns the job lease. Job reads remain owner-scoped through the existing API queries. The source and manifest digests make accidental or post-queue changes detectable and bind the recorded runner choice to the queued snapshot. They do not prove source authorship, compiler correctness, sandbox escape resistance, exact dependency reproducibility or release signing. The Docker image ID identifies the local image config used by that run; it is not a signature or a registry publisher attestation.
 
 The native core-daemon backend records its profile, backend, source digest and requested limits, but the daemon does not yet return a content digest for the provisioned rootfs. Do not represent a native-daemon evidence record as having an image digest until the daemon exposes and verifies one.
 
