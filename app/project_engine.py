@@ -92,8 +92,8 @@ def _validate_runner_layout(document: CodeProjectDocument, profile: str) -> None
                 status_code=422,
             )
     elif profile == "dotnet":
-        projects = [path for path in paths if path.lower().endswith(".csproj")]
-        solutions = [path for path in paths if path.lower().endswith((".sln", ".slnx"))]
+        projects = [path for path in paths if path.endswith(".csproj")]
+        solutions = [path for path in paths if path.endswith((".sln", ".slnx"))]
         if not projects:
             raise ProjectGenerationError(
                 "A build-ready .NET project must include at least one .csproj file.",
@@ -105,27 +105,27 @@ def _validate_runner_layout(document: CodeProjectDocument, profile: str) -> None
                 status_code=422,
             )
     elif profile == "typescript":
-        if not any(path.lower().endswith(".ts") for path in paths):
+        if not any(path.endswith(".ts") for path in paths):
             raise ProjectGenerationError(
                 "A build-ready TypeScript project must include at least one .ts source file.",
                 status_code=422,
             )
-        if any(path.lower().endswith((".tsx", ".jsx")) for path in paths):
+        if any(path.endswith((".tsx", ".jsx")) for path in paths):
             raise ProjectGenerationError(
                 "The registered TypeScript runner supports plain .ts files only; JSX needs a separate frontend profile.",
                 status_code=422,
             )
     elif profile == "solidity":
-        if "foundry.toml" not in root_names or not any(path.lower().endswith(".sol") for path in paths):
+        if "foundry.toml" not in root_names or not any(path.endswith(".sol") for path in paths):
             raise ProjectGenerationError(
                 "A build-ready Solidity project needs a root foundry.toml and at least one .sol contract.",
                 status_code=422,
             )
     elif profile == "native":
-        c_sources = [path for path in paths if path.lower().endswith(".c")]
+        c_sources = [path for path in paths if path.endswith(".c")]
         cpp_sources = [
             path for path in paths
-            if path.lower().endswith((".cc", ".cpp", ".cxx"))
+            if path.endswith((".cc", ".cpp", ".cxx"))
         ]
         has_cmake = "CMakeLists.txt" in root_names
         has_make = bool(root_names.intersection({"Makefile", "makefile", "GNUmakefile"}))
