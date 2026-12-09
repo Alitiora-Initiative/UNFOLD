@@ -46,6 +46,7 @@ pub enum PtyEvent {
     },
     ReplayGap {
         oldest_sequence: u64,
+        latest_sequence: u64,
     },
 }
 
@@ -367,6 +368,7 @@ impl PtySessionManager {
             on_event
                 .send(PtyEvent::ReplayGap {
                     oldest_sequence: snapshot.oldest_sequence,
+                    latest_sequence: snapshot.latest_sequence,
                 })
                 .map_err(|error| error.to_string())?;
         }
@@ -676,6 +678,7 @@ async fn forward_events(
                     Err(_) => {
                         let _ = on_event.send(PtyEvent::ReplayGap {
                             oldest_sequence: last_output_sequence.saturating_add(1),
+                            latest_sequence: last_output_sequence,
                         });
                         break;
                     }
@@ -683,6 +686,7 @@ async fn forward_events(
                 if snapshot.missed_output
                     && on_event.send(PtyEvent::ReplayGap {
                         oldest_sequence: snapshot.oldest_sequence,
+                        latest_sequence: snapshot.latest_sequence,
                     }).is_err()
                 {
                     break;
