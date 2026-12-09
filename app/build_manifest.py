@@ -14,6 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app import capabilities
+from app.project_environment import resolve_project_environment
 from app.project_schema import CodeProjectDocument
 
 BUILD_MANIFEST_FORMAT = "unfold.build-manifest"
@@ -81,6 +82,14 @@ def create_build_manifest(
         ):
             raise ValueError("Build manifest runner image reference is invalid.")
 
+    environment = resolve_project_environment(
+        files=document.files,
+        project_name=document.name,
+        project_stack=document.stack,
+        runner_profile=profile,
+        runner_image_reference=image_reference,
+    )
+
     manifest = {
         "format": BUILD_MANIFEST_FORMAT,
         "format_version": BUILD_MANIFEST_VERSION,
@@ -112,6 +121,8 @@ def create_build_manifest(
             "dependencies": "registered-profile-policy",
         },
     }
+    if environment is not None:
+        manifest["environment"] = environment
     return manifest, sha256_text(canonical_json(manifest))
 
 
