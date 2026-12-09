@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 import re
-import stat
 from pathlib import Path, PurePosixPath
 import sys
 from typing import Any
