@@ -51,9 +51,16 @@ def _relative_artifact_path(value: Any) -> str:
         or any(ord(character) < 32 for character in value)
     ):
         raise ReleaseVerificationError("Release artifact path must be a safe relative POSIX path.")
+    parts = value.split("/")
     parsed = PurePosixPath(value)
-    if parsed.is_absolute() or any(part in {"", ".", ".."} for part in value.split("/")):
+    if parsed.is_absolute() or any(part in {"", ".", ".."} for part in parts):
         raise ReleaseVerificationError("Release artifact path traversal is not permitted.")
+    if any(
+        any(character in '<>:"|?*' for character in part)
+        or part.endswith((" ", "."))
+        for part in parts
+    ):
+        raise ReleaseVerificationError("Release artifact path is not portable to Windows filesystems.")
     if value in {MANIFEST_NAME, CHECKSUMS_NAME}:
         raise ReleaseVerificationError("Release metadata files cannot be listed as installer artifacts.")
     return value
@@ -136,14 +143,17 @@ def verify_release_bundle(directory: Path) -> dict[str, Any]:
         raise ReleaseVerificationError("Desktop release manifest contains no installer artifacts.")
 
     expected_paths: set[str] = set()
+    casefolded_paths: set[str] = set()
     manifest_hashes: dict[str, str] = {}
     for item in artifacts:
         if not isinstance(item, dict) or set(item) != {"path", "size_bytes", "sha256"}:
             raise ReleaseVerificationError("Desktop release artifact entry has an invalid schema.")
         name = _relative_artifact_path(item["path"])
-        if name in expected_paths:
-            raise ReleaseVerificationError("Desktop release manifest lists a duplicate artifact path.")
+        folded_name = name.casefold()
+        if name in expected_paths or folded_name in casefolded_paths:
+            raise ReleaseVerificationError("Desktop release manifest lists duplicate or case-colliding artifact paths.")
         expected_paths.add(name)
+        casefolded_paths.add(folded_name)
         size = item["size_bytes"]
         digest = item["sha256"]
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
