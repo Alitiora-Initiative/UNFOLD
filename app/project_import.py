@@ -199,6 +199,17 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
         for item in entries:
             if not isinstance(item, dict) or set(item) != {"path", "size_bytes", "sha256"}:
                 raise ProjectImportError("Export manifest contains an invalid source-file record.")
+            declared_size = item["size_bytes"]
+            declared_digest = item["sha256"]
+            if (
+                isinstance(declared_size, bool)
+                or not isinstance(declared_size, int)
+                or declared_size < 0
+                or declared_size > MAX_SOURCE_FILE_BYTES
+            ):
+                raise ProjectImportError("Export manifest contains an invalid source-file size.")
+            if not isinstance(declared_digest, str) or not CHECKSUM_PATTERN.fullmatch(declared_digest):
+                raise ProjectImportError("Export manifest contains an invalid source-file SHA-256 digest.")
             path = _safe_archive_path(item["path"])
             if path in source_paths or path in {manifest_path, checksum_path}:
                 raise ProjectImportError("Export manifest contains duplicate or reserved paths.")
@@ -212,10 +223,10 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
             total_source_bytes += len(payload)
             if total_source_bytes > MAX_TOTAL_SOURCE_BYTES:
                 raise ProjectImportError("Project source exceeds the 220 KB limit.")
-            if item["size_bytes"] != len(payload):
+            if declared_size != len(payload):
                 raise ProjectImportError(f"Project source size does not match the export manifest: {path}")
             digest = _sha256(payload)
-            if item["sha256"] != digest:
+            if declared_digest != digest:
                 raise ProjectImportError(f"Project source digest does not match the export manifest: {path}")
             expected_checksums[path] = digest
             try:
