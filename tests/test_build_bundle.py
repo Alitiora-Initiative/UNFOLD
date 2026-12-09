@@ -130,3 +130,41 @@ def test_build_result_bundle_supports_legacy_unmanifested_jobs(tmp_path, monkeyp
     result = json.loads(files["UNFOLD_BUILD_RESULT.json"])
     assert result["build_manifest"]["status"] == "legacy_unmanifested"
     assert json.loads(files["build-manifest.json"]) == {}
+
+
+def test_build_result_bundle_download_api_returns_only_finished_owner_job(
+    tmp_path, monkeypatch
+):
+    from fastapi.testclient import TestClient
+
+    from app import auth, build_jobs, database
+    from app.main import app
+
+    job = create_finished_job(tmp_path, monkeypatch)
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    monkeypatch.setattr(database, "is_postgres_configured", lambda: True)
+    monkeypatch.setattr(
+        build_jobs,
+        "get_job_bundle_record",
+        lambda job_id, owner_id: job if job_id == job["id"] and owner_id == "alice" else None,
+    )
+
+    previous_override = app.dependency_overrides.get(auth.current_owner_id)
+    app.dependency_overrides[auth.current_owner_id] = lambda: "alice"
+    try:
+        client = TestClient(app)
+        response = client.get(f"/api/build-jobs/{job['id']}/download")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(BytesIO(response.content)) as archive:
+            assert "UNFOLD_BUILD_RESULT.json" in archive.namelist()
+            assert "source/app.py" in archive.namelist()
+
+        missing = client.get("/api/build-jobs/not-owned/download")
+        assert missing.status_code == 404
+    finally:
+        if previous_override is None:
+            app.dependency_overrides.pop(auth.current_owner_id, None)
+        else:
+            app.dependency_overrides[auth.current_owner_id] = previous_override
