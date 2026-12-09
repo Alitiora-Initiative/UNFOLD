@@ -49,14 +49,14 @@ def test_marker_file_rejects_extra_content_or_multiple_lines() -> None:
 
 def test_windows_appcontainer_cwd_must_be_inside_profile_ac_folder() -> None:
     assert windows_appcontainer_workspace_path_matches(
-        r"C:\\Users\\runner\\AppData\\Local\\Packages\\S-1-15-2-123\\AC\\UNFOLD\\session\\workspace",
+        r"C:\Users\runner\AppData\Local\Packages\S-1-15-2-123\AC\UNFOLD\session\workspace",
         "workspace",
     )
     assert not windows_appcontainer_workspace_path_matches(
-        r"C:\\Users\\runner\\AppData\\Local\\Temp\\workspace",
+        r"C:\Users\runner\AppData\Local\Temp\workspace",
         "workspace",
     )
     assert not windows_appcontainer_workspace_path_matches(
-        r"C:\\Users\\runner\\AppData\\Local\\Packages\\S-1-15-2-123\\AC\\UNFOLD\\other",
+        r"C:\Users\runner\AppData\Local\Packages\S-1-15-2-123\AC\UNFOLD\other",
         "workspace",
     )
