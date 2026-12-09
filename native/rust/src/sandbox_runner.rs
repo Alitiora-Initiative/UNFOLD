@@ -1672,7 +1672,7 @@ unsafe fn apply_appcontainer_low_integrity(path: &Path) -> io::Result<AppContain
 #[cfg(windows)]
 unsafe fn enable_appcontainer_traverse_privilege(token: windows_sys::Win32::Foundation::HANDLE) -> io::Result<()> {
     use windows_sys::Win32::{
-        Foundation::{GetLastError, ERROR_NOT_ALL_ASSIGNED},
+        Foundation::{GetLastError, SetLastError, ERROR_NOT_ALL_ASSIGNED, ERROR_SUCCESS},
         Security::{
             AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES,
             TOKEN_PRIVILEGES, SE_PRIVILEGE_ENABLED,
@@ -1699,6 +1699,9 @@ unsafe fn enable_appcontainer_traverse_privilege(token: windows_sys::Win32::Foun
             Attributes: SE_PRIVILEGE_ENABLED,
         }],
     };
+    // The API reports partial assignment via GetLastError even when its
+    // return value is nonzero. Clear any stale thread error first.
+    SetLastError(ERROR_SUCCESS);
     if AdjustTokenPrivileges(
         token,
         0,
