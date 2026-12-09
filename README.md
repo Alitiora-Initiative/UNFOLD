@@ -303,6 +303,7 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 - POST /api/projects/{id}/build — queue isolated checks for the current immutable snapshot (PostgreSQL only).
 - GET /api/projects/{id}/builds — latest build jobs for a project.
 - GET /api/build-jobs/{id} — owner-scoped job status and bounded logs.
+- GET /api/build-jobs/{id}/download — owner-scoped source, manifest, evidence and checksum result bundle after completion.
 - POST /api/build-jobs/{id}/cancel — cancel a queued job or signal a running worker.
 - POST /api/projects/{id}/restore/{version_number} — restore an old snapshot as a new version.
 - GET /api/projects/{id}/download — download current source as ZIP.
