@@ -363,7 +363,10 @@ impl PtySessionManager {
             .map_err(|_| "PTY replay buffer is unavailable.".to_string())?
             .snapshot_after(after_sequence);
 
-        let resume_sequence = snapshot.latest_sequence.max(after_sequence);
+        // All retained chunks after the requested cursor were sent above. The
+        // live forwarder must resume at the native snapshot cursor, even when
+        // the renderer supplied a stale cursor ahead of the current session.
+        let resume_sequence = snapshot.latest_sequence;
         if snapshot.missed_output {
             on_event
                 .send(PtyEvent::ReplayGap {
