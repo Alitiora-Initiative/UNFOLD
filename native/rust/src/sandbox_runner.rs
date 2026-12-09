@@ -1320,21 +1320,21 @@ unsafe fn appcontainer_local_data_folder(
     use windows_sys::Win32::Foundation::{HLOCAL, LocalFree};
 
     #[link(name = "Advapi32")]
-    unsafe extern "system" {
+    extern "system" {
         fn ConvertSidToStringSidW(
             sid: windows_sys::Win32::Security::PSID,
             string_sid: *mut *mut u16,
         ) -> i32;
     }
     #[link(name = "Userenv")]
-    unsafe extern "system" {
+    extern "system" {
         fn GetAppContainerFolderPath(
             app_container_sid: *const u16,
             path: *mut *mut u16,
         ) -> i32;
     }
     #[link(name = "Ole32")]
-    unsafe extern "system" {
+    extern "system" {
         fn CoTaskMemFree(memory: *mut c_void);
     }
 
@@ -1499,13 +1499,75 @@ fn sync_appcontainer_workspace_back(
             "original AppContainer workspace stopped being a directory",
         ));
     }
-    clear_workspace_tree(destination)?;
-    copy_workspace_tree(
+    let parent = destination.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "workspace has no parent directory")
+    })?;
+    let sequence = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let staging = parent.join(format!(".unfold-copyback-stage-{}-{sequence}", std::process::id()));
+    let backup = parent.join(format!(".unfold-copyback-backup-{}-{sequence}", std::process::id()));
+
+    // Fully validate and stage both the sandbox output and the original tree
+    // before modifying the original workspace. This rejects reparse points
+    // and enforces the copy budget before any user files are removed.
+    fs::create_dir(&staging)?;
+    let output_stage = copy_workspace_tree(
         source,
-        destination,
+        &staging,
         true,
         &mut WorkspaceCopyBudget::default(),
-    )
+    );
+    if let Err(error) = output_stage {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+
+    if let Err(error) = fs::create_dir(&backup) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    let backup_result = copy_workspace_tree(
+        destination,
+        &backup,
+        true,
+        &mut WorkspaceCopyBudget::default(),
+    );
+    if let Err(error) = backup_result {
+        let _ = fs::remove_dir_all(&staging);
+        let _ = fs::remove_dir_all(&backup);
+        return Err(error);
+    }
+
+    let apply_result = clear_workspace_tree(destination)
+        .and_then(|()| copy_workspace_tree(
+            &staging,
+            destination,
+            true,
+            &mut WorkspaceCopyBudget::default(),
+        ));
+    if let Err(apply_error) = apply_result {
+        let rollback_result = clear_workspace_tree(destination)
+            .and_then(|()| copy_workspace_tree(
+                &backup,
+                destination,
+                true,
+                &mut WorkspaceCopyBudget::default(),
+            ));
+        let _ = fs::remove_dir_all(&staging);
+        let _ = fs::remove_dir_all(&backup);
+        return match rollback_result {
+            Ok(()) => Err(io::Error::new(
+                apply_error.kind(),
+                format!("AppContainer workspace copy-back failed; original files were restored: {apply_error}"),
+            )),
+            Err(rollback_error) => Err(io::Error::other(format!(
+                "AppContainer workspace copy-back failed: {apply_error}; restoring the original workspace also failed: {rollback_error}"
+            ))),
+        };
+    }
+
+    fs::remove_dir_all(&staging)?;
+    fs::remove_dir_all(&backup)?;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1516,7 +1578,7 @@ fn run_windows(
 ) -> io::Result<SandboxExecResult> {
     use std::ptr;
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
         Security::{FreeSid, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES},
         Security::Isolation::CreateAppContainerProfile,
         System::{
