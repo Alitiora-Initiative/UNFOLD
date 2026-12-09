@@ -1916,6 +1916,81 @@ unsafe fn apply_appcontainer_low_integrity(path: &Path) -> io::Result<AppContain
 }
 
 #[cfg(windows)]
+#[derive(Default)]
+struct WindowsHandleGuard {
+    handles: Vec<windows_sys::Win32::Foundation::HANDLE>,
+}
+
+#[cfg(windows)]
+impl WindowsHandleGuard {
+    fn push(&mut self, handle: windows_sys::Win32::Foundation::HANDLE) {
+        if !handle.is_null() {
+            self.handles.push(handle);
+        }
+    }
+
+    fn close_now(&mut self, handle: windows_sys::Win32::Foundation::HANDLE) {
+        if let Some(index) = self.handles.iter().position(|candidate| *candidate == handle) {
+            let owned = self.handles.swap_remove(index);
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(owned); }
+        }
+    }
+
+    fn transfer(&mut self, handle: windows_sys::Win32::Foundation::HANDLE) -> bool {
+        if let Some(index) = self.handles.iter().position(|candidate| *candidate == handle) {
+            self.handles.swap_remove(index);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowsHandleGuard {
+    fn drop(&mut self) {
+        for handle in self.handles.drain(..) {
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(handle); }
+        }
+    }
+}
+
+#[cfg(windows)]
+unsafe fn duplicate_inheritable_windows_handle(
+    source: windows_sys::Win32::Foundation::HANDLE,
+) -> io::Result<windows_sys::Win32::Foundation::HANDLE> {
+    #[link(name = "Kernel32")]
+    unsafe extern "system" {
+        fn DuplicateHandle(
+            source_process: windows_sys::Win32::Foundation::HANDLE,
+            source_handle: windows_sys::Win32::Foundation::HANDLE,
+            target_process: windows_sys::Win32::Foundation::HANDLE,
+            target_handle: *mut windows_sys::Win32::Foundation::HANDLE,
+            desired_access: u32,
+            inherit_handle: i32,
+            options: u32,
+        ) -> i32;
+    }
+    const DUPLICATE_SAME_ACCESS: u32 = 0x0000_0002;
+
+    if source.is_null() || source as usize == usize::MAX {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "a required standard handle is not available for the sandbox child",
+        ));
+    }
+    let process = windows_sys::Win32::System::Threading::GetCurrentProcess();
+    let mut duplicate = std::ptr::null_mut();
+    if DuplicateHandle(process, source, process, &mut duplicate, 0, 1, DUPLICATE_SAME_ACCESS) == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("duplicate an allowlisted standard handle: {}", io::Error::last_os_error()),
+        ));
+    }
+    Ok(duplicate)
+}
+
+#[cfg(windows)]
 unsafe fn windows_create_process(
     request: &SandboxExecRequest,
     workspace: &Path,
@@ -1924,10 +1999,7 @@ unsafe fn windows_create_process(
     output_mode: OutputMode,
     cancellation: &AtomicBool,
 ) -> io::Result<SandboxExecResult> {
-    use std::{
-        os::windows::io::FromRawHandle,
-        ptr,
-    };
+    use std::{os::windows::io::FromRawHandle, ptr};
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
         Security::{SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES},
@@ -1950,31 +2022,47 @@ unsafe fn windows_create_process(
         System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
     };
 
+    // The child inherits only its explicitly listed standard streams. This
+    // prevents unrelated inheritable daemon handles from crossing the
+    // AppContainer boundary.
+    const PROC_THREAD_ATTRIBUTE_HANDLE_LIST_VALUE: usize = 0x0002_0002;
     let executable = fs::canonicalize(&request.executable)?;
     let executable_w = wide(executable.as_os_str());
     let process_workspace = windows_process_path(workspace);
     let workspace_w = wide(process_workspace.as_os_str());
     let mut command_w = wide(&quote_windows_command_line(&executable, &request.arguments));
     let mut environment = windows_environment(request)?;
-    // Let CreateProcessW construct the AppContainer token from the package SID
-    // attribute. Avoid DISABLE_MAX_PRIVILEGE here: it disables the standard
-    // SeChangeNotifyPrivilege and makes relative workspace paths fail unless
-    // every protected ancestor directory is modified with a package SID ACE.
-    // Windows' AppContainer token already applies the package/Low-IL boundary.
     let mut capabilities = SECURITY_CAPABILITIES {
         AppContainerSid: app_sid,
         Capabilities: ptr::null_mut(),
         CapabilityCount: 0,
         Reserved: 0,
     };
+
     let mut attribute_bytes = 0usize;
-    let _ = InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut attribute_bytes);
+    let attribute_count = 2u32;
+    let _ = InitializeProcThreadAttributeList(
+        ptr::null_mut(),
+        attribute_count,
+        0,
+        &mut attribute_bytes,
+    );
     if attribute_bytes == 0 {
         return Err(io::Error::last_os_error());
     }
-    let mut attribute_storage = vec![0usize; (attribute_bytes + std::mem::size_of::<usize>() - 1) / std::mem::size_of::<usize>()];
+    let mut attribute_storage = vec![
+        0usize;
+        (attribute_bytes + std::mem::size_of::<usize>() - 1)
+            / std::mem::size_of::<usize>()
+    ];
     let attribute_list = attribute_storage.as_mut_ptr() as *mut _;
-    if InitializeProcThreadAttributeList(attribute_list, 1, 0, &mut attribute_bytes) == 0 {
+    if InitializeProcThreadAttributeList(
+        attribute_list,
+        attribute_count,
+        0,
+        &mut attribute_bytes,
+    ) == 0
+    {
         return Err(io::Error::last_os_error());
     }
     if UpdateProcThreadAttribute(
@@ -1985,45 +2073,98 @@ unsafe fn windows_create_process(
         std::mem::size_of::<SECURITY_CAPABILITIES>(),
         ptr::null_mut(),
         ptr::null_mut(),
-    ) == 0 {
+    ) == 0
+    {
         DeleteProcThreadAttributeList(attribute_list);
         return Err(io::Error::last_os_error());
     }
 
+    let mut owned_handles = WindowsHandleGuard::default();
+    let mut inherited_handles: Vec<HANDLE> = Vec::with_capacity(3);
     let mut read_pipe: HANDLE = ptr::null_mut();
     let mut write_pipe: HANDLE = ptr::null_mut();
+    let mut input_read_pipe: HANDLE = ptr::null_mut();
+    let mut input_write_pipe: HANDLE = ptr::null_mut();
     let mut startup: STARTUPINFOEXW = std::mem::zeroed();
     startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    let mut capture_pipe = false;
-    match output_mode {
-        OutputMode::Capture => {
-            let mut security = SECURITY_ATTRIBUTES {
-                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: ptr::null_mut(),
-                bInheritHandle: 1,
-            };
-            if CreatePipe(&mut read_pipe, &mut write_pipe, &mut security, 0) == 0 {
-                DeleteProcThreadAttributeList(attribute_list);
-                return Err(io::Error::last_os_error());
-            }
-            if SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0) == 0 {
-                CloseHandle(read_pipe);
-                CloseHandle(write_pipe);
-                DeleteProcThreadAttributeList(attribute_list);
-                return Err(io::Error::last_os_error());
-            }
-            startup.StartupInfo.hStdOutput = write_pipe;
-            startup.StartupInfo.hStdError = write_pipe;
-            startup.StartupInfo.hStdInput = ptr::null_mut();
-            capture_pipe = true;
+    let capture_pipe = matches!(output_mode, OutputMode::Capture);
+
+    if capture_pipe {
+        let mut security = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: ptr::null_mut(),
+            bInheritHandle: 1,
+        };
+        if CreatePipe(&mut read_pipe, &mut write_pipe, &mut security, 0) == 0 {
+            DeleteProcThreadAttributeList(attribute_list);
+            return Err(io::Error::last_os_error());
         }
-        OutputMode::Inherit => {
-            startup.StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-            startup.StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-            startup.StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        owned_handles.push(read_pipe);
+        owned_handles.push(write_pipe);
+        if SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0) == 0 {
+            DeleteProcThreadAttributeList(attribute_list);
+            return Err(io::Error::last_os_error());
         }
+        if CreatePipe(
+            &mut input_read_pipe,
+            &mut input_write_pipe,
+            &mut security,
+            0,
+        ) == 0
+        {
+            DeleteProcThreadAttributeList(attribute_list);
+            return Err(io::Error::last_os_error());
+        }
+        owned_handles.push(input_read_pipe);
+        owned_handles.push(input_write_pipe);
+        if SetHandleInformation(input_write_pipe, HANDLE_FLAG_INHERIT, 0) == 0 {
+            DeleteProcThreadAttributeList(attribute_list);
+            return Err(io::Error::last_os_error());
+        }
+        startup.StartupInfo.hStdInput = input_read_pipe;
+        startup.StartupInfo.hStdOutput = write_pipe;
+        startup.StartupInfo.hStdError = write_pipe;
+        inherited_handles.extend([input_read_pipe, write_pipe]);
+    } else {
+        let source_handles = [
+            GetStdHandle(STD_INPUT_HANDLE),
+            GetStdHandle(STD_OUTPUT_HANDLE),
+            GetStdHandle(STD_ERROR_HANDLE),
+        ];
+        let mut duplicates = Vec::with_capacity(source_handles.len());
+        for source in source_handles {
+            match duplicate_inheritable_windows_handle(source) {
+                Ok(handle) => {
+                    owned_handles.push(handle);
+                    duplicates.push(handle);
+                }
+                Err(error) => {
+                    DeleteProcThreadAttributeList(attribute_list);
+                    return Err(error);
+                }
+            }
+        }
+        startup.StartupInfo.hStdInput = duplicates[0];
+        startup.StartupInfo.hStdOutput = duplicates[1];
+        startup.StartupInfo.hStdError = duplicates[2];
+        inherited_handles.extend(duplicates);
     }
+
+    if UpdateProcThreadAttribute(
+        attribute_list,
+        0,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST_VALUE,
+        inherited_handles.as_mut_ptr() as *mut _,
+        inherited_handles.len() * std::mem::size_of::<HANDLE>(),
+        ptr::null_mut(),
+        ptr::null_mut(),
+    ) == 0
+    {
+        DeleteProcThreadAttributeList(attribute_list);
+        return Err(io::Error::last_os_error());
+    }
+
     startup.lpAttributeList = attribute_list;
     let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
     let creation = CreateProcessW(
@@ -2039,25 +2180,34 @@ unsafe fn windows_create_process(
         &mut process_info,
     );
     DeleteProcThreadAttributeList(attribute_list);
-    if capture_pipe { CloseHandle(write_pipe); }
+    for handle in inherited_handles.iter().copied() {
+        owned_handles.close_now(handle);
+    }
+    if capture_pipe {
+        owned_handles.close_now(input_write_pipe);
+    }
     if creation == 0 {
-        if capture_pipe { CloseHandle(read_pipe); }
         return Err(io::Error::last_os_error());
     }
 
-    let job_name = wide(&format!("UNFOLD.Core.Job.{}.{}", std::process::id(), RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)));
+    let job_name = wide(&format!(
+        "UNFOLD.Core.Job.{}.{}",
+        std::process::id(),
+        RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
     let job = CreateJobObjectW(ptr::null(), job_name.as_ptr());
     if job.is_null() {
         TerminateProcess(process_info.hProcess, 125);
         CloseHandle(process_info.hThread);
         CloseHandle(process_info.hProcess);
-        if capture_pipe { CloseHandle(read_pipe); }
         return Err(io::Error::last_os_error());
     }
     let mut job_limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
     job_limits.BasicLimitInformation.LimitFlags =
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY
-            | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_JOB_TIME;
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+            | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | JOB_OBJECT_LIMIT_JOB_TIME;
     job_limits.BasicLimitInformation.ActiveProcessLimit = request.limits.max_processes;
     job_limits.BasicLimitInformation.PerJobUserTimeLimit =
         (request.limits.cpu_seconds.saturating_mul(10_000_000)).min(i64::MAX as u64) as i64;
@@ -2067,12 +2217,13 @@ unsafe fn windows_create_process(
         JobObjectExtendedLimitInformation,
         &job_limits as *const _ as *const _,
         std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-    ) == 0 || AssignProcessToJobObject(job, process_info.hProcess) == 0 {
+    ) == 0
+        || AssignProcessToJobObject(job, process_info.hProcess) == 0
+    {
         TerminateProcess(process_info.hProcess, 125);
         CloseHandle(job);
         CloseHandle(process_info.hThread);
         CloseHandle(process_info.hProcess);
-        if capture_pipe { CloseHandle(read_pipe); }
         return Err(io::Error::last_os_error());
     }
     if ResumeThread(process_info.hThread) == u32::MAX {
@@ -2080,13 +2231,18 @@ unsafe fn windows_create_process(
         CloseHandle(job);
         CloseHandle(process_info.hThread);
         CloseHandle(process_info.hProcess);
-        if capture_pipe { CloseHandle(read_pipe); }
         return Err(io::Error::last_os_error());
     }
     CloseHandle(process_info.hThread);
 
     let output_reader = if capture_pipe {
         let maximum_output_bytes = request.limits.max_output_bytes;
+        if !owned_handles.transfer(read_pipe) {
+            TerminateJobObject(job, 125);
+            CloseHandle(process_info.hProcess);
+            CloseHandle(job);
+            return Err(io::Error::other("Windows sandbox output reader lost its owned pipe handle"));
+        }
         let read_pipe_handle = read_pipe as usize;
         Some(std::thread::spawn(move || {
             let owned_handle = read_pipe_handle as *mut std::ffi::c_void;
@@ -2175,6 +2331,7 @@ unsafe fn windows_create_process(
         output_truncated: truncated,
     })
 }
+
 
 #[cfg(windows)]
 fn wide(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
