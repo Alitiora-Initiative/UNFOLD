@@ -6,7 +6,7 @@ from io import BytesIO
 import pytest
 
 from app import build_jobs, storage
-from app.build_bundle import build_build_result_bundle
+from app.build_bundle import MAX_EVIDENCE_BYTES, MAX_LOG_BYTES, build_build_result_bundle
 
 
 def project_fixture():
@@ -86,6 +86,27 @@ def test_build_result_bundle_is_deterministic_and_contains_exact_source(tmp_path
     assert files["build.log"] == b"Runner profile: default\nPASS: 2 checks completed.\n"
     assert "SHA256SUMS.txt" in names
 
+
+
+def test_build_result_bundle_bounds_logs_by_utf8_bytes_and_preserves_valid_text(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+    job["logs"] = "start-" + ("é" * (MAX_LOG_BYTES + 100))
+
+    _, files = read_bundle(build_build_result_bundle(job))
+    log_bytes = files["build.log"]
+
+    assert len(log_bytes) <= MAX_LOG_BYTES
+    decoded = log_bytes.decode("utf-8")
+    assert decoded.endswith("é" * 50)
+    assert "start-" not in decoded
+
+
+def test_build_result_bundle_rejects_oversized_execution_evidence(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+    job["build_evidence"] = {"oversized": "x" * MAX_EVIDENCE_BYTES}
+
+    with pytest.raises(ValueError, match="evidence exceeds the result bundle size limit"):
+        build_build_result_bundle(job)
 
 def test_build_result_bundle_checksums_cover_every_entry_except_checksum_file(tmp_path, monkeypatch):
     job = create_finished_job(tmp_path, monkeypatch)
