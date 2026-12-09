@@ -2,7 +2,7 @@ name: Build offline terminal assets
 
 on:
   push:
-    branches: ["feature/polyglot-batch1"]
+    branches: ["main"]
     paths:
       - "package.json"
       - "scripts/build_terminal_assets.mjs"
