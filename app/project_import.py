@@ -59,6 +59,13 @@ def _decode_json(data: bytes, label: str) -> dict:
     return value
 
 
+def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, label: str) -> bytes:
+    try:
+        return archive.read(info)
+    except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, zipfile.LargeZipFile) as exc:
+        raise ProjectImportError(f"Project archive entry could not be read safely: {label}") from exc
+
+
 def _checksum_map(data: bytes) -> dict[str, str]:
     try:
         content = data.decode("utf-8")
@@ -127,7 +134,7 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
         for path, info in info_by_name.items():
             if not path.lower().endswith(".json") or info.file_size > MAX_METADATA_BYTES:
                 continue
-            raw = archive.read(info)
+            raw = _read_entry(archive, info, path)
             try:
                 value = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -138,17 +145,40 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
             raise ProjectImportError("Project archive must contain exactly one UNFOLD export manifest.")
 
         manifest_path, manifest_bytes, manifest = manifests[0]
-        if manifest.get("format_version") != EXPORT_FORMAT_VERSION:
+        if (
+            isinstance(manifest.get("format_version"), bool)
+            or manifest.get("format_version") != EXPORT_FORMAT_VERSION
+        ):
             raise ProjectImportError("UNFOLD export manifest version is not supported.")
+        if set(manifest) != {"format", "format_version", "project", "files", "integrity"}:
+            raise ProjectImportError("UNFOLD export manifest contains unsupported fields.")
         project = manifest.get("project")
         integrity = manifest.get("integrity")
         entries = manifest.get("files")
         if not isinstance(project, dict) or not isinstance(integrity, dict) or not isinstance(entries, list):
             raise ProjectImportError("UNFOLD export manifest is missing required sections.")
+        if set(project) != {"name", "summary", "stack", "version_number"}:
+            raise ProjectImportError("UNFOLD export project metadata contains unsupported fields.")
+        version_number = project.get("version_number")
+        if version_number is not None and (
+            isinstance(version_number, bool)
+            or not isinstance(version_number, int)
+            or version_number < 1
+        ):
+            raise ProjectImportError("UNFOLD export project version is invalid.")
+        if set(integrity) != {
+            "algorithm", "manifest_path", "checksum_file", "checksum_scope", "signature"
+        }:
+            raise ProjectImportError("UNFOLD export integrity metadata contains unsupported fields.")
         if integrity.get("algorithm") != "SHA-256" or integrity.get("signature") is not None:
             raise ProjectImportError("Only unsigned SHA-256 UNFOLD source exports are supported.")
         if integrity.get("checksum_scope") != "all source files and the export manifest":
             raise ProjectImportError("UNFOLD export checksum scope is not supported.")
+        declared_manifest_path = _safe_archive_path(
+            integrity.get("manifest_path"), metadata=True
+        )
+        if declared_manifest_path != manifest_path:
+            raise ProjectImportError("UNFOLD export manifest path does not match its archive entry.")
 
         checksum_path = _safe_archive_path(integrity.get("checksum_file"), metadata=True)
         if checksum_path == manifest_path:
@@ -178,7 +208,7 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
                 raise ProjectImportError(f"Project archive is missing source file: {path}")
             if info.file_size > MAX_SOURCE_FILE_BYTES:
                 raise ProjectImportError(f"Project source file exceeds its size limit: {path}")
-            payload = archive.read(info)
+            payload = _read_entry(archive, info, path)
             total_source_bytes += len(payload)
             if total_source_bytes > MAX_TOTAL_SOURCE_BYTES:
                 raise ProjectImportError("Project source exceeds the 220 KB limit.")
@@ -207,7 +237,7 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
             raise ProjectImportError("Project archive checksum file is too large.")
 
         expected_checksums[manifest_path] = _sha256(manifest_bytes)
-        checksum_data = archive.read(info_by_name[checksum_path])
+        checksum_data = _read_entry(archive, info_by_name[checksum_path], checksum_path)
         observed_checksums = _checksum_map(checksum_data)
         if observed_checksums != expected_checksums:
             raise ProjectImportError("SHA256SUMS.txt does not cover exactly the source files and export manifest.")
