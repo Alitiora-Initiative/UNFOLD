@@ -1125,6 +1125,7 @@ fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
 }
 
 #[cfg(any(target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn bounded_posix_limit(requested: u64, current: libc::rlimit) -> libc::rlimit {
     // Lower the child's soft limit without attempting to raise the inherited
     // hard limit. Darwin rejects setrlimit requests above that hard limit.
@@ -1292,7 +1293,7 @@ fn run_windows(
         Security::Authorization::{
             GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
             EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, REVOKE_ACCESS,
-            NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_USER,
+            NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID,
         },
         Security::Isolation::CreateAppContainerProfile,
         Storage::FileSystem::{FILE_ALL_ACCESS, FILE_READ_ATTRIBUTES, FILE_TRAVERSE},
@@ -1457,7 +1458,7 @@ unsafe fn update_appcontainer_workspace_acl(
         Security::Authorization::{
             GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
             EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, REVOKE_ACCESS,
-            NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_USER,
+            NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID,
         },
     };
     let path = wide(workspace.as_os_str());
