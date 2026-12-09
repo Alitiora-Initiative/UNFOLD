@@ -60,7 +60,7 @@ def test_docker_image_id_requires_a_valid_local_content_id(monkeypatch):
         captured["kwargs"] = kwargs
         return SimpleNamespace(
             returncode=0,
-            stdout="sha256:" + ("a" * 64) + "\\n",
+            stdout="sha256:" + ("a" * 64) + "\n",
             stderr="",
         )
 
@@ -89,7 +89,7 @@ def test_docker_image_id_rejects_missing_or_malformed_image_metadata(monkeypatch
     monkeypatch.setattr(
         build_worker.subprocess,
         "run",
-        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="latest\\n", stderr=""),
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="latest\n", stderr=""),
     )
     assert build_worker._docker_image_id("docker", "mutable:tag") is None
 
