@@ -294,6 +294,64 @@ def test_build_endpoints_require_postgres_and_do_not_run_in_sqlite(tmp_path, mon
 
 
 
+def test_build_result_download_rejects_missing_or_active_jobs(tmp_path, monkeypatch):
+    from app import build_jobs, database
+
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(database, "is_postgres_configured", lambda: True)
+    monkeypatch.setattr(build_jobs, "get_job_bundle_record", lambda job_id, owner_id: None)
+
+    missing = client.get("/api/build-jobs/missing/download")
+    assert missing.status_code == 404
+
+    monkeypatch.setattr(
+        build_jobs,
+        "get_job_bundle_record",
+        lambda job_id, owner_id: {
+            "id": job_id,
+            "project_name": "Active fixture",
+            "status": "running",
+        },
+    )
+    active = client.get("/api/build-jobs/active/download")
+    assert active.status_code == 409
+    assert "only after the job finishes" in active.json()["detail"]
+
+
+def test_build_result_download_returns_owner_scoped_deterministic_bundle(tmp_path, monkeypatch):
+    from app import build_bundle, build_jobs, database
+
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(database, "is_postgres_configured", lambda: True)
+    record = {
+        "id": "build-1234567890",
+        "project_name": "Tiny Calculator",
+        "status": "succeeded",
+    }
+    calls = {}
+
+    def get_record(job_id, owner_id):
+        calls["job_id"] = job_id
+        calls["owner_id"] = owner_id
+        return record
+
+    def build_record(job):
+        assert job is record
+        return b"PK\\x03\\x04deterministic-result-fixture"
+
+    monkeypatch.setattr(build_jobs, "get_job_bundle_record", get_record)
+    monkeypatch.setattr(build_bundle, "build_build_result_bundle", build_record)
+
+    response = client.get("/api/build-jobs/build-1234567890/download")
+
+    assert response.status_code == 200
+    assert response.content == b"PK\\x03\\x04deterministic-result-fixture"
+    assert response.headers["content-type"] == "application/zip"
+    assert 'filename="tiny-calculator-build-1234567890-build.zip"' in response.headers["content-disposition"]
+    assert calls["job_id"] == "build-1234567890"
+    assert isinstance(calls["owner_id"], str) and calls["owner_id"]
+
+
 def test_public_capabilities_and_extension_catalogue_are_safe(tmp_path, monkeypatch):
     monkeypatch.delenv("UNFOLD_EXTENSION_REVIEWER_IDS", raising=False)
     client = make_client(tmp_path, monkeypatch)
