@@ -1682,11 +1682,6 @@ fn run_windows(
             true,
             &mut WorkspaceCopyBudget::default(),
         )?;
-        let private_home = execution_workspace.join(".unfold-home");
-        create_private_directory(&private_home)?;
-        fs::create_dir_all(private_home.join("AppData").join("Roaming"))?;
-        fs::create_dir_all(private_home.join("AppData").join("Local"))?;
-        create_private_directory(&execution_workspace.join(".unfold-tmp"))?;
         Ok(())
     })();
 
@@ -1698,18 +1693,28 @@ fn run_windows(
         Ok(()) => match unsafe { apply_appcontainer_low_integrity(&execution_workspace) } {
             Err(error) => Err(error),
             Ok(mut integrity_guard) => {
-                let mut staged_request = request.clone();
-                staged_request.workspace = execution_workspace.clone();
-                let run_result = unsafe {
-                    windows_create_process(
-                        &staged_request,
-                        &execution_workspace,
-                        app_sid,
-                        started,
-                        output_mode,
-                        &cancellation,
-                    )
-                };
+                // Create the private HOME/TEMP directories after applying the
+                // workspace's Low-integrity label so their children inherit
+                // that mandatory label from the workspace directory.
+                let run_result = (|| -> io::Result<SandboxExecResult> {
+                    let private_home = execution_workspace.join(".unfold-home");
+                    create_private_directory(&private_home)?;
+                    fs::create_dir_all(private_home.join("AppData").join("Roaming"))?;
+                    fs::create_dir_all(private_home.join("AppData").join("Local"))?;
+                    create_private_directory(&execution_workspace.join(".unfold-tmp"))?;
+                    let mut staged_request = request.clone();
+                    staged_request.workspace = execution_workspace.clone();
+                    unsafe {
+                        windows_create_process(
+                            &staged_request,
+                            &execution_workspace,
+                            app_sid,
+                            started,
+                            output_mode,
+                            &cancellation,
+                        )
+                    }
+                })();
                 let restore_result = integrity_guard.restore();
                 let sync_result = sync_appcontainer_workspace_back(&execution_workspace, &workspace);
                 match (run_result, restore_result, sync_result) {
