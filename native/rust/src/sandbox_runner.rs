@@ -2115,6 +2115,52 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_seatbelt_runner_executes_a_real_workspace_command() {
+        let workspace = std::env::temp_dir().join(format!(
+            "unfold-seatbelt-unit-{}-{}",
+            std::process::id(),
+            RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&workspace).expect("create temporary sandbox workspace");
+        let proof = workspace.join("seatbelt-proof.txt");
+        let proof_text = "UNFOLD_MACOS_SEATBELT_UNIT_OK";
+        let proof_path = proof.to_string_lossy().into_owned();
+        let command = format!(
+            "printf '%s' '{}' > '{}'; cat '{}'",
+            proof_text, proof_path, proof_path
+        );
+        let request = SandboxExecRequest {
+            request_id: Some("macos-seatbelt-unit".into()),
+            runner_profile: Some("default".into()),
+            workspace: workspace.clone(),
+            executable: PathBuf::from("/bin/sh"),
+            arguments: vec!["-c".into(), command],
+            environment: BTreeMap::new(),
+            limits: ResourceLimits::default(),
+        };
+
+        let result = run_macos(
+            request,
+            OutputMode::Capture,
+            Arc::new(AtomicBool::new(false)),
+        );
+        let cleanup = fs::remove_dir_all(&workspace);
+        let execution = result.expect("Seatbelt runner should spawn and collect output");
+        assert_eq!(
+            execution.exit_code,
+            Some(0),
+            "Seatbelt command failed: signal={:?}, timed_out={}, stdout={:?}, stderr={:?}",
+            execution.signal,
+            execution.timed_out,
+            execution.stdout,
+            execution.stderr
+        );
+        assert_eq!(execution.stdout, proof_text);
+        cleanup.expect("remove temporary sandbox workspace");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn darwin_resource_limits_are_accepted_by_isolated_children() {
         use std::os::unix::process::CommandExt;
 
