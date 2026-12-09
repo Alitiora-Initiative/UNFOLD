@@ -55,9 +55,15 @@ def _relative_artifact_path(value: Any) -> str:
     parsed = PurePosixPath(value)
     if parsed.is_absolute() or any(part in {"", ".", ".."} for part in parts):
         raise ReleaseVerificationError("Release artifact path traversal is not permitted.")
+    windows_reserved = {
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$",
+        *(f"COM{number}" for number in range(1, 10)),
+        *(f"LPT{number}" for number in range(1, 10)),
+    }
     if any(
         any(character in '<>:"|?*' for character in part)
         or part.endswith((" ", "."))
+        or part.split(".", 1)[0].upper() in windows_reserved
         for part in parts
     ):
         raise ReleaseVerificationError("Release artifact path is not portable to Windows filesystems.")
