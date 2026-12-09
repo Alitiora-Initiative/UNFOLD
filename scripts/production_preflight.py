@@ -6,7 +6,9 @@ migrations as an explicit release step.
 """
 import argparse
 import os
+from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -42,6 +44,122 @@ def _valid_docker_image_id(value: str) -> bool:
         and len(value) == 71
         and all(character in "0123456789abcdef" for character in value[7:])
     )
+
+
+CORE_ROOTFS_EXECUTABLES = {
+    "default": "/usr/local/bin/python",
+    "native": "/usr/bin/python3",
+    "go": "/usr/bin/python3",
+    "dotnet": "/usr/bin/python3",
+    "rust": "/usr/bin/python3",
+    "typescript": "/usr/bin/python3",
+    "solidity": "/usr/bin/python3",
+}
+CORE_ROOTFS_DIRECTORIES = (
+    "workspace",
+    "tmp",
+    "build-tmp",
+    "sandbox-tmp",
+    ".oldroot",
+    "dev",
+    "dev/pts",
+)
+
+
+def _core_cgroup_root(environ: dict[str, str] | None = None) -> Path:
+    values = os.environ if environ is None else environ
+    raw = values.get("UNFOLD_CGROUP_ROOT", "/sys/fs/cgroup/unfold-core").strip()
+    path = Path(raw)
+    if not raw or not path.is_absolute():
+        raise ValueError("UNFOLD_CGROUP_ROOT must be an absolute delegated cgroup-v2 directory.")
+    return path
+
+
+def _core_rootfs_path(profile: str, environ: dict[str, str] | None = None) -> Path:
+    values = os.environ if environ is None else environ
+    specific = values.get(f"UNFOLD_SANDBOX_ROOTFS_{profile.upper()}", "").strip()
+    fallback = values.get("UNFOLD_SANDBOX_ROOTFS", "").strip()
+    raw = specific or fallback
+    if not raw:
+        raise ValueError(
+            f"Set UNFOLD_SANDBOX_ROOTFS_{profile.upper()} or UNFOLD_SANDBOX_ROOTFS for the {profile!r} runner profile."
+        )
+    path = Path(raw)
+    if not path.is_absolute():
+        raise ValueError(f"The {profile!r} runner rootfs path must be absolute.")
+    return path
+
+
+def _validate_core_rootfs(profile: str, rootfs: Path) -> None:
+    try:
+        metadata = rootfs.lstat()
+    except OSError as exc:
+        raise RuntimeError(f"Runner rootfs for {profile!r} is unavailable: {exc}") from exc
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise RuntimeError(f"Runner rootfs for {profile!r} must be a real directory, not a symlink.")
+
+    for relative in CORE_ROOTFS_DIRECTORIES:
+        path = rootfs / relative
+        try:
+            child = path.lstat()
+        except OSError as exc:
+            raise RuntimeError(f"Runner rootfs {profile!r} is missing required directory {relative!r}.") from exc
+        if stat.S_ISLNK(child.st_mode) or not stat.S_ISDIR(child.st_mode):
+            raise RuntimeError(f"Runner rootfs mountpoint {relative!r} for {profile!r} must be a real directory.")
+
+    runner = rootfs / "opt" / "unfold-runner.py"
+    executable = rootfs / CORE_ROOTFS_EXECUTABLES[profile].lstrip("/")
+    if not runner.is_file() or runner.is_symlink():
+        raise RuntimeError(f"Runner rootfs for {profile!r} is missing /opt/unfold-runner.py.")
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        raise RuntimeError(
+            f"Runner rootfs for {profile!r} is missing executable {CORE_ROOTFS_EXECUTABLES[profile]}."
+        )
+
+    tty = rootfs / "dev" / "tty"
+    try:
+        tty_info = tty.stat()
+    except OSError as exc:
+        raise RuntimeError(f"Runner rootfs for {profile!r} is missing /dev/tty.") from exc
+    if not stat.S_ISCHR(tty_info.st_mode) or (os.major(tty_info.st_rdev), os.minor(tty_info.st_rdev)) != (5, 0):
+        raise RuntimeError(f"Runner rootfs for {profile!r} must contain /dev/tty as character device 5:0.")
+    ptmx = rootfs / "dev" / "ptmx"
+    if not ptmx.is_symlink() or os.readlink(ptmx) != "pts/ptmx":
+        raise RuntimeError(f"Runner rootfs for {profile!r} must contain /dev/ptmx -> pts/ptmx.")
+    for device in ("null", "zero", "random", "urandom"):
+        target = rootfs / "dev" / device
+        if not target.exists() or target.is_symlink():
+            raise RuntimeError(f"Runner rootfs for {profile!r} is missing a non-symlink /dev/{device} placeholder.")
+
+
+def _validate_core_daemon_host() -> None:
+    if sys.platform != "linux":
+        raise RuntimeError("The core-daemon Build & Verify backend requires a dedicated Linux host.")
+    root = _core_cgroup_root()
+    try:
+        metadata = root.lstat()
+    except OSError as exc:
+        raise RuntimeError(f"Delegated cgroup root is unavailable: {exc}") from exc
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise RuntimeError("UNFOLD_CGROUP_ROOT must be a real delegated directory, not a symlink.")
+    controllers_file = root / "cgroup.controllers"
+    subtree_file = root / "cgroup.subtree_control"
+    if not controllers_file.is_file() or not subtree_file.is_file() or not (root / "cgroup.kill").is_file():
+        raise RuntimeError("Delegated cgroup-v2 root must expose controllers, subtree_control and cgroup.kill.")
+    available = set(controllers_file.read_text(encoding="utf-8").split())
+    required = {"cpu", "memory", "pids"}
+    missing = sorted(required - available)
+    if missing:
+        raise RuntimeError("Delegated cgroup-v2 root is missing controllers: " + ", ".join(missing))
+    if not os.access(root, os.W_OK | os.X_OK):
+        raise RuntimeError("The worker service account cannot create jobs in the delegated cgroup root.")
+
+    from app.capabilities import RUNNER_PROFILES
+    for profile in RUNNER_PROFILES:
+        _validate_core_rootfs(profile, _core_rootfs_path(profile))
+
+    from app.build_worker import _core_daemon_ping
+    _core_daemon_ping()
 
 
 class Preflight:
@@ -186,6 +304,24 @@ class Preflight:
         )
 
     def check_worker(self) -> None:
+        backend = os.getenv("UNFOLD_BUILD_EXECUTION_BACKEND", "docker").strip().lower()
+        if backend == "core-daemon":
+            try:
+                _validate_core_daemon_host()
+                self.passed(
+                    "Native Build & Verify worker",
+                    "Linux core daemon responds; all seven registered rootfs profiles and delegated cgroup-v2 controllers are present.",
+                )
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                self.fail("Native Build & Verify worker", str(exc))
+            return
+        if backend != "docker":
+            self.fail(
+                "Worker execution backend",
+                "UNFOLD_BUILD_EXECUTION_BACKEND must be docker or core-daemon.",
+            )
+            return
+
         docker_bin = shutil.which("docker")
         if not docker_bin:
             self.fail("Worker Docker", "Docker CLI was not found on PATH.")
@@ -217,8 +353,8 @@ class Preflight:
                         f"Runner image for profile {profile!r} did not resolve to a valid local immutable Docker image ID."
                     )
             self.passed("Worker Docker", "Docker daemon responds and every trusted runner reference resolves locally to an immutable image ID; no image is pulled.")
-        except (OSError, subprocess.SubprocessError) as exc:
-            self.fail("Worker Docker", "Docker daemon or runner image check failed (" + exc.__class__.__name__ + ").")
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            self.fail("Worker Docker", "Docker daemon or runner image check failed (" + exc.__class__.__name__ + "): " + str(exc))
 
     def finish(self) -> int:
         failures = sum(1 for status, _, _ in self.results if status == "FAIL")
