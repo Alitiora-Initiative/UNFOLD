@@ -1146,6 +1146,21 @@ fn bounded_posix_limit(requested: u64, current: libc::rlimit) -> libc::rlimit {
 }
 
 #[cfg(target_os = "macos")]
+fn set_posix_limit(name: &'static str, resource: libc::c_int, requested: u64) -> io::Result<()> {
+    let mut current = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+    if unsafe { libc::getrlimit(resource, current.as_mut_ptr()) } != 0 {
+        let error = io::Error::last_os_error();
+        return Err(io::Error::new(error.kind(), format!("read inherited {name}: {error}")));
+    }
+    let limit = bounded_posix_limit(requested, unsafe { current.assume_init() });
+    if unsafe { libc::setrlimit(resource, &limit) } != 0 {
+        let error = io::Error::last_os_error();
+        return Err(io::Error::new(error.kind(), format!("set {name} soft limit to {}: {error}", limit.rlim_cur)));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
 fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
     // RLIMIT_RSS aliases RLIMIT_AS in current Darwin headers, so setting both
     // is redundant. RLIMIT_NPROC is per-real-UID rather than per job; changing
@@ -1158,16 +1173,7 @@ fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
         ("RLIMIT_NOFILE", libc::RLIMIT_NOFILE, limits.max_open_files),
     ];
     for (name, resource, value) in entries {
-        let mut current = std::mem::MaybeUninit::<libc::rlimit>::uninit();
-        if unsafe { libc::getrlimit(resource, current.as_mut_ptr()) } != 0 {
-            let error = io::Error::last_os_error();
-            return Err(io::Error::new(error.kind(), format!("read inherited {name}: {error}")));
-        }
-        let limit = bounded_posix_limit(value, unsafe { current.assume_init() });
-        if unsafe { libc::setrlimit(resource, &limit) } != 0 {
-            let error = io::Error::last_os_error();
-            return Err(io::Error::new(error.kind(), format!("set {name} soft limit to {}: {error}", limit.rlim_cur)));
-        }
+        set_posix_limit(name, resource, value)?;
     }
     Ok(())
 }
@@ -2120,6 +2126,30 @@ mod tests {
         let stricter = bounded_posix_limit(32, inherited);
         assert_eq!(stricter.rlim_cur, 32);
         assert_eq!(stricter.rlim_max, 128);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_resource_limits_are_accepted_by_isolated_children() {
+        use std::os::unix::process::CommandExt;
+
+        let limits = ResourceLimits::default();
+        let entries = [
+            ("RLIMIT_CPU", libc::RLIMIT_CPU, limits.cpu_seconds),
+            ("RLIMIT_DATA", libc::RLIMIT_DATA, limits.memory_bytes),
+            ("RLIMIT_FSIZE", libc::RLIMIT_FSIZE, limits.memory_bytes.saturating_mul(2)),
+            ("RLIMIT_NOFILE", libc::RLIMIT_NOFILE, limits.max_open_files),
+        ];
+        for (name, resource, requested) in entries {
+            let mut command = Command::new("/usr/bin/true");
+            unsafe {
+                command.pre_exec(move || set_posix_limit(name, resource, requested));
+            }
+            let status = command.status().unwrap_or_else(|error| {
+                panic!("{name} was rejected by the host: {error}");
+            });
+            assert!(status.success(), "{name} child exited with {status}");
+        }
     }
 
     #[test]
