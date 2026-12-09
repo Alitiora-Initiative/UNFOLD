@@ -93,7 +93,11 @@ impl Default for SandboxPolicy {
                 .unwrap_or_else(|| unsafe { if libc::getegid() == 0 { 65534 } else { libc::getegid() } });
             Self {
                 require_cgroup_v2: true,
-                cgroup_root: Some(PathBuf::from("/sys/fs/cgroup/unfold-core")),
+                cgroup_root: Some(
+                    std::env::var_os("UNFOLD_CGROUP_ROOT")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from("/sys/fs/cgroup/unfold-core")),
+                ),
                 require_rootfs: true,
                 rootfs: std::env::var_os("UNFOLD_SANDBOX_ROOTFS").map(PathBuf::from),
                 rootfs_profiles: configured_rootfs_profiles(),
@@ -903,6 +907,12 @@ struct Cgroup {
 #[cfg(target_os = "linux")]
 impl Cgroup {
     fn create(root: &Path, limits: &ResourceLimits) -> io::Result<Self> {
+        if !root.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "delegated cgroup root must be an absolute path",
+            ));
+        }
         if !Path::new("/sys/fs/cgroup/cgroup.controllers").is_file() {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "host does not expose cgroup v2"));
         }
