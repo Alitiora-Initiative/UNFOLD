@@ -1,0 +1,91 @@
+import json
+
+import pytest
+
+from scripts import desktop_release_manifest as release_manifest
+from scripts import verify_desktop_release as verifier
+
+
+def make_release(directory, monkeypatch):
+    (directory / "deb").mkdir(parents=True)
+    (directory / "appimage").mkdir()
+    (directory / "deb" / "unfold_0.8.0_amd64.deb").write_bytes(b"sample-deb-package")
+    (directory / "appimage" / "UNFOLD.AppImage").write_bytes(b"sample-appimage-package")
+    monkeypatch.setattr(release_manifest, "_git_commit", lambda: "a" * 40)
+    monkeypatch.setattr(release_manifest, "_tauri_version", lambda: "0.8.0")
+    manifest_bytes, checksum_bytes = release_manifest.build_release_metadata(directory)
+    (directory / release_manifest.MANIFEST_NAME).write_bytes(manifest_bytes)
+    (directory / release_manifest.CHECKSUMS_NAME).write_bytes(checksum_bytes)
+    return json.loads(manifest_bytes)
+
+
+def test_release_verifier_accepts_complete_unsigned_bundle(tmp_path, monkeypatch):
+    manifest = make_release(tmp_path, monkeypatch)
+
+    validated = verifier.verify_release_bundle(tmp_path)
+
+    assert validated == manifest
+    assert validated["product"] == "UNFOLD"
+    assert validated["integrity"]["signed"] is False
+
+
+def test_release_verifier_rejects_modified_installer_bytes(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    artifact = tmp_path / "deb" / "unfold_0.8.0_amd64.deb"
+    artifact.write_bytes(b"tampered-installer")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="SHA-256"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_unlisted_extra_artifacts(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    (tmp_path / "unlisted.txt").write_text("unexpected", encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="inventory"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_checksum_file_tampering(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    checksums = tmp_path / verifier.CHECKSUMS_NAME
+    checksums.write_text("0" * 64 + "  deb/unfold_0.8.0_amd64.deb\n", encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="SHA256SUMS"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_manifest_path_traversal(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    manifest_path = tmp_path / verifier.MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["artifacts"][0]["path"] = "../outside.deb"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="traversal"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_signed_flag_without_actual_signature(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    manifest_path = tmp_path / verifier.MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["integrity"]["signed"] = True
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="unsigned"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_symbolic_link_artifacts(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    outside = tmp_path.parent / "outside-installer"
+    outside.write_bytes(b"outside")
+    linked = tmp_path / "linked-installer"
+    try:
+        linked.symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is unavailable on this host.")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="inventory|symbolic link"):
+        verifier.verify_release_bundle(tmp_path)
