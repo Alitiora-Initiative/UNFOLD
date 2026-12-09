@@ -93,3 +93,87 @@ def test_worker_refuses_sqlite_queue(tmp_path, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(RuntimeError, match="require DATABASE_URL"):
         build_jobs.claim_next_job("test-worker")
+
+
+
+def test_build_job_exposes_stable_hash_for_immutable_source_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "build-evidence.sqlite3")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    import hashlib
+    import json
+
+    project = project_fixture()
+    created = build_jobs.create_job(
+        owner_id="alice",
+        project_id="project-evidence",
+        project=project,
+    )
+    with build_jobs._connect() as connection:
+        row = connection.execute(
+            "SELECT source_json FROM build_jobs WHERE id = ?",
+            (created["id"],),
+        ).fetchone()
+    expected = hashlib.sha256(row["source_json"].encode("utf-8")).hexdigest()
+    assert created["source_sha256"] == expected
+    assert len(created["source_sha256"]) == 64
+    assert "source_json" not in created
+    assert created["build_evidence"] == {}
+
+
+def test_existing_sqlite_build_queue_gets_evidence_column_without_losing_jobs(tmp_path, monkeypatch):
+    import sqlite3
+
+    database_path = tmp_path / "legacy-build-jobs.sqlite3"
+    monkeypatch.setattr(storage, "DB_PATH", database_path)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE build_jobs (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                project_version INTEGER NOT NULL,
+                project_name TEXT NOT NULL,
+                stack TEXT NOT NULL,
+                source_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                queued_at TEXT NOT NULL,
+                started_at TEXT,
+                heartbeat_at TEXT,
+                finished_at TEXT,
+                worker_id TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                exit_code INTEGER,
+                duration_ms INTEGER,
+                logs TEXT NOT NULL DEFAULT '',
+                error_code TEXT,
+                cancel_requested INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO build_jobs
+            (id, owner_id, project_id, project_version, project_name, stack,
+             source_json, status, queued_at, logs)
+            VALUES ('legacy-job', 'alice', 'legacy-project', 1, 'Legacy',
+                    'Python', '{}', 'queued', '2026-12-09T00:00:00+00:00', '')
+            """
+        )
+    record = build_jobs.get_job("legacy-job", "alice")
+    assert record is not None
+    assert record["build_evidence"] == {}
+    with build_jobs._connect() as connection:
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(build_jobs)")}
+    assert "evidence_json" in columns
+
+
+def test_build_evidence_is_bounded_and_strictly_json_serializable():
+    assert build_jobs._serialize_build_evidence({"runner": "docker"}) == (
+        '{"runner":"docker"}'
+    )
+    with pytest.raises(ValueError, match="finite"):
+        build_jobs._serialize_build_evidence({"duration": float("nan")})
+    with pytest.raises(ValueError, match="16 KiB"):
+        build_jobs._serialize_build_evidence({"report": "x" * (16 * 1024)})
