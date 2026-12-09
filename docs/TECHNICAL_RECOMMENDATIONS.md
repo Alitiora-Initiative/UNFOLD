@@ -59,7 +59,8 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 
 4. **Complete packaged desktop lifecycle testing.**
    - Exercise clean install, first launch, missing/corrupt sidecar, upgrade, rollback, uninstall, interrupted shutdown and stale socket/pipe recovery.
-   - Sign installers and binaries; add macOS notarization; publish checksums, SBOMs and signed update metadata.
+   - **Integrity increment implemented:** desktop packaging generates a source-commit-bound release manifest and complete SHA-256 checksum file; a standalone verifier validates schema, package inventory, paths, sizes and hashes, and CI runs it before uploading artifacts. This proves integrity only, not publisher identity.
+   - Sign installers and binaries; add macOS notarization; publish SBOMs and signed update metadata.
    - Test update signature verification before replacing any executable. Do not allow an update channel to change the daemon independently of its IPC protocol compatibility contract.
 
 **Exit criteria:** general/native CI and offline terminal-asset tests pass; the three host PTY smoke jobs pass on their named runner images; adversarial sandbox suites pass for each claimed platform/profile; no silent host-execution fallback; signed installers install and uninstall cleanly; VT compatibility and terminal session/flow-control tests pass. A smoke pass is not a security certification. A working console or compile-only job is not a sandbox certification.
