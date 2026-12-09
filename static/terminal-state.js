@@ -77,9 +77,13 @@ export function reconcileReplayGapCursor(currentSequence, oldestSequence, latest
   const oldest = Number.isSafeInteger(oldestSequence) && oldestSequence >= 1
     ? oldestSequence
     : 1;
-  const latest = Number.isSafeInteger(latestSequence) && latestSequence >= 0
-    ? latestSequence
-    : current;
+  // A malformed latest-sequence value invalidates the replay window.
+  // Keep the sanitized renderer cursor unchanged rather than moving it using
+  // an untrusted oldest-sequence value.
+  if (!Number.isSafeInteger(latestSequence) || latestSequence < 0) {
+    return current;
+  }
+  const latest = latestSequence;
 
   if (current > latest) return latest;
   return Math.max(current, oldest - 1);
