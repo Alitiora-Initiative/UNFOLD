@@ -1159,8 +1159,8 @@ fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
 ; read access to the filesystem below it. Keep this a literal match.
 (allow file-read* (literal "/"))
 (allow file-read-metadata (literal "/"))
-(allow file-read* (subpath "/System") (subpath "/System/Volumes/Preboot") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/private/etc") (subpath "/private/var/db/dyld") (subpath "/Library/Developer") (subpath "/Library/Apple/System/Library") (subpath "/Applications/Xcode.app") (subpath "{workspace}") (subpath "{temp}"))
-(allow file-read-metadata (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/private/etc") (subpath "/private/var/db/dyld") (subpath "/Library/Developer") (subpath "/Library/Apple/System/Library") (subpath "/Applications/Xcode.app") (subpath "{workspace}") (subpath "{temp}"))
+(allow file-read* (subpath "/System") (subpath "/System/Volumes/Preboot") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/private/etc") (subpath "/private/var/select") (subpath "/private/var/db/dyld") (subpath "/Library/Developer") (subpath "/Library/Apple/System/Library") (subpath "/Applications/Xcode.app") (subpath "{workspace}") (subpath "{temp}"))
+(allow file-read-metadata (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/private/etc") (subpath "/private/var/select") (subpath "/private/var/db/dyld") (subpath "/Library/Developer") (subpath "/Library/Apple/System/Library") (subpath "/Applications/Xcode.app") (subpath "{workspace}") (subpath "{temp}"))
 (allow file-map-executable (subpath "/System") (subpath "/System/Volumes/Preboot") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld") (subpath "/Library/Developer") (subpath "/Library/Apple/System/Library") (subpath "/Applications/Xcode.app") (subpath "{workspace}"))
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
 (allow mach-lookup (global-name "com.apple.bsd.dirhelper"))
@@ -2782,6 +2782,9 @@ mod tests {
             RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&workspace).expect("create temporary sandbox workspace");
+        // The sandbox policy is built from the canonical workspace path. Use
+        // that same path in the command instead of the /var alias on macOS.
+        let workspace = fs::canonicalize(&workspace).expect("canonicalize sandbox workspace");
         let proof = workspace.join("seatbelt-proof.txt");
         let proof_text = "UNFOLD_MACOS_SEATBELT_UNIT_OK";
         let proof_path = proof.to_string_lossy().into_owned();
