@@ -8,6 +8,7 @@ from app.project_engine import (
     ProjectGenerationError,
     _attach_environment_descriptor,
     _model_visible_project,
+    _validate_runner_layout,
     generate_project,
     refine_project,
 )
@@ -223,3 +224,30 @@ def test_refinement_drops_a_stale_committed_environment_lock(monkeypatch):
 
     assert any(item.path == PROJECT_DESCRIPTOR_PATH for item in result.files)
     assert all(item.path != ENVIRONMENT_LOCK_PATH for item in result.files)
+
+
+@pytest.mark.parametrize(
+    "profile,paths,detail",
+    [
+        ("rust", ["src/main.rs"], "root Cargo.toml"),
+        ("go", ["main.go"], "root go.mod"),
+        ("dotnet", ["Program.cs"], ".csproj"),
+        ("typescript", ["src/app.tsx"], ".ts source"),
+        ("solidity", ["src/Token.sol"], "foundry.toml"),
+        ("native", ["main.c", "helper.c"], "Multi-file"),
+    ],
+)
+def test_environment_descriptor_requires_real_runner_project_layout(profile, paths, detail):
+    document = CodeProjectDocument(
+        name="Incomplete runner fixture",
+        summary="A fixture missing the registered runner's required project files.",
+        stack="systems fixture",
+        files=[
+            ProjectFile(path="README.md", content="# Incomplete fixture\\n"),
+            *[ProjectFile(path=path, content="// fixture\\n") for path in paths],
+            ProjectFile(path="tests/test_fixture.py", content="def test_fixture(): assert True\\n"),
+        ],
+    )
+
+    with pytest.raises(ProjectGenerationError, match=detail):
+        _validate_runner_layout(document, profile)
