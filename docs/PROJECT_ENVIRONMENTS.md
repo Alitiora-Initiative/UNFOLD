@@ -84,6 +84,34 @@ Completed Build & Verify result bundles include a standalone
 `unfold.environment.lock.json` file when the job had a descriptor. The
 bundle checksum list covers that file too.
 
+## Portable source export and import
+
+Download a deterministic source archive for the current saved project with
+`GET /api/projects/{project_id}/download`. Import the same archive into the
+current owner account using multipart upload:
+
+```http
+POST /api/projects/import
+Content-Type: multipart/form-data
+
+file=<UNFOLD source ZIP>
+```
+
+The importer validates the ZIP structure, export format/version, declared
+manifest path, source paths, UTF-8 contents, each source size/hash and the
+complete `SHA256SUMS.txt` coverage before writing anything to storage. It
+rejects traversal paths, duplicate ZIP entries, symlinks, encrypted/unsupported
+compression, unexpected entries and modified source/checksum metadata. The
+imported descriptor and committed environment lock remain ordinary project
+source files and are validated again when a build is queued.
+
+An import creates a **new project at version 1** for the requesting owner. It
+does not import the source project's earlier version history, build queue,
+compiled binaries, run logs or execution evidence. A source ZIP is not a
+signed publisher identity or an executable package. Import never runs code;
+Build & Verify is a separate owner-approved action through a registered
+isolated runner.
+
 ## Current limitations
 
 This first schema does not yet implement:
