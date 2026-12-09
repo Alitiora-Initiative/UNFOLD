@@ -431,7 +431,7 @@ async def import_code_project_archive(
     file: UploadFile = File(...),
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
-    await enforce_request_limit(owner_id, "project-import", request)
+    await enforce_request_limit(owner_id, "project_import", request)
     source_name = Path((file.filename or "").replace("\\", "/")).name
     if Path(source_name).suffix.lower() != ".zip":
         await file.close()
