@@ -1126,13 +1126,15 @@ fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
 
 #[cfg(any(target_os = "macos"))]
 fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
+    // RLIMIT_RSS aliases RLIMIT_AS in current Darwin headers, so setting both
+    // is redundant. RLIMIT_NPROC is per-real-UID rather than per job; changing
+    // it here would affect unrelated processes owned by the same user.
+    // Keep limits that can be applied independently to this child process.
     let entries = [
         ("RLIMIT_CPU", libc::RLIMIT_CPU, limits.cpu_seconds),
         ("RLIMIT_DATA", libc::RLIMIT_DATA, limits.memory_bytes),
-        ("RLIMIT_RSS", libc::RLIMIT_RSS, limits.memory_bytes),
         ("RLIMIT_FSIZE", libc::RLIMIT_FSIZE, limits.memory_bytes.saturating_mul(2)),
         ("RLIMIT_NOFILE", libc::RLIMIT_NOFILE, limits.max_open_files),
-        ("RLIMIT_NPROC", libc::RLIMIT_NPROC, limits.max_processes as u64),
     ];
     for (name, resource, value) in entries {
         let limit = libc::rlimit { rlim_cur: value as libc::rlim_t, rlim_max: value as libc::rlim_t };
