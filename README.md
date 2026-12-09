@@ -66,9 +66,10 @@ native PTY/health commands through a least-privilege Tauri capability. A
 challenge-response HMAC verifies the local API sidecar before the webview opens.
 This provides VT emulation, not a guarantee that every terminal application is
 compatible, and it does not certify sandbox execution on a user's desktop. Desktop installer artifacts are not yet
-a verified public release: code signing, macOS notarization, clean-machine
-installation, upgrade/uninstall tests, per-platform sandbox execution and
-signed auto-updates remain release gates.
+a verified public release: the packaging workflow now runs per-host sandbox/PTY
+smoke probes before packaging, but code signing, macOS notarization,
+clean-machine installation, upgrade/uninstall tests, adversarial sandbox
+certification and signed auto-updates remain release gates.
 
 ## What works today
 
