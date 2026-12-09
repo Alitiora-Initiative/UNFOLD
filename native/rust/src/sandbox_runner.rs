@@ -1488,6 +1488,13 @@ fn copy_workspace_tree(
 fn clear_workspace_tree(path: &Path) -> io::Result<()> {
     for entry in fs::read_dir(path)? {
         let entry = entry?;
+        let name = entry.file_name();
+        // These directories are private to the local desktop/workspace
+        // runtime, not project output. Keep them outside the AppContainer
+        // replacement transaction and do not inspect or follow their contents.
+        if name == ".unfold-home" || name == ".unfold-tmp" {
+            continue;
+        }
         let child = entry.path();
         let metadata = fs::symlink_metadata(&child)?;
         check_copy_entry(&child, &metadata)?;
@@ -2415,8 +2422,12 @@ mod tests {
         let original = root.join("original");
         let staged = root.join("profile").join("workspace");
         fs::create_dir_all(original.join("nested")).expect("create original workspace");
+        fs::create_dir_all(original.join(".unfold-home")).expect("create persistent local home");
+        fs::create_dir_all(original.join(".unfold-tmp")).expect("create persistent local temp");
         fs::write(original.join("app.txt"), "before").expect("write initial file");
         fs::write(original.join("nested/remove.txt"), "remove me").expect("write removable file");
+        fs::write(original.join(".unfold-home/keep.txt"), "local state").expect("write local home state");
+        fs::write(original.join(".unfold-tmp/keep.txt"), "local temp").expect("write local temp state");
 
         copy_workspace_tree(
             &original,
@@ -2439,7 +2450,14 @@ mod tests {
         assert_eq!(fs::read_to_string(original.join("app.txt")).unwrap(), "after");
         assert_eq!(fs::read_to_string(original.join("new.txt")).unwrap(), "created");
         assert!(!original.join("nested/remove.txt").exists());
-        assert!(!original.join(".unfold-home").exists());
+        assert_eq!(
+            fs::read_to_string(original.join(".unfold-home/keep.txt")).unwrap(),
+            "local state"
+        );
+        assert_eq!(
+            fs::read_to_string(original.join(".unfold-tmp/keep.txt")).unwrap(),
+            "local temp"
+        );
 
         fs::remove_dir_all(root).expect("remove copy-back fixture");
     }
