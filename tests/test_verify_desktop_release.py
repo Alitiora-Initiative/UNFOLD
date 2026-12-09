@@ -89,3 +89,28 @@ def test_release_verifier_rejects_symbolic_link_artifacts(tmp_path, monkeypatch)
 
     with pytest.raises(verifier.ReleaseVerificationError, match="inventory|symbolic link"):
         verifier.verify_release_bundle(tmp_path)
+
+
+@pytest.mark.parametrize("bad_path", ["nested/bad:name.deb", "nested/trailing./app.exe", "nested/CON.txt"])
+def test_release_verifier_rejects_nonportable_windows_artifact_paths(tmp_path, monkeypatch, bad_path):
+    make_release(tmp_path, monkeypatch)
+    manifest_path = tmp_path / verifier.MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["artifacts"][0]["path"] = bad_path
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="portable to Windows"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_case_colliding_artifact_paths(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    manifest_path = tmp_path / verifier.MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    duplicate = dict(manifest["artifacts"][0])
+    duplicate["path"] = duplicate["path"].upper()
+    manifest["artifacts"].append(duplicate)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="case-colliding"):
+        verifier.verify_release_bundle(tmp_path)
