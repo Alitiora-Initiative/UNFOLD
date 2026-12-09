@@ -120,4 +120,29 @@ mod tests {
         assert_eq!(buffer.snapshot_after(0).chunks.len(), 1);
         assert_eq!(buffer.snapshot_after(0).latest_sequence, 2);
     }
+
+    #[test]
+    fn renderer_cursor_ahead_of_native_session_is_reported_as_a_replay_gap() {
+        let mut buffer = PtyReplayBuffer::default();
+        buffer.push(1, b"one".to_vec());
+        buffer.push(2, b"two".to_vec());
+
+        let snapshot = buffer.snapshot_after(99);
+
+        assert!(snapshot.missed_output);
+        assert_eq!(snapshot.oldest_sequence, 1);
+        assert_eq!(snapshot.latest_sequence, 2);
+        assert!(snapshot.chunks.is_empty());
+    }
+
+    #[test]
+    fn empty_session_rejects_a_nonzero_recovery_cursor() {
+        let buffer = PtyReplayBuffer::default();
+        let snapshot = buffer.snapshot_after(1);
+
+        assert!(snapshot.missed_output);
+        assert_eq!(snapshot.oldest_sequence, 1);
+        assert_eq!(snapshot.latest_sequence, 0);
+        assert!(snapshot.chunks.is_empty());
+    }
 }
