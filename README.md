@@ -65,11 +65,7 @@ preserving the last local transcript. The loopback webview is pinned to port
 native PTY/health commands through a least-privilege Tauri capability. A
 challenge-response HMAC verifies the local API sidecar before the webview opens.
 This provides VT emulation, not a guarantee that every terminal application is
-compatible, and it does not certify sandbox execution on a user's desktop. Desktop installer artifacts are not yet
-a verified public release: the packaging workflow now runs per-host sandbox/PTY
-smoke probes before packaging, but code signing, macOS notarization,
-clean-machine installation, upgrade/uninstall tests, adversarial sandbox
-certification and signed auto-updates remain release gates.
+compatible, and it does not certify sandbox execution on a user's desktop. Desktop installer artifacts are not yet a signed public release: the packaging workflow builds per-host packages, generates a source-bound release manifest/checksum set and verifies that inventory before upload. The release verifier can also be run on a downloaded bundle using `python scripts/verify_desktop_release.py --directory path/to/bundle`. The packages remain unsigned; code signing, macOS notarization, clean-machine installation, upgrade/uninstall tests, adversarial sandbox certification and signed auto-updates remain release gates. See [Desktop release verification](docs/DESKTOP_RELEASES.md).
 
 ## What works today
 
