@@ -24,9 +24,15 @@ def test_windows_ordinary_path_is_left_unchanged() -> None:
     assert windows_normalize_path(path) == path
 
 
-def test_windows_probe_uses_relative_workspace_file_and_reports_cwd() -> None:
+def test_windows_probe_reports_identity_acl_and_uses_relative_workspace_file() -> None:
     command = windows_probe_command_text("UNFOLD_TEST_MARKER")
-    assert command == 'cd & <nul set /p "=UNFOLD_TEST_MARKER" > sandbox-host-proof.txt & type sandbox-host-proof.txt'
+    assert command.startswith("cd & echo __UNFOLD_CHILD_IDENTITY__ & whoami /all")
+    assert "LOCALAPPDATA=%LOCALAPPDATA%" in command
+    assert "TEMP=%TEMP%" in command
+    assert "icacls ." in command
+    assert "icacls .." in command
+    assert 'set /p "=UNFOLD_TEST_MARKER" > sandbox-host-proof.txt' in command
+    assert "type sandbox-host-proof.txt" in command
     assert ":\\" not in command
 
 def test_marker_file_matches_without_line_ending() -> None:
