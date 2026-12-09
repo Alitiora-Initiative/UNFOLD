@@ -178,3 +178,35 @@ def test_rootfs_executable_rejects_symlink_loop(tmp_path):
 
     with pytest.raises(RuntimeError, match="symlink loop"):
         _resolve_rootfs_executable(rootfs, "/usr/bin/python")
+
+
+
+def test_core_rootfs_validation_rejects_incomplete_rootfs(tmp_path):
+    import pytest
+    from scripts.production_preflight import _validate_core_rootfs
+
+    rootfs = tmp_path / "incomplete"
+    rootfs.mkdir()
+    with pytest.raises(RuntimeError, match="workspace"):
+        _validate_core_rootfs("default", rootfs)
+
+
+def test_docker_preflight_reports_invalid_runner_image_configuration(monkeypatch):
+    from types import SimpleNamespace
+    from scripts import production_preflight as preflight
+
+    monkeypatch.setenv("UNFOLD_BUILD_EXECUTION_BACKEND", "docker")
+    monkeypatch.setenv("UNFOLD_BUILD_RUNNER_IMAGE", "invalid image tag")
+    monkeypatch.setattr(preflight.shutil, "which", lambda name: "docker")
+    monkeypatch.setattr(
+        preflight.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(stdout="", returncode=0),
+    )
+    instance = preflight.Preflight("worker", apply_migrations=False, strict_warnings=False)
+
+    instance.check_worker()
+
+    assert instance.results[0][0] == "FAIL"
+    assert instance.results[0][1] == "Worker Docker"
+    assert "configured runner image name is invalid" in instance.results[0][2].lower()
