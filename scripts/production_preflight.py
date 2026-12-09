@@ -90,6 +90,36 @@ def _core_rootfs_path(profile: str, environ: dict[str, str] | None = None) -> Pa
     return path
 
 
+def _resolve_rootfs_executable(rootfs: Path, absolute_path: str) -> Path:
+    """Resolve an executable symlink as it would resolve inside the chroot."""
+    base = Path(os.path.abspath(rootfs))
+    current = base / absolute_path.lstrip("/")
+    visited: set[Path] = set()
+    for _ in range(40):
+        if current in visited:
+            raise RuntimeError(f"Runner executable {absolute_path!r} contains a symlink loop.")
+        visited.add(current)
+        try:
+            metadata = current.lstat()
+        except OSError as exc:
+            raise RuntimeError(f"Runner rootfs is missing executable {absolute_path!r}.") from exc
+        if stat.S_ISLNK(metadata.st_mode):
+            target = os.readlink(current)
+            current = (
+                base / target.lstrip("/")
+                if os.path.isabs(target)
+                else current.parent / target
+            )
+            current = Path(os.path.normpath(str(current)))
+            if current != base and base not in current.parents:
+                raise RuntimeError(f"Runner executable {absolute_path!r} resolves outside its rootfs.")
+            continue
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o111 == 0:
+            raise RuntimeError(f"Runner rootfs path {absolute_path!r} is not an executable regular file.")
+        return current
+    raise RuntimeError(f"Runner executable {absolute_path!r} exceeds the symlink depth limit.")
+
+
 def _validate_core_rootfs(profile: str, rootfs: Path) -> None:
     try:
         metadata = rootfs.lstat()
@@ -107,14 +137,17 @@ def _validate_core_rootfs(profile: str, rootfs: Path) -> None:
         if stat.S_ISLNK(child.st_mode) or not stat.S_ISDIR(child.st_mode):
             raise RuntimeError(f"Runner rootfs mountpoint {relative!r} for {profile!r} must be a real directory.")
 
-    runner = rootfs / "opt" / "unfold-runner.py"
-    executable = rootfs / CORE_ROOTFS_EXECUTABLES[profile].lstrip("/")
+    opt_directory = rootfs / "opt"
+    try:
+        opt_metadata = opt_directory.lstat()
+    except OSError as exc:
+        raise RuntimeError(f"Runner rootfs for {profile!r} is missing /opt.") from exc
+    if stat.S_ISLNK(opt_metadata.st_mode) or not stat.S_ISDIR(opt_metadata.st_mode):
+        raise RuntimeError(f"Runner rootfs for {profile!r} must contain a real /opt directory.")
+    runner = opt_directory / "unfold-runner.py"
     if not runner.is_file() or runner.is_symlink():
         raise RuntimeError(f"Runner rootfs for {profile!r} is missing /opt/unfold-runner.py.")
-    if not executable.is_file() or not os.access(executable, os.X_OK):
-        raise RuntimeError(
-            f"Runner rootfs for {profile!r} is missing executable {CORE_ROOTFS_EXECUTABLES[profile]}."
-        )
+    _resolve_rootfs_executable(rootfs, CORE_ROOTFS_EXECUTABLES[profile])
 
     tty = rootfs / "dev" / "tty"
     try:
