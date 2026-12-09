@@ -12,7 +12,7 @@ The `UNFOLD native Batch 1` workflow now exercises:
 
 - Ubuntu 24.04: provisions the default offline runner rootfs, configures a delegated cgroup-v2 subtree, starts the daemon, executes a write/read command inside the Linux namespace/seccomp/cgroup path and confirms the output and workspace artifact; it then opens an interactive PTY, claims the controlling terminal, checks terminal descriptors and exchanges a line of input/output.
 - macOS 15: starts the daemon and runs the harmless sandbox probe and interactive PTY handshake through the Seatbelt and POSIX resource-limit path.
-- Windows Server 2022: starts the daemon and runs the sandbox probe and ConPTY input/output handshake through the AppContainer package-SID launch and Job Object path. The process is created with `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`; the launcher does not apply `DISABLE_MAX_PRIVILEGE` to a separate restricted token. The per-run workspace receives a temporary Low-integrity mandatory label while the child is alive; the original SACL is restored before the package SID DACL grants are revoked.
+- Windows Server 2022: starts the daemon and runs the sandbox probe and ConPTY input/output handshake through the AppContainer package-SID launch and Job Object path. The process is created with `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`; the launcher resolves the AppContainer LocalAppData folder, stages the workspace beneath the profile-owned `AC` directory and copies the resulting ordinary files back after the child exits. Reparse points/special files are refused and transfer is bounded to 50,000 files/1 GiB. A temporary Low-integrity mandatory label is applied to the staged workspace and restored before cleanup. The launcher does not grant additional ACEs on the contributor's shared TEMP directory.
 
 The jobs use GitHub-hosted OS virtual machines, not the contributor's personal desktop. Their results are real-host smoke evidence for those runner images and that commit; they do not certify every supported host configuration.
 
@@ -23,7 +23,7 @@ The helper `scripts/sandbox_host_smoke.py` builds no production deployment and p
 - the daemon starts and answers a versioned local IPC ping;
 - the host-selected sandbox launcher exists;
 - the default registered runner profile accepts a bounded command;
-- the command can write and read a marker inside the supplied workspace;
+- the command can write and read a marker inside the supplied workspace; Windows additionally proves that the process working directory is under the AppContainer's profile-owned `Packages/.../AC` path and that the marker is copied back to the caller's workspace;
 - a native PTY probe verifies controlling-terminal setup, standard descriptors, `/dev/tty` and `/dev/ptmx` on Unix, and a two-way shell input/output handshake;
 - the daemon shuts down cleanly after the test.
 
