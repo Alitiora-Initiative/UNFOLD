@@ -1675,13 +1675,10 @@ fn run_windows(
     let execution_workspace = session_root.join("workspace");
     let setup_result = (|| -> io::Result<()> {
         fs::create_dir_all(&session_root)?;
+        // Apply the Low-integrity label before materializing project files.
+        // Newly copied files/directories inherit it and remain writable to the
+        // AppContainer process without weakening the host workspace ACLs.
         fs::create_dir(&execution_workspace)?;
-        copy_workspace_tree(
-            &workspace,
-            &execution_workspace,
-            true,
-            &mut WorkspaceCopyBudget::default(),
-        )?;
         Ok(())
     })();
 
@@ -1693,15 +1690,25 @@ fn run_windows(
         Ok(()) => match unsafe { apply_appcontainer_low_integrity(&execution_workspace) } {
             Err(error) => Err(error),
             Ok(mut integrity_guard) => {
-                // Create the private HOME/TEMP directories after applying the
-                // workspace's Low-integrity label so their children inherit
-                // that mandatory label from the workspace directory.
+                // The workspace label is applied before project materialization,
+                // so copied source files, generated files, HOME and TEMP all
+                // inherit Low integrity. If staging fails, never sync a partial
+                // tree back over the contributor's original workspace.
+                let mut copyback_allowed = false;
                 let run_result = (|| -> io::Result<SandboxExecResult> {
+                    copy_workspace_tree(
+                        &workspace,
+                        &execution_workspace,
+                        true,
+                        &mut WorkspaceCopyBudget::default(),
+                    )?;
                     let private_home = execution_workspace.join(".unfold-home");
                     create_private_directory(&private_home)?;
                     fs::create_dir_all(private_home.join("AppData").join("Roaming"))?;
                     fs::create_dir_all(private_home.join("AppData").join("Local"))?;
                     create_private_directory(&execution_workspace.join(".unfold-tmp"))?;
+                    copyback_allowed = true;
+
                     let mut staged_request = request.clone();
                     staged_request.workspace = execution_workspace.clone();
                     unsafe {
@@ -1716,7 +1723,11 @@ fn run_windows(
                     }
                 })();
                 let restore_result = integrity_guard.restore();
-                let sync_result = sync_appcontainer_workspace_back(&execution_workspace, &workspace);
+                let sync_result = if copyback_allowed {
+                    sync_appcontainer_workspace_back(&execution_workspace, &workspace)
+                } else {
+                    Ok(())
+                };
                 match (run_result, restore_result, sync_result) {
                     (Ok(result), Ok(()), Ok(())) => Ok(result),
                     (Err(run_error), Ok(()), Ok(())) => Err(run_error),
