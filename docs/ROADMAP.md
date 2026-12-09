@@ -30,7 +30,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 
 ## M2 — Code Studio iteration
 
-**Status: source generation, versioning, static preview, durable queue and seven offline runner profiles implemented; production worker activation pending**
+**Status: source generation, versioning, static preview, durable queue, seven offline runner profiles and first portable project/environment lock schema implemented; production worker activation pending**
 
 - Source generation with path, size and secret checks.
 - Non-executing Python AST, JSON and TOML checks.
@@ -44,6 +44,8 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Solidity 0.8.39 compilation and Foundry local-EVM tests with RPC, FFI, deployment and broadcasts disabled.
 - Bash syntax validation and isolated execution of small C/C++ and package-free .NET console programs.
 - Offline CMake/Ninja/Make and .NET build paths, including CTest/Make test targets where declared.
+- Optional `unfold.project.toml` v1 descriptor with a closed schema for saved project identity, registered runner profile, Linux x86-64 target and fixed offline dependency policy; arbitrary commands, images, mounts and network settings are rejected.
+- Derived `unfold.environment.lock` embedded in queue-time build manifests, optional committed `unfold.environment.lock.json` validation, owner-scoped lock download and inclusion in completed result bundles.
 
 **Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, general npm/React and NuGet packages; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
 
@@ -240,12 +242,13 @@ is protected at rest; all supported OS builds pass security tests.
 - Solidity 0.8.39 and Foundry 1.10.1 with local compilation and local-EVM tests.
 - Source-driven profiles registered in the trusted capability catalogue; users cannot select arbitrary Docker arguments or images.
 - Queue-time `unfold.build-manifest` format version 1 records the project/version, exact source-snapshot digest, per-file hashes and sizes, trusted runner profile, configured image reference and declared offline limitations. The canonical JSON manifest has its own SHA-256 digest.
+- Projects may include a validated `unfold.project.toml`; the build manifest embeds the descriptor digest and deterministic `unfold.environment.lock` document for the registered Linux x86-64 runner profile. A committed lock must exactly match the descriptor and trusted registry, and owners can download the lock without running a build.
 - Immutable job snapshots expose a SHA-256 source digest. The worker verifies new-format manifests against the source snapshot and trusted runner configuration before execution; older jobs are explicitly marked legacy.
 - Docker builds resolve the configured local runner tag to a content-addressed image ID and execute that ID with `--pull=never`; unavailable images fail closed rather than being pulled during a customer job.
 - Completion stores bounded owner-scoped evidence with project version, profile, backend, attempt and available runner identity/limits. Finished jobs can be downloaded as deterministic owner-only ZIP bundles containing source, manifest, evidence, bounded logs, result summary and SHA-256 checksums; compiled binaries and signed attestations are not claimed.
 - Per-profile CPU, memory, process, file-descriptor and temporary-build storage ceilings; project Docker containers retain network isolation, read-only source mounts, non-root identity, dropped capabilities and no application credentials.
 
-**Remaining:** run all seven actual images through a clean dedicated worker VM, add known-answer and adversarial verifier fixtures across the full profiles, publish SBOMs and signed dependency manifests, implement full OS/package dependency lockfiles beyond the current source/runner manifest, support reviewed package caches and safe dependency updates, and add clean-host operational rehearsals. Build evidence and the queue-time manifest are not signed; the native-daemon path does not yet expose a rootfs content digest. Keep these limitations visible. Windows/macOS desktop toolchain parity and any wallet/key-signing workflow remain separate engineering/security projects.
+**Remaining:** run all seven actual images through a clean dedicated worker VM, add known-answer and adversarial verifier fixtures across the full profiles, publish SBOMs and signed dependency manifests, extend environment locks to resolved OCI digests, full OS/package dependency graphs and approved package mirrors beyond the current registered-profile lock, support reviewed package caches and safe dependency updates, and add clean-host operational rehearsals. Build evidence and the queue-time manifest are not signed; the native-daemon path does not yet expose a rootfs content digest. Keep these limitations visible. Windows/macOS desktop toolchain parity and any wallet/key-signing workflow remain separate engineering/security projects.
 
 **Security boundary:** this phase supports source development, cryptographic primitives, contract compilation and local tests only. It does not create or custody wallet keys, connect to RPC endpoints, deploy contracts, sign transactions or broadcast to a blockchain. Those operations need explicit owner approval, OS credential-manager storage, a separately reviewed signing process and network-enabled policy distinct from this offline runner.
 
