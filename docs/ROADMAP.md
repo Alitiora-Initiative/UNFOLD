@@ -184,7 +184,7 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 
 ## M12 — Standalone cross-platform desktop product
 
-**Status: desktop foundation scaffolded; native package verification pending**
+**Status: desktop packaging workflow, per-platform release manifest and standalone SHA-256 verifier implemented; unsigned artifact validation runs before upload; native package verification and signed public release remain pending**
 
 - Tauri 2/Rust native host source for Windows, macOS and Linux.
 - Packaged local FastAPI engine entrypoint and PyInstaller specification.
@@ -196,14 +196,16 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
   covering installer files and the manifest, including source commit, Tauri
   version, OS/architecture, file sizes and SHA-256 digests. These are unsigned
   integrity checks, not publisher signatures.
+- A separate consumer verifier validates the release schema, Git source commit, complete installer inventory, safe paths, artifact sizes and SHA-256 digests; the desktop packaging workflow runs it before uploading package artifacts.
 
 **Remaining release blockers:** verify PyInstaller collection on all target
 platforms; compile and bundle each native target; test resource lookup and
 local data path; add authenticated local IPC against other processes; run
 clean-machine install/upgrade/uninstall tests; sign Windows/macOS/Linux
 artifacts; notarize macOS; produce SBOM and signed provenance; implement
-signed, rollback-capable updates. No installer is considered released until
-these pass.
+signed, rollback-capable updates. The current SHA-256 verifier establishes
+integrity only and cannot authenticate the publisher. No installer is
+considered a signed public release until these pass.
 
 **Acceptance:** a clean machine can install, launch, use the local workspace
 without a cloud account, preserve local data through an upgrade, uninstall
