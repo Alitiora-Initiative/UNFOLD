@@ -33,25 +33,42 @@ fn secure_data_directory(path: &Path) -> Result<(), Box<dyn std::error::Error>> 
             "UNFOLD desktop data directory must be a real, non-symlink directory",
         ).into());
     }
-    if !path.is_absolute() || path.canonicalize()? != path {
+    if !path.is_absolute() {
         return Err(std::io::Error::other(
-            "UNFOLD desktop data directory cannot traverse symlinked or non-canonical ancestors",
+            "UNFOLD desktop data directory must be an absolute path",
         ).into());
     }
 
     // The directory lives beneath Tauri's per-user AppData location. Unix
     // builds enforce owner-only access explicitly. Windows currently relies on
-    // the inherited per-user profile DACL and rejects reparse-point targets;
+    // the inherited per-user profile DACL and rejects reparse-point ancestors;
     // an explicit reviewed DACL policy remains a separate hardening task.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        if path.canonicalize()? != path {
+            return Err(std::io::Error::other(
+                "UNFOLD desktop data directory cannot traverse symlinked or non-canonical ancestors",
+            ).into());
+        }
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        let mut current = std::path::PathBuf::new();
+        for component in path.components() {
+            current.push(component.as_os_str());
+            let component_metadata = std::fs::symlink_metadata(&current)?;
+            if component_metadata.file_type().is_symlink()
+                || component_metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            {
+                return Err(std::io::Error::other(
+                    "UNFOLD desktop data directory cannot traverse Windows reparse points",
+                ).into());
+            }
+        }
         if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(std::io::Error::other(
                 "UNFOLD desktop data directory cannot be a Windows reparse point",
