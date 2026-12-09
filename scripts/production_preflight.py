@@ -386,7 +386,7 @@ class Preflight:
                         f"Runner image for profile {profile!r} did not resolve to a valid local immutable Docker image ID."
                     )
             self.passed("Worker Docker", "Docker daemon responds and every trusted runner reference resolves locally to an immutable image ID; no image is pulled.")
-        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             self.fail("Worker Docker", "Docker daemon or runner image check failed (" + exc.__class__.__name__ + "): " + str(exc))
 
     def finish(self) -> int:
