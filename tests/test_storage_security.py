@@ -86,3 +86,26 @@ def test_desktop_sqlite_rejects_symlinked_parent_directory(tmp_path, monkeypatch
         storage._connect()
 
     assert not (target / "unfold.sqlite3").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink behaviour")
+@pytest.mark.parametrize("suffix", ["-wal", "-shm"])
+def test_desktop_sqlite_rejects_symlinked_wal_and_shm_sidecars(
+    tmp_path, monkeypatch, suffix
+):
+    parent = tmp_path / "private"
+    parent.mkdir()
+    database_path = parent / "unfold.sqlite3"
+    database_path.write_bytes(b"database")
+    external = tmp_path / "external-sidecar"
+    external.write_bytes(b"outside data")
+    sidecar = type(database_path)(str(database_path) + suffix)
+    sidecar.symlink_to(external)
+
+    monkeypatch.setattr(storage, "DB_PATH", database_path)
+    monkeypatch.setenv("UNFOLD_DESKTOP_MODE", "1")
+
+    with pytest.raises(RuntimeError, match="sidecar files must be regular"):
+        storage._restrict_desktop_sqlite_file()
+
+    assert external.read_bytes() == b"outside data"
