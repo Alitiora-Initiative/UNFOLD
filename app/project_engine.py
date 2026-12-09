@@ -78,7 +78,6 @@ def _validate_runner_layout(document: CodeProjectDocument, profile: str) -> None
     """Require the minimum source layout that the real registered runner uses."""
     paths = [item.path for item in document.files]
     root_names = {path for path in paths if "/" not in path}
-    suffixes = {path.rsplit(".", 1)[-1].lower() for path in paths if "." in path.rsplit("/", 1)[-1]}
     if profile == "rust":
         cargo_files = [path for path in paths if path.rsplit("/", 1)[-1].lower() == "cargo.toml"]
         if "Cargo.toml" not in root_names or cargo_files != ["Cargo.toml"]:
