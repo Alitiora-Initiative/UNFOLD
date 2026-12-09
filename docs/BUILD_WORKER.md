@@ -187,7 +187,30 @@ docker build -f Dockerfile.build-runner-typescript -t unfold-build-runner-typesc
 docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
 ```
 
-Set all seven image variables in the worker's private environment file. The worker example lists the exact names. Run `python -m scripts.production_preflight --role worker` after the API has applied database migrations; this checks Docker and the configured runner images. Preflight does not run an actual customer build.
+Set all seven image variables in the worker's private environment file. Run `python -m scripts.production_preflight --role worker` after the API has applied database migrations; in Docker mode this checks the Docker daemon and verifies every configured runner reference resolves locally to an immutable image ID without pulling. Preflight does not run an actual customer build.
+
+## Optional native core-daemon backend
+
+Docker remains the default. The native backend is an opt-in Linux deployment path and must run on a dedicated host with the core daemon and worker under the same service account (the IPC socket is owner-only). It does not require Docker once the trusted rootfs trees are provisioned. Start with the default cgroup root and set the variables in both the daemon and worker service environments:
+
+```bash
+UNFOLD_BUILD_EXECUTION_BACKEND=core-daemon
+UNFOLD_CORE_SOCKET=/run/unfold/unfold.sock
+UNFOLD_CGROUP_ROOT=/sys/fs/cgroup/unfold-core
+UNFOLD_SANDBOX_ROOTFS_DEFAULT=/var/lib/unfold-core/rootfs/default
+UNFOLD_SANDBOX_ROOTFS_NATIVE=/var/lib/unfold-core/rootfs/native
+UNFOLD_SANDBOX_ROOTFS_GO=/var/lib/unfold-core/rootfs/go
+UNFOLD_SANDBOX_ROOTFS_DOTNET=/var/lib/unfold-core/rootfs/dotnet
+UNFOLD_SANDBOX_ROOTFS_RUST=/var/lib/unfold-core/rootfs/rust
+UNFOLD_SANDBOX_ROOTFS_TYPESCRIPT=/var/lib/unfold-core/rootfs/typescript
+UNFOLD_SANDBOX_ROOTFS_SOLIDITY=/var/lib/unfold-core/rootfs/solidity
+UNFOLD_SANDBOX_UID=65534
+UNFOLD_SANDBOX_GID=65534
+```
+
+Provision the rootfs trees from the reviewed images with `sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs bash scripts/provision_core_rootfs.sh`. Ensure the cgroup-v2 subtree is delegated to the daemon service account and exposes `cpu`, `memory` and `pids`; do not point the setting at the host root cgroup. `UNFOLD_CGROUP_ROOT` must be absolute and must resolve to the same delegated directory used by the daemon. The daemon also requires `UNFOLD_SANDBOX_EXEC` to point to its matching `unfold-sandbox-exec` binary and `UNFOLD_CORE_DATABASE` to a writable owner-only local database path.
+
+After the daemon has started and the worker account can access its IPC socket, run `python -m scripts.production_preflight --role worker`. In native mode the preflight verifies the live daemon ping, every registered rootfs interpreter/runner entrypoint and required mountpoints/devices, and the delegated cgroup-v2 controllers. It does not perform hostile escape testing, certify the sandbox or verify a rootfs image digest. Keep Docker as the default until the native host has passed the separate real-host sandbox, PTY, cancellation and resource-exhaustion release gates.
 
 
 Runnable shell and JavaScript tests must live under the project `tests/` directory. The default profile runs up to eight dependency-free Node test files (`*.test.js`, `*.spec.js`) and up to eight Bash scripts under `tests/`; it does not run arbitrary root-level shell scripts. These commands execute inside the disposable no-network container, not on the worker host.
