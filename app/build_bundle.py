@@ -13,6 +13,7 @@ import zipfile
 from typing import Any
 
 from app.build_manifest import validate_build_manifest
+from app.project_environment import canonical_json as canonical_environment_json
 from app.project_schema import CodeProjectDocument
 
 BUNDLE_FORMAT = "unfold.build-result"
@@ -104,6 +105,31 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
         logs = str(logs)
     log_payload = _tail_utf8_bytes(logs, MAX_LOG_BYTES)
 
+    environment = build_manifest.get("environment")
+    environment_lock_payload: bytes | None = None
+    environment_result = None
+    if environment is not None:
+        if not isinstance(environment, dict) or not isinstance(environment.get("lock"), dict):
+            raise ValueError("Build result environment lock metadata is malformed.")
+        lock_record = environment["lock"]
+        lock_document = lock_record.get("document")
+        if not isinstance(lock_document, dict):
+            raise ValueError("Build result environment lock document is missing.")
+        lock_digest = hashlib.sha256(
+            canonical_environment_json(lock_document).encode("utf-8")
+        ).hexdigest()
+        if lock_record.get("sha256") != lock_digest:
+            raise ValueError("Build result environment lock digest does not match its document.")
+        environment_lock_payload = _canonical_json(lock_document)
+        environment_result = {
+            "descriptor": environment.get("descriptor"),
+            "lock": {
+                "path": "unfold.environment.lock.json",
+                "sha256": lock_digest,
+                "status": lock_record.get("status"),
+            },
+        }
+
     result_manifest = {
         "format": BUNDLE_FORMAT,
         "format_version": BUNDLE_VERSION,
@@ -160,6 +186,9 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
         },
     }
 
+    if environment_result is not None:
+        result_manifest["environment"] = environment_result
+
     entries: list[tuple[str, bytes]] = [
         *source_payloads,
         (MANIFEST_NAME, _canonical_json(result_manifest)),
@@ -167,6 +196,8 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
         (EVIDENCE_NAME, evidence_payload),
         (LOG_NAME, log_payload),
     ]
+    if environment_lock_payload is not None:
+        entries.append(("unfold.environment.lock.json", environment_lock_payload))
     checksums = "".join(
         f"{hashlib.sha256(payload).hexdigest()}  {path}\n"
         for path, payload in sorted(entries, key=lambda item: item[0])
