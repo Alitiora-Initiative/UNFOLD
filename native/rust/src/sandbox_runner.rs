@@ -1409,6 +1409,7 @@ unsafe fn appcontainer_local_data_folder(
 #[cfg(windows)]
 #[derive(Default)]
 struct WorkspaceCopyBudget {
+    entries: usize,
     files: usize,
     bytes: u64,
 }
@@ -1442,10 +1443,23 @@ fn copy_workspace_tree(
     skip_private_dirs: bool,
     budget: &mut WorkspaceCopyBudget,
 ) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    copy_workspace_tree_contents(source, destination, skip_private_dirs, budget, 0)
+}
+
+#[cfg(windows)]
+fn copy_workspace_tree_contents(
+    source: &Path,
+    destination: &Path,
+    skip_private_dirs: bool,
+    budget: &mut WorkspaceCopyBudget,
+    depth: usize,
+) -> io::Result<()> {
+    const MAX_ENTRIES: usize = 75_000;
+    const MAX_DEPTH: usize = 64;
     const MAX_FILES: usize = 50_000;
     const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
-    fs::create_dir_all(destination)?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -1457,13 +1471,30 @@ fn copy_workspace_tree(
         let metadata = fs::symlink_metadata(&source_path)?;
         check_copy_entry(&source_path, &metadata)?;
 
+        budget.entries = budget.entries.checked_add(1).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "workspace entry count overflow")
+        })?;
+        if budget.entries > MAX_ENTRIES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "AppContainer workspace transfer exceeds the 75,000-entry limit",
+            ));
+        }
+
         if metadata.is_dir() {
+            if depth >= MAX_DEPTH {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "AppContainer workspace transfer exceeds the 64-directory nesting limit",
+                ));
+            }
             fs::create_dir(&destination_path)?;
-            copy_workspace_tree(
+            copy_workspace_tree_contents(
                 &source_path,
                 &destination_path,
                 skip_private_dirs,
                 budget,
+                depth + 1,
             )?;
         } else {
             budget.files = budget.files.checked_add(1).ok_or_else(|| {
@@ -2426,6 +2457,39 @@ fn windows_environment(request: &SandboxExecRequest) -> io::Result<Vec<u16>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn appcontainer_workspace_copy_rejects_excessive_directory_depth() {
+        let root = std::env::temp_dir().join(format!(
+            "unfold-appcontainer-depth-{}-{}",
+            std::process::id(),
+            RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let source = root.join("source");
+        let destination = root.join("destination");
+        fs::create_dir_all(&source).expect("create source workspace");
+        let mut cursor = source.clone();
+        for _ in 0..65 {
+            cursor.push("d");
+            fs::create_dir(&cursor).expect("create nested directory");
+        }
+
+        let result = copy_workspace_tree(
+            &source,
+            &destination,
+            true,
+            &mut WorkspaceCopyBudget::default(),
+        );
+        assert!(matches!(
+            result,
+            Err(ref error)
+                if error.kind() == io::ErrorKind::InvalidInput
+                    && error.to_string().contains("64-directory nesting limit")
+        ));
+
+        fs::remove_dir_all(root).expect("remove excessive-depth fixture");
+    }
 
     #[cfg(windows)]
     #[test]
