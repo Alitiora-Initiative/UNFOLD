@@ -11,6 +11,8 @@ import hashlib
 import json
 from typing import Any
 
+from pydantic import ValidationError
+
 from app import capabilities
 from app.project_schema import CodeProjectDocument
 
@@ -165,7 +167,7 @@ def validate_build_manifest(job: dict[str, Any]) -> dict[str, Any] | None:
             source_json=source_json,
             runner_image_reference=manifest_runner["image_reference"],
         )
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, ValidationError) as exc:
         raise ValueError("Build job manifest cannot be reconstructed from its immutable source snapshot.") from exc
 
     if canonical_json(manifest) != canonical_json(expected):
