@@ -114,3 +114,28 @@ def test_release_verifier_rejects_case_colliding_artifact_paths(tmp_path, monkey
 
     with pytest.raises(verifier.ReleaseVerificationError, match="case-colliding"):
         verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_duplicate_manifest_json_keys(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    manifest_path = tmp_path / verifier.MANIFEST_NAME
+    manifest_path.write_text(
+        '{"format":"unfold.desktop-release","format":"attacker-controlled"}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="duplicate object key"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_nonstandard_json_numbers(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    manifest_path = tmp_path / verifier.MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["version"] = "0.8.0"
+    # Inject a non-standard JSON constant into the build object.
+    manifest_text = json.dumps(manifest).replace('"python_version":', '"invalid":NaN,"python_version":', 1)
+    manifest_path.write_text(manifest_text, encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="numeric constant"):
+        verifier.verify_release_bundle(tmp_path)
