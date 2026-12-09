@@ -62,15 +62,15 @@ def _descriptor_text(document: CodeProjectDocument, profile: str) -> str:
     name = json.dumps(document.name, ensure_ascii=False)
     stack = json.dumps(document.stack, ensure_ascii=False)
     return (
-        'format = "unfold.project"\\n'
-        'format_version = 1\\n\\n'
-        '[project]\\n'
-        f'name = {name}\\n'
-        f'stack = {stack}\\n\\n'
-        '[environment]\\n'
-        f'runner_profile = "{profile}"\\n'
-        'target = "linux-x86_64"\\n'
-        'dependency_policy = "registered-profile"\\n'
+        'format = "unfold.project"\n'
+        'format_version = 1\n\n'
+        '[project]\n'
+        f'name = {name}\n'
+        f'stack = {stack}\n\n'
+        '[environment]\n'
+        f'runner_profile = "{profile}"\n'
+        'target = "linux-x86_64"\n'
+        'dependency_policy = "registered-profile"\n'
     )
 
 
