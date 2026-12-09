@@ -9,6 +9,7 @@ from app.build_manifest import (
     BUILD_MANIFEST_VERSION,
     canonical_json,
     create_build_manifest,
+    validate_build_manifest,
 )
 from app.build_jobs import create_job
 from app import storage
@@ -130,3 +131,77 @@ def test_build_job_persists_owner_scoped_manifest_and_profile(tmp_path, monkeypa
         canonical_json(loaded["build_manifest"]).encode("utf-8")
     ).hexdigest()
     assert __import__("app.build_jobs", fromlist=["get_job"]).get_job(created["id"], "bob") is None
+
+
+
+def manifest_job():
+    source = source_json(rust_snapshot())
+    manifest, digest = create_build_manifest(
+        project_id="project-locked",
+        project_version=8,
+        source_json=source,
+    )
+    return {
+        "id": "job-locked",
+        "project_id": "project-locked",
+        "project_version": 8,
+        "source_json": source,
+        "build_manifest_json": canonical_json(manifest),
+        "build_manifest_sha256": digest,
+        "runner_profile": manifest["runner"]["profile"],
+        "runner_image_reference": manifest["runner"]["image_reference"],
+    }
+
+
+def test_worker_manifest_validation_reconstructs_source_and_runner_contract(monkeypatch):
+    monkeypatch.delenv("UNFOLD_BUILD_RUNNER_RUST_IMAGE", raising=False)
+    job = manifest_job()
+
+    validated = validate_build_manifest(job)
+
+    assert validated is not None
+    assert validated["project"]["id"] == "project-locked"
+    assert validated["runner"]["profile"] == "rust"
+    assert validated["source"]["snapshot_sha256"] == hashlib.sha256(
+        job["source_json"].encode("utf-8")
+    ).hexdigest()
+
+
+def test_worker_manifest_validation_rejects_source_changes_after_queue():
+    job = manifest_job()
+    changed = dict(job)
+    changed["source_json"] = source_json(rust_snapshot("pub fn answer() -> u8 { 99 }\\n"))
+
+    with pytest.raises(ValueError, match="does not match"):
+        validate_build_manifest(changed)
+
+
+def test_worker_manifest_validation_rejects_digest_or_runner_field_tampering():
+    job = manifest_job()
+    changed_digest = dict(job, build_manifest_sha256="0" * 64)
+    with pytest.raises(ValueError, match="digest"):
+        validate_build_manifest(changed_digest)
+
+    changed_profile = dict(job, runner_profile="default")
+    with pytest.raises(ValueError, match="profile"):
+        validate_build_manifest(changed_profile)
+
+    changed_image = dict(job, runner_image_reference="different-runner:1")
+    with pytest.raises(ValueError, match="runner image reference"):
+        validate_build_manifest(changed_image)
+
+
+def test_worker_manifest_validation_accepts_only_fully_legacy_empty_metadata():
+    job = manifest_job()
+    legacy = dict(
+        job,
+        build_manifest_json="{}",
+        build_manifest_sha256=None,
+        runner_profile=None,
+        runner_image_reference=None,
+    )
+    assert validate_build_manifest(legacy) is None
+
+    partial_legacy = dict(legacy, runner_profile="rust")
+    with pytest.raises(ValueError, match="incomplete"):
+        validate_build_manifest(partial_legacy)
