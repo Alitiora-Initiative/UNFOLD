@@ -38,6 +38,7 @@ def create_build_manifest(
     project_id: str,
     project_version: int,
     source_json: str,
+    runner_image_reference: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Create the deterministic build-input manifest and its SHA-256 digest."""
     if not isinstance(source_json, str):
@@ -66,7 +67,17 @@ def create_build_manifest(
     settings = capabilities.RUNNER_PROFILES.get(profile)
     if settings is None:
         raise ValueError("Source snapshot selected an unregistered runner profile.")
-    image_reference = capabilities.runner_image(profile)
+    if runner_image_reference is None:
+        image_reference = capabilities.runner_image(profile)
+    else:
+        image_reference = runner_image_reference.strip()
+        if (
+            not image_reference
+            or len(image_reference) > 256
+            or any(character.isspace() for character in image_reference)
+            or image_reference.startswith("-")
+        ):
+            raise ValueError("Build manifest runner image reference is invalid.")
 
     manifest = {
         "format": BUILD_MANIFEST_FORMAT,
@@ -100,3 +111,60 @@ def create_build_manifest(
         },
     }
     return manifest, sha256_text(canonical_json(manifest))
+
+
+
+def validate_build_manifest(job: dict[str, Any]) -> dict[str, Any] | None:
+    """Validate a queue-time manifest against the immutable job row.
+
+    Returns None only for a legacy row created before queue-time manifests were
+    introduced. Partial, malformed, modified or internally inconsistent new
+    manifests are rejected. A manifest is an integrity descriptor, not a
+    signature: a database writer able to rewrite both content and digest is
+    outside the protection provided by this check.
+    """
+    raw_manifest = job.get("build_manifest_json")
+    stored_digest = job.get("build_manifest_sha256")
+    stored_profile = job.get("runner_profile")
+    stored_image = job.get("runner_image_reference")
+
+    if raw_manifest in (None, "", "{}"):
+        if stored_digest not in (None, "") or stored_profile not in (None, "") or stored_image not in (None, ""):
+            raise ValueError("Build job has incomplete queue-time manifest metadata.")
+        return None
+    if not isinstance(raw_manifest, str):
+        raise ValueError("Build job manifest must be stored as canonical JSON text.")
+    if not isinstance(stored_digest, str) or len(stored_digest) != 64:
+        raise ValueError("Build job manifest digest is missing or malformed.")
+    if not isinstance(stored_profile, str) or not isinstance(stored_image, str):
+        raise ValueError("Build job trusted runner selection is incomplete.")
+
+    try:
+        manifest = json.loads(raw_manifest)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Build job manifest is not valid JSON.") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError("Build job manifest must be a JSON object.")
+
+    try:
+        project_id = job["project_id"]
+        project_version = int(job["project_version"])
+        source_json = job["source_json"]
+        expected, expected_digest = create_build_manifest(
+            project_id=project_id,
+            project_version=project_version,
+            source_json=source_json,
+            runner_image_reference=stored_image,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Build job manifest cannot be reconstructed from its immutable source snapshot.") from exc
+
+    if canonical_json(manifest) != canonical_json(expected):
+        raise ValueError("Build job manifest does not match its immutable project/source snapshot.")
+    if stored_digest != expected_digest:
+        raise ValueError("Build job manifest SHA-256 digest does not match its contents.")
+    if stored_profile != expected["runner"]["profile"]:
+        raise ValueError("Build job runner profile does not match the queue-time manifest.")
+    if stored_image != expected["runner"]["image_reference"]:
+        raise ValueError("Build job runner image reference does not match the queue-time manifest.")
+    return manifest
