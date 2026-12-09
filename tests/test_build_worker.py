@@ -120,3 +120,75 @@ def test_build_evidence_binds_profile_to_exact_source_snapshot():
     assert evidence["execution_backend"] == "docker"
     assert evidence["network_access"] is False
     assert evidence["worker_attempt"] == 2
+
+
+
+def test_worker_uses_verified_queue_time_manifest_runner_reference(monkeypatch):
+    import hashlib
+    from app.build_manifest import canonical_json, create_build_manifest
+    from app.build_worker import _resolve_job_runner
+
+    monkeypatch.delenv("UNFOLD_BUILD_RUNNER_IMAGE", raising=False)
+    source = json.dumps(snapshot(), ensure_ascii=False, separators=(",", ":"))
+    manifest, digest = create_build_manifest(
+        project_id="project-worker-manifest",
+        project_version=3,
+        source_json=source,
+    )
+    job = {
+        "id": "manifest-job",
+        "project_id": "project-worker-manifest",
+        "project_version": 3,
+        "source_json": source,
+        "build_manifest_json": canonical_json(manifest),
+        "build_manifest_sha256": digest,
+        "runner_profile": manifest["runner"]["profile"],
+        "runner_image_reference": manifest["runner"]["image_reference"],
+    }
+
+    profile, image_reference, validated, status = _resolve_job_runner(job)
+
+    assert profile == "default"
+    assert image_reference == "unfold-build-runner:1"
+    assert validated == manifest
+    assert status == "verified"
+    assert digest == hashlib.sha256(canonical_json(manifest).encode("utf-8")).hexdigest()
+
+
+def test_worker_fails_closed_when_runner_configuration_changes_after_queue(monkeypatch):
+    from app.build_manifest import canonical_json, create_build_manifest
+    from app.build_worker import _resolve_job_runner
+
+    monkeypatch.delenv("UNFOLD_BUILD_RUNNER_IMAGE", raising=False)
+    source = json.dumps(snapshot(), ensure_ascii=False, separators=(",", ":"))
+    manifest, digest = create_build_manifest(
+        project_id="project-worker-mismatch",
+        project_version=3,
+        source_json=source,
+    )
+    job = {
+        "project_id": "project-worker-mismatch",
+        "project_version": 3,
+        "source_json": source,
+        "build_manifest_json": canonical_json(manifest),
+        "build_manifest_sha256": digest,
+        "runner_profile": "default",
+        "runner_image_reference": "unfold-build-runner:1",
+    }
+    monkeypatch.setenv("UNFOLD_BUILD_RUNNER_IMAGE", "unfold-build-runner:changed")
+
+    with pytest.raises(ValueError, match="differs from the queue-time"):
+        _resolve_job_runner(job)
+
+
+def test_worker_marks_old_jobs_as_legacy_unmanifested(monkeypatch):
+    from app.build_worker import _resolve_job_runner
+
+    monkeypatch.delenv("UNFOLD_BUILD_RUNNER_IMAGE", raising=False)
+    profile, image_reference, manifest, status = _resolve_job_runner(
+        {"source_json": json.dumps(snapshot())}
+    )
+    assert profile == "default"
+    assert image_reference == "unfold-build-runner:1"
+    assert manifest is None
+    assert status == "legacy_unmanifested"
