@@ -510,3 +510,109 @@ def test_project_environment_lock_download_requires_valid_descriptor(
     monkeypatch.setattr(storage, "get_code_project", lambda project_id, owner_id: invalid)
     rejected = client.get("/api/projects/project-no-environment/environment-lock")
     assert rejected.status_code == 422
+
+
+def test_project_archive_import_creates_new_owner_scoped_saved_project(
+    tmp_path, monkeypatch
+):
+    from app import auth, storage
+    from app.project_export import build_project_archive
+
+    client = make_client(tmp_path, monkeypatch)
+    document = CodeProjectDocument(
+        name="Imported Rust project",
+        summary="A verified source archive fixture.",
+        stack="Rust crypto project",
+        files=[
+            ProjectFile(path="README.md", content="# Imported project\\n"),
+            ProjectFile(
+                path="Cargo.toml",
+                content='[package]\\nname = "imported"\\nversion = "0.1.0"\\nedition = "2021"\\n',
+            ),
+            ProjectFile(path="src/lib.rs", content="pub fn answer() -> u8 { 42 }\\n"),
+        ],
+    )
+    archive = build_project_archive({
+        "name": document.name,
+        "summary": document.summary,
+        "stack": document.stack,
+        "version_number": 4,
+        "files": [item.model_dump(mode="json") for item in document.files],
+    })
+    previous_override = app.dependency_overrides.get(auth.current_owner_id)
+    app.dependency_overrides[auth.current_owner_id] = lambda: "import-owner"
+    try:
+        response = client.post(
+            "/api/projects/import",
+            files={"file": ("portable-project.zip", archive, "application/zip")},
+        )
+    finally:
+        if previous_override is None:
+            app.dependency_overrides.pop(auth.current_owner_id, None)
+        else:
+            app.dependency_overrides[auth.current_owner_id] = previous_override
+
+    assert response.status_code == 200
+    created = response.json()
+    assert created["name"] == document.name
+    assert created["version_number"] == 1
+    saved = storage.get_code_project(created["id"], owner_id="import-owner")
+    assert saved is not None
+    assert {item["path"] for item in saved["files"]} == {item.path for item in document.files}
+    assert storage.get_code_project(created["id"], owner_id="different-owner") is None
+
+
+def test_project_archive_import_rejects_invalid_format_and_tampering(tmp_path, monkeypatch):
+    from app.project_export import build_project_archive
+
+    client = make_client(tmp_path, monkeypatch)
+    invalid = client.post(
+        "/api/projects/import",
+        files={"file": ("invalid.zip", b"not a zip", "application/zip")},
+    )
+    assert invalid.status_code == 422
+
+    project = {
+        "name": "Import fixture",
+        "summary": "Tamper test",
+        "stack": "Python CLI tool",
+        "files": [
+            {"path": "README.md", "content": "# Import fixture\\n"},
+            {"path": "main.py", "content": "print('verified')\\n"},
+        ],
+    }
+    archive = build_project_archive(project)
+    with zipfile.ZipFile(io.BytesIO(archive)) as original:
+        entries = {name: original.read(name) for name in original.namelist()}
+    entries["main.py"] = b"print('tampered')\\n"
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as changed:
+        for name, content in entries.items():
+            changed.writestr(name, content)
+
+    tampered = client.post(
+        "/api/projects/import",
+        files={"file": ("tampered.zip", output.getvalue(), "application/zip")},
+    )
+    assert tampered.status_code == 422
+    assert "digest" in tampered.json()["detail"].lower()
+
+
+def test_project_archive_import_rejects_wrong_extension_and_oversized_file(
+    tmp_path, monkeypatch
+):
+    from app import project_import
+
+    client = make_client(tmp_path, monkeypatch)
+    wrong_extension = client.post(
+        "/api/projects/import",
+        files={"file": ("project.tar", b"content", "application/octet-stream")},
+    )
+    assert wrong_extension.status_code == 400
+
+    monkeypatch.setattr(project_import, "MAX_ARCHIVE_BYTES", 32)
+    oversized = client.post(
+        "/api/projects/import",
+        files={"file": ("project.zip", b"x" * 64, "application/zip")},
+    )
+    assert oversized.status_code == 413
