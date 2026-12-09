@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import zipfile
 
 from fastapi.testclient import TestClient
@@ -429,3 +430,83 @@ def test_agent_proposal_api_fails_closed_without_postgres(tmp_path, monkeypatch)
     response = client.get("/api/agent-proposals")
     assert response.status_code == 503
     assert "PostgreSQL" in response.json()["detail"]
+
+
+def test_project_environment_lock_download_is_owner_scoped_and_deterministic(
+    tmp_path, monkeypatch
+):
+    from app import storage
+
+    client = make_client(tmp_path, monkeypatch)
+    record = {
+        "id": "project-environment",
+        "version_number": 4,
+        "name": "Portable Rust project",
+        "summary": "Owner-scoped environment lock fixture.",
+        "stack": "Rust",
+        "files": [
+            {
+                "path": "Cargo.toml",
+                "content": '[package]\\nname = "portable"\\nversion = "0.1.0"\\nedition = "2021"\\n',
+            },
+            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\\n"},
+            {
+                "path": "unfold.project.toml",
+                "content": (
+                    'format = "unfold.project"\\n'
+                    'format_version = 1\\n'
+                    '[project]\\n'
+                    'name = "Portable Rust project"\\n'
+                    'stack = "Rust"\\n'
+                    '[environment]\\n'
+                    'runner_profile = "rust"\\n'
+                    'target = "linux-x86_64"\\n'
+                    'dependency_policy = "registered-profile"\\n'
+                ),
+            },
+        ],
+    }
+    monkeypatch.setattr(storage, "get_code_project", lambda project_id, owner_id: record)
+
+    response = client.get("/api/projects/project-environment/environment-lock")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["content-disposition"] == 'attachment; filename="unfold.environment.lock.json"'
+    lock = json.loads(response.content)
+    assert lock["format"] == "unfold.environment-lock"
+    assert lock["toolchain"]["runner_profile"] == "rust"
+    assert lock["dependencies"]["network_access"] is False
+    assert response.headers["X-UNFOLD-Environment-Lock-File-SHA256"] == hashlib.sha256(
+        response.content
+    ).hexdigest()
+    assert len(response.headers["X-UNFOLD-Environment-Lock-SHA256"]) == 64
+
+
+def test_project_environment_lock_download_requires_valid_descriptor(
+    tmp_path, monkeypatch
+):
+    from app import storage
+
+    client = make_client(tmp_path, monkeypatch)
+    record = {
+        "id": "project-no-environment",
+        "version_number": 1,
+        "name": "Default project",
+        "summary": "No environment declaration.",
+        "stack": "Python",
+        "files": [{"path": "main.py", "content": "print('hello')\\n"}],
+    }
+    monkeypatch.setattr(storage, "get_code_project", lambda project_id, owner_id: record)
+
+    missing = client.get("/api/projects/project-no-environment/environment-lock")
+    assert missing.status_code == 409
+
+    invalid = dict(record)
+    invalid["files"] = [
+        *record["files"],
+        {"path": "unfold.project.toml", "content": "format = invalid"},
+    ]
+    monkeypatch.setattr(storage, "get_code_project", lambda project_id, owner_id: invalid)
+    rejected = client.get("/api/projects/project-no-environment/environment-lock")
+    assert rejected.status_code == 422
