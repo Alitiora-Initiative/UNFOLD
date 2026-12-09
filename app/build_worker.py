@@ -21,7 +21,7 @@ import msgpack
 import zlib
 from uuid import uuid4
 
-from app import build_jobs, capabilities, database
+from app import build_jobs, build_manifest, capabilities, database
 from app.project_schema import CodeProjectDocument
 from pydantic import ValidationError
 
@@ -83,6 +83,38 @@ def _build_evidence(
     }
     evidence.update(details)
     return evidence
+
+
+def _resolve_job_runner(job: dict) -> tuple[str, str, dict | None, str]:
+    """Resolve only the runner identity frozen in the queued manifest.
+
+    Legacy rows predating queue-time manifests retain a compatibility path,
+    explicitly labelled as unmanifested. New rows fail closed on any digest,
+    source, profile, image-reference or worker-configuration mismatch.
+    """
+    manifest = build_manifest.validate_build_manifest(job)
+    if manifest is None:
+        try:
+            snapshot = json.loads(job["source_json"])
+            source_paths = [
+                item.get("path", "")
+                for item in snapshot.get("files", [])
+                if isinstance(item, dict) and isinstance(item.get("path"), str)
+            ]
+            profile = capabilities.detect_runner_profile(source_paths)
+            image_reference = capabilities.runner_image(profile)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Legacy build job has no valid source or registered runner profile.") from exc
+        return profile, image_reference, None, "legacy_unmanifested"
+
+    profile = manifest["runner"]["profile"]
+    image_reference = manifest["runner"]["image_reference"]
+    configured_reference = capabilities.runner_image(profile)
+    if configured_reference != image_reference:
+        raise ValueError(
+            "Worker runner image configuration differs from the queue-time build manifest."
+        )
+    return profile, image_reference, manifest, "verified"
 
 
 def _kill_container(name: str) -> None:
@@ -239,21 +271,13 @@ def run_core_daemon_isolated(
     started = time.monotonic()
     request_id = f"build-{str(job['id'])}-{uuid4().hex}"
     try:
-        snapshot = json.loads(job["source_json"])
-        source_paths = [
-            item.get("path", "")
-            for item in snapshot.get("files", [])
-            if isinstance(item, dict) and isinstance(item.get("path"), str)
-        ]
-        profile = capabilities.detect_runner_profile(source_paths)
-        if profile not in capabilities.RUNNER_PROFILES:
-            raise ValueError("runner profile is not registered")
+        profile, image_reference, manifest, manifest_status = _resolve_job_runner(job)
         socket_path = _core_socket_path()
     except (KeyError, TypeError, ValueError) as exc:
         return {
             "status": "failed", "exit_code": None, "duration_ms": 0,
-            "logs": "The saved snapshot, registered runner profile or core IPC configuration is invalid.",
-            "error_code": "core_profile_invalid",
+            "logs": "The queue-time build manifest, source snapshot, trusted runner configuration or core IPC configuration is invalid: " + str(exc),
+            "error_code": "build_manifest_invalid",
         }
 
     timeout_defaults = {"default": 90, "native": 90, "go": 90, "dotnet": 180, "rust": 180, "typescript": 180, "solidity": 180}
@@ -294,6 +318,10 @@ def run_core_daemon_isolated(
             "output_bytes": MAX_CONTAINER_OUTPUT_BYTES,
         },
         sandbox_backend="linux-native-rootfs-cgroup-seccomp",
+        build_manifest_sha256=job.get("build_manifest_sha256"),
+        build_manifest_status=manifest_status,
+        runner_image_reference=image_reference,
+        runner_image_reference_source="queue_time_manifest" if manifest_status == "verified" else "legacy_worker_configuration",
     )
 
     if sys.platform != "linux":
@@ -504,19 +532,12 @@ def run_isolated(
             "error_code": "docker_cli_missing",
         }
     try:
-        snapshot = json.loads(job["source_json"])
-        source_paths = [
-            item.get("path", "")
-            for item in snapshot.get("files", [])
-            if isinstance(item, dict) and isinstance(item.get("path"), str)
-        ]
-        profile = capabilities.detect_runner_profile(source_paths)
-        image = capabilities.runner_image(profile)
-    except (KeyError, TypeError, ValueError):
+        profile, image, manifest, manifest_status = _resolve_job_runner(job)
+    except (KeyError, TypeError, ValueError) as exc:
         return {
             "status": "failed", "exit_code": None, "duration_ms": 0,
-            "logs": "The saved source snapshot or trusted runner profile could not be resolved.",
-            "error_code": "runner_profile_invalid",
+            "logs": "The queue-time build manifest, source snapshot or trusted runner configuration is invalid: " + str(exc),
+            "error_code": "build_manifest_invalid",
         }
 
     image_id = _docker_image_id(docker_bin, image)
@@ -527,6 +548,9 @@ def run_isolated(
         runner_image=image,
         runner_image_id=image_id,
         network_access=False,
+        build_manifest_sha256=job.get("build_manifest_sha256"),
+        build_manifest_status=manifest_status,
+        runner_image_reference_source="queue_time_manifest" if manifest_status == "verified" else "legacy_worker_configuration",
     )
     if image_id is None:
         return {
