@@ -233,7 +233,7 @@ def test_refinement_drops_a_stale_committed_environment_lock(monkeypatch):
         ("go", ["main.go"], "root go.mod"),
         ("dotnet", ["Program.cs"], ".csproj"),
         ("typescript", ["src/app.ts", "src/app.tsx"], "plain .ts files only"),
-        ("solidity", ["src/Token.sol"], "foundry.toml"),
+        ("solidity", ["foundry.toml", "src/Token.sol"], "Foundry test contract"),
         ("native", ["main.c", "helper.c"], "Multi-file"),
     ],
 )
