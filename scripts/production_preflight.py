@@ -118,7 +118,7 @@ def _validate_core_rootfs(profile: str, rootfs: Path) -> None:
 
     tty = rootfs / "dev" / "tty"
     try:
-        tty_info = tty.stat()
+        tty_info = tty.lstat()
     except OSError as exc:
         raise RuntimeError(f"Runner rootfs for {profile!r} is missing /dev/tty.") from exc
     if not stat.S_ISCHR(tty_info.st_mode) or (os.major(tty_info.st_rdev), os.minor(tty_info.st_rdev)) != (5, 0):
