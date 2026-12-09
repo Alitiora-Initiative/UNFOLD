@@ -130,3 +130,51 @@ def test_core_daemon_worker_backend_does_not_require_docker(monkeypatch):
     assert checks == ["native"]
     assert instance.results[0][0] == "PASS"
     assert instance.results[0][1] == "Native Build & Verify worker"
+
+
+
+def test_rootfs_executable_absolute_symlink_resolves_inside_chroot(tmp_path):
+    import os
+    from scripts.production_preflight import _resolve_rootfs_executable
+
+    rootfs = tmp_path / "rootfs"
+    interpreter = rootfs / "usr" / "bin" / "python3.12"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.write_text("#!/bin/sh\\nexit 0\\n")
+    interpreter.chmod(0o755)
+    link = rootfs / "usr" / "local" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to("/usr/bin/python3.12")
+
+    resolved = _resolve_rootfs_executable(rootfs, "/usr/local/bin/python")
+
+    assert resolved == interpreter
+    assert os.path.commonpath((str(rootfs.resolve()), str(resolved))) == str(rootfs.resolve())
+
+
+def test_rootfs_executable_rejects_symlink_escape(tmp_path):
+    import pytest
+    from scripts.production_preflight import _resolve_rootfs_executable
+
+    rootfs = tmp_path / "rootfs"
+    link = rootfs / "usr" / "local" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to("../../../../outside/python")
+
+    with pytest.raises(RuntimeError, match="outside its rootfs"):
+        _resolve_rootfs_executable(rootfs, "/usr/local/bin/python")
+
+
+def test_rootfs_executable_rejects_symlink_loop(tmp_path):
+    import pytest
+    from scripts.production_preflight import _resolve_rootfs_executable
+
+    rootfs = tmp_path / "rootfs"
+    first = rootfs / "usr" / "bin" / "python"
+    second = rootfs / "usr" / "bin" / "python3"
+    first.parent.mkdir(parents=True)
+    first.symlink_to("python3")
+    second.symlink_to("python")
+
+    with pytest.raises(RuntimeError, match="symlink loop"):
+        _resolve_rootfs_executable(rootfs, "/usr/bin/python")
