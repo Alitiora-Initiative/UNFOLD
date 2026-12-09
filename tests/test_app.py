@@ -319,14 +319,47 @@ def test_build_result_download_rejects_missing_or_active_jobs(tmp_path, monkeypa
 
 
 def test_build_result_download_returns_owner_scoped_deterministic_bundle(tmp_path, monkeypatch):
-    from app import build_bundle, build_jobs, database
+    import hashlib
+    import json
+    from app import build_jobs, database
 
     client = make_client(tmp_path, monkeypatch)
     monkeypatch.setattr(database, "is_postgres_configured", lambda: True)
+    source = json.dumps(
+        {
+            "name": "Tiny Calculator",
+            "summary": "Build bundle route fixture.",
+            "stack": "Python",
+            "files": [
+                {"path": "app.py", "content": "print('verified')\\n"},
+                {"path": "README.md", "content": "# Tiny Calculator\\n"},
+            ],
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     record = {
         "id": "build-1234567890",
+        "project_id": "project-bundle",
+        "project_version": 2,
         "project_name": "Tiny Calculator",
+        "stack": "Python",
         "status": "succeeded",
+        "source_json": source,
+        "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "build_manifest": {},
+        "build_manifest_sha256": None,
+        "runner_profile": None,
+        "runner_image_reference": None,
+        "build_evidence": {"schema_version": 1, "build_manifest_status": "legacy_unmanifested"},
+        "queued_at": "2026-12-09T00:00:00+00:00",
+        "started_at": "2026-12-09T00:00:01+00:00",
+        "finished_at": "2026-12-09T00:00:02+00:00",
+        "attempts": 1,
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "error_code": None,
+        "logs": "PASS: source checks\\n",
     }
     calls = {}
 
@@ -335,21 +368,28 @@ def test_build_result_download_returns_owner_scoped_deterministic_bundle(tmp_pat
         calls["owner_id"] = owner_id
         return record
 
-    def build_record(job):
-        assert job is record
-        return b"PK\\x03\\x04deterministic-result-fixture"
-
     monkeypatch.setattr(build_jobs, "get_job_bundle_record", get_record)
-    monkeypatch.setattr(build_bundle, "build_build_result_bundle", build_record)
 
     response = client.get("/api/build-jobs/build-1234567890/download")
 
     assert response.status_code == 200
-    assert response.content == b"PK\\x03\\x04deterministic-result-fixture"
     assert response.headers["content-type"] == "application/zip"
     assert 'filename="tiny-calculator-build-1234567890-build.zip"' in response.headers["content-disposition"]
     assert calls["job_id"] == "build-1234567890"
     assert isinstance(calls["owner_id"], str) and calls["owner_id"]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = set(archive.namelist())
+        assert {"source/app.py", "source/README.md"} <= names
+        assert {
+            "UNFOLD_BUILD_RESULT.json",
+            "build-manifest.json",
+            "build-evidence.json",
+            "build.log",
+            "SHA256SUMS.txt",
+        } <= names
+        result = json.loads(archive.read("UNFOLD_BUILD_RESULT.json"))
+        assert result["source"]["snapshot_sha256"] == record["source_sha256"]
+        assert result["build_manifest"]["status"] == "legacy_unmanifested"
 
 
 def test_public_capabilities_and_extension_catalogue_are_safe(tmp_path, monkeypatch):
