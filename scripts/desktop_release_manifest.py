@@ -30,7 +30,9 @@ def sha256_file(path: Path) -> str:
 def _git_commit() -> str:
     configured = os.getenv("GITHUB_SHA", "").strip()
     if configured:
-        return configured
+        if len(configured) != 40 or any(ch not in "0123456789abcdef" for ch in configured.lower()):
+            raise RuntimeError("GITHUB_SHA is not a valid 40-character commit SHA.")
+        return configured.lower()
     try:
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -73,6 +75,11 @@ def build_release_metadata(directory: Path) -> tuple[bytes, bytes]:
 
     manifest_path = output / MANIFEST_NAME
     checksums_path = output / CHECKSUMS_NAME
+    for metadata_path in (manifest_path, checksums_path):
+        if metadata_path.is_symlink():
+            raise ValueError(f"Release metadata path must not be a symlink: {metadata_path.name}")
+        if metadata_path.exists() and not metadata_path.is_file():
+            raise ValueError(f"Release metadata path must be a regular file: {metadata_path.name}")
     artifacts: list[dict[str, Any]] = []
     checksummed: list[tuple[str, str]] = []
 
@@ -84,6 +91,8 @@ def build_release_metadata(directory: Path) -> tuple[bytes, bytes]:
         if not path.is_file():
             continue
         relative = path.relative_to(output).as_posix()
+        if any(character in relative for character in ("\\n", "\\r", "\\0")):
+            raise ValueError(f"Release artifact path contains a control character: {relative!r}")
         size_bytes = path.stat().st_size
         digest = sha256_file(path)
         artifacts.append({"path": relative, "size_bytes": size_bytes, "sha256": digest})
