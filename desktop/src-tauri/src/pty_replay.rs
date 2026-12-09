@@ -87,6 +87,7 @@ mod tests {
         buffer.push(2, b"second".to_vec());
         let snapshot = buffer.snapshot_after(1);
         assert!(!snapshot.missed_output);
+        assert!(!snapshot.cursor_ahead);
         assert_eq!(snapshot.latest_sequence, 2);
         assert_eq!(
             snapshot.chunks,
@@ -106,6 +107,7 @@ mod tests {
         assert!(buffer.retained_bytes() <= MAX_REPLAY_BYTES);
         let snapshot = buffer.snapshot_after(1);
         assert!(snapshot.missed_output);
+        assert!(!snapshot.cursor_ahead);
         assert!(snapshot.oldest_sequence > 1);
         assert_eq!(snapshot.latest_sequence, 160);
         assert_eq!(
@@ -133,6 +135,7 @@ mod tests {
         let snapshot = buffer.snapshot_after(99);
 
         assert!(snapshot.missed_output);
+        assert!(snapshot.cursor_ahead);
         assert_eq!(snapshot.oldest_sequence, 1);
         assert_eq!(snapshot.latest_sequence, 2);
         assert!(snapshot.chunks.is_empty());
@@ -144,6 +147,7 @@ mod tests {
         let snapshot = buffer.snapshot_after(1);
 
         assert!(snapshot.missed_output);
+        assert!(snapshot.cursor_ahead);
         assert_eq!(snapshot.oldest_sequence, 1);
         assert_eq!(snapshot.latest_sequence, 0);
         assert!(snapshot.chunks.is_empty());
