@@ -1088,20 +1088,9 @@ fn run_macos(
     profile_file.sync_all()?;
     drop(profile_file);
 
-    let memory_limit_kib = (request.limits.memory_bytes / 1024).max(1);
     let mut command = Command::new("/usr/bin/sandbox-exec");
     command.arg("-f").arg(&profile_path)
-        // RLIMIT_DATA must be installed after exec: Darwin rejects a lower
-        // data-segment limit when the forked daemon's inherited data usage is
-        // already above the requested cap. The small, trusted shell wrapper
-        // starts with a fresh image, applies the limit, then execs user code.
-        .arg("/bin/sh")
-        .arg("-c")
-        .arg("ulimit -d \"$1\" || exit $?; shift; exec \"$@\"")
-        .arg("unfold-resource-limit-wrapper")
-        .arg(memory_limit_kib.to_string())
-        .arg(&request.executable)
-        .args(&request.arguments)
+        .arg(&request.executable).args(&request.arguments)
         .current_dir(&workspace);
     apply_environment(&mut command, &request, &temp);
     match output_mode {
@@ -1173,9 +1162,13 @@ fn set_posix_limit(name: &'static str, resource: libc::c_int, requested: u64) ->
 
 #[cfg(target_os = "macos")]
 fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
-    // RLIMIT_RSS aliases RLIMIT_AS in current Darwin headers, so setting both
-    // is redundant. RLIMIT_NPROC is per-real-UID rather than per job; changing
-    // it here would affect unrelated processes owned by the same user.
+    // RLIMIT_DATA cannot currently be used as a reliable per-process ceiling
+    // in this launch path: Darwin rejects lowering it when the process's
+    // existing data usage already exceeds the requested cap (EINVAL).
+    // RLIMIT_RSS aliases RLIMIT_AS in Darwin headers; it is not an enforced
+    // memory ceiling. RLIMIT_NPROC is per-real-UID and would affect unrelated
+    // processes. Keep the limits that Darwin accepts and do not claim a
+    // memory or per-job process-count quota on this platform.
     // Preserve inherited hard limits and lower only the child soft limits.
     let entries = [
         ("RLIMIT_CPU", libc::RLIMIT_CPU, limits.cpu_seconds),
@@ -2217,20 +2210,10 @@ mod tests {
             assert!(status.success(), "{name} child exited with {status}");
         }
 
-        // Install RLIMIT_DATA only after a fresh shell image has replaced the
-        // forked test process. Darwin rejects lowering it against the large
-        // inherited address/data usage of the Rust test runner itself.
-        let memory_limit_kib = (limits.memory_bytes / 1024).max(1).to_string();
-        let status = Command::new("/bin/sh")
-            .args([
-                "-c",
-                "ulimit -d \"$1\" && test \"$(ulimit -d)\" -le \"$1\"",
-                "unfold-resource-limit-test",
-                &memory_limit_kib,
-            ])
-            .status()
-            .expect("fresh shell should start for RLIMIT_DATA probe");
-        assert!(status.success(), "fresh shell could not apply the requested RLIMIT_DATA");
+        // RLIMIT_DATA is intentionally not applied in this path. Darwin
+        // rejects requests below the current data-segment usage (EINVAL), and
+        // the forked daemon/shell launch image already exceeds our job quota.
+        // Do not silently treat the requested memory value as enforced.
     }
 
     #[test]
