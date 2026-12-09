@@ -231,7 +231,7 @@ On the isolated worker VM, run:
 
     python -m scripts.production_preflight --role worker
 
-The preflight verifies production Auth settings, PostgreSQL connectivity, the migration ledger, RLS, configured Redis connectivity and the configured runner images. It does not run a customer build or perform a security certification. The worker has Docker-daemon privileges and must never share the public API host. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued jobs do not pass until a real worker completes them.
+The preflight verifies production Auth settings, PostgreSQL connectivity, every checked-in migration, RLS, configured Redis connectivity and the selected worker backend. Docker mode checks that all seven trusted local runner references resolve to immutable image IDs without pulling. Native core-daemon mode checks Linux, the live daemon IPC ping, all seven provisioned rootfs profiles and delegated cgroup-v2 controllers without requiring Docker. It does not run a customer build or perform a security certification. Both worker modes must run on a dedicated execution host separate from the public API. The Docker worker has Docker-daemon privileges; the native worker requires a delegated cgroup hierarchy and trusted rootfs images. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued jobs do not pass until a real worker completes them.
 
 ## Request limits
 
