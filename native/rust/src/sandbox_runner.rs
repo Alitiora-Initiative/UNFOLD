@@ -1099,11 +1099,21 @@ fn run_macos(
     }
     let posix_limits = request.limits.clone();
     let attach_terminal = matches!(&output_mode, &OutputMode::Inherit);
+    // Captured build/test commands need a private process group for bounded
+    // descendant cleanup, but do not need a controlling terminal. On Darwin,
+    // use CommandExt's spawn attribute for this non-interactive case instead
+    // of calling setsid from pre_exec. Interactive PTY children still become
+    // session leaders before claiming the inherited terminal.
+    if !attach_terminal {
+        command.process_group(0);
+    }
     unsafe {
         command.pre_exec(move || {
-            create_process_session()?;
-            if attach_terminal && libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
-                return Err(io::Error::last_os_error());
+            if attach_terminal {
+                create_process_session()?;
+                if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
             }
             set_posix_limits(&posix_limits)
         });
@@ -1486,7 +1496,9 @@ unsafe fn update_appcontainer_workspace_acl(
         pMultipleTrustee: ptr::null_mut(),
         MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
         TrusteeForm: TRUSTEE_IS_SID,
-        TrusteeType: windows_sys::Win32::Security::Authorization::TRUSTEE_IS_WELL_KNOWN_GROUP,
+        // AppContainer package SIDs are supplied as SID trustees; the Windows
+        // AppContainer launch guidance uses TRUSTEE_IS_USER for this form.
+        TrusteeType: windows_sys::Win32::Security::Authorization::TRUSTEE_IS_USER,
         ptstrName: app_sid as *mut u16,
     };
     let entry = EXPLICIT_ACCESS_W {
