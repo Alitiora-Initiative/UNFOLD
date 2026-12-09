@@ -23,6 +23,7 @@ pub struct PtyReplayBuffer {
     chunks: VecDeque<ReplayChunk>,
     bytes: usize,
     latest_sequence: u64,
+    dropped_output_through: u64,
 }
 
 impl PtyReplayBuffer {
@@ -38,6 +39,12 @@ impl PtyReplayBuffer {
             return;
         }
         if bytes.len() > MAX_REPLAY_BYTES {
+            if let Some(latest_chunk) = self.chunks.back() {
+                self.dropped_output_through = self
+                    .dropped_output_through
+                    .max(latest_chunk.sequence);
+            }
+            self.dropped_output_through = self.dropped_output_through.max(sequence);
             self.chunks.clear();
             self.bytes = 0;
             return;
@@ -45,6 +52,8 @@ impl PtyReplayBuffer {
         while self.bytes + bytes.len() > MAX_REPLAY_BYTES {
             if let Some(oldest) = self.chunks.pop_front() {
                 self.bytes = self.bytes.saturating_sub(oldest.bytes.len());
+                self.dropped_output_through =
+                    self.dropped_output_through.max(oldest.sequence);
             } else {
                 break;
             }
@@ -60,8 +69,10 @@ impl PtyReplayBuffer {
             .map(|chunk| chunk.sequence)
             .unwrap_or_else(|| self.latest_sequence.saturating_add(1));
         let cursor_ahead = after_sequence > self.latest_sequence;
-        let missed_output = after_sequence < oldest_sequence.saturating_sub(1)
-            || cursor_ahead;
+        // Only a non-empty output chunk evicted from the bounded ring means
+        // terminal bytes were lost. Empty frames advance the sequence cursor
+        // but must not create a false replay-gap warning.
+        let missed_output = after_sequence < self.dropped_output_through || cursor_ahead;
         let chunks = self
             .chunks
             .iter()
@@ -158,5 +169,37 @@ mod tests {
         assert_eq!(snapshot.oldest_sequence, 1);
         assert_eq!(snapshot.latest_sequence, 0);
         assert!(snapshot.chunks.is_empty());
+    }
+
+    #[test]
+    fn empty_output_frames_do_not_report_lost_terminal_bytes() {
+        let mut buffer = PtyReplayBuffer::default();
+        buffer.push(1, Vec::new());
+        buffer.push(2, Vec::new());
+
+        let snapshot = buffer.snapshot_after(0);
+
+        assert!(!snapshot.missed_output);
+        assert!(!snapshot.cursor_ahead);
+        assert_eq!(snapshot.latest_sequence, 2);
+        assert!(snapshot.chunks.is_empty());
+    }
+
+    #[test]
+    fn oversized_or_evicted_nonempty_chunks_do_report_lost_output() {
+        let mut buffer = PtyReplayBuffer::default();
+        buffer.push(1, vec![b'x'; MAX_REPLAY_BYTES + 1]);
+        let oversized = buffer.snapshot_after(0);
+        assert!(oversized.missed_output);
+        assert_eq!(oversized.latest_sequence, 1);
+
+        let mut buffer = PtyReplayBuffer::default();
+        for sequence in 1..=160 {
+            buffer.push(sequence, vec![b'x'; 16 * 1024]);
+        }
+        let oldest = buffer.snapshot_after(0);
+        assert!(oldest.missed_output);
+        assert_eq!(oldest.oldest_sequence, 33);
+        assert_eq!(oldest.latest_sequence, 160);
     }
 }
