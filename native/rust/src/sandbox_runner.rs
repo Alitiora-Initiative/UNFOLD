@@ -1127,16 +1127,18 @@ fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
 #[cfg(any(target_os = "macos"))]
 fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
     let entries = [
-        (libc::RLIMIT_CPU, limits.cpu_seconds),
-        (libc::RLIMIT_AS, limits.memory_bytes),
-        (libc::RLIMIT_FSIZE, limits.memory_bytes.saturating_mul(2)),
-        (libc::RLIMIT_NOFILE, limits.max_open_files),
-        (libc::RLIMIT_NPROC, limits.max_processes as u64),
+        ("RLIMIT_CPU", libc::RLIMIT_CPU, limits.cpu_seconds),
+        ("RLIMIT_DATA", libc::RLIMIT_DATA, limits.memory_bytes),
+        ("RLIMIT_RSS", libc::RLIMIT_RSS, limits.memory_bytes),
+        ("RLIMIT_FSIZE", libc::RLIMIT_FSIZE, limits.memory_bytes.saturating_mul(2)),
+        ("RLIMIT_NOFILE", libc::RLIMIT_NOFILE, limits.max_open_files),
+        ("RLIMIT_NPROC", libc::RLIMIT_NPROC, limits.max_processes as u64),
     ];
-    for (resource, value) in entries {
+    for (name, resource, value) in entries {
         let limit = libc::rlimit { rlim_cur: value as libc::rlim_t, rlim_max: value as libc::rlim_t };
         if unsafe { libc::setrlimit(resource, &limit) } != 0 {
-            return Err(io::Error::last_os_error());
+            let error = io::Error::last_os_error();
+            return Err(io::Error::new(error.kind(), format!("set {name} to {value} bytes/count: {error}")));
         }
     }
     Ok(())
@@ -1337,7 +1339,27 @@ fn run_windows(
     }
     let execution = match grant_error {
         Some(error) => Err(error),
-        None => unsafe { windows_create_process(&request, &workspace, app_sid, started, output_mode, &cancellation) },
+        None => match unsafe { apply_appcontainer_low_integrity(&workspace) } {
+            Err(error) => Err(error),
+            Ok(mut integrity_guard) => {
+                let execution = unsafe {
+                    windows_create_process(&request, &workspace, app_sid, started, output_mode, &cancellation)
+                };
+                let restore = integrity_guard.restore();
+                match (execution, restore) {
+                    (Err(execution_error), Ok(())) => Err(execution_error),
+                    (Ok(result), Err(restore_error)) => Err(io::Error::new(
+                        restore_error.kind(),
+                        format!("sandbox finished but workspace integrity-label restoration failed: {restore_error}"),
+                    )),
+                    (Err(execution_error), Err(restore_error)) => Err(io::Error::new(
+                        execution_error.kind(),
+                        format!("sandbox execution failed: {execution_error}; workspace integrity-label restoration also failed: {restore_error}"),
+                    )),
+                    (Ok(result), Ok(())) => Ok(result),
+                }
+            }
+        },
     };
     let mut revoke_error = None;
     for path in granted_paths.iter().rev() {
@@ -1461,6 +1483,136 @@ unsafe fn update_appcontainer_workspace_acl(
         return Err(io::Error::from_raw_os_error(set_status as i32));
     }
     Ok(())
+}
+
+#[cfg(windows)]
+struct AppContainerIntegrityGuard {
+    path: Vec<u16>,
+    original_descriptor: *mut std::ffi::c_void,
+    original_sacl: *mut windows_sys::Win32::Security::ACL,
+}
+
+#[cfg(windows)]
+impl AppContainerIntegrityGuard {
+    fn restore(&mut self) -> io::Result<()> {
+        use windows_sys::Win32::{
+            Foundation::{HLOCAL, LocalFree},
+            Security::Authorization::SetNamedSecurityInfoW,
+            Security::LABEL_SECURITY_INFORMATION,
+        };
+        if self.original_descriptor.is_null() {
+            return Ok(());
+        }
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                self.path.as_mut_ptr(),
+                1,
+                LABEL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                self.original_sacl,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        unsafe { LocalFree(self.original_descriptor as HLOCAL); }
+        self.original_descriptor = std::ptr::null_mut();
+        self.original_sacl = std::ptr::null_mut();
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for AppContainerIntegrityGuard {
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
+}
+
+#[cfg(windows)]
+unsafe fn apply_appcontainer_low_integrity(path: &Path) -> io::Result<AppContainerIntegrityGuard> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::{HLOCAL, LocalFree},
+        Security::{
+            GetSecurityDescriptorSacl, LABEL_SECURITY_INFORMATION,
+            PSECURITY_DESCRIPTOR,
+        },
+        Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            GetNamedSecurityInfoW, SetNamedSecurityInfoW,
+        },
+    };
+
+    let mut path_w = wide(path.as_os_str());
+    let mut original_sacl = ptr::null_mut();
+    let mut original_descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    let status = GetNamedSecurityInfoW(
+        path_w.as_mut_ptr(),
+        1,
+        LABEL_SECURITY_INFORMATION,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        ptr::null_mut(),
+        &mut original_sacl,
+        &mut original_descriptor,
+    );
+    if status != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("read prior workspace mandatory-integrity label: {}", io::Error::from_raw_os_error(status as i32)),
+        ));
+    }
+
+    let sddl = wide(std::ffi::OsStr::new("S:(ML;OICI;NW;;;LW)"));
+    let mut low_descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.as_ptr(),
+        1,
+        &mut low_descriptor,
+        ptr::null_mut(),
+    ) == 0 {
+        if !original_descriptor.is_null() { LocalFree(original_descriptor as HLOCAL); }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("construct Low-integrity workspace label: {}", io::Error::last_os_error()),
+        ));
+    }
+
+    let mut label_present = 0;
+    let mut low_sacl = ptr::null_mut();
+    let mut label_defaulted = 0;
+    if GetSecurityDescriptorSacl(low_descriptor, &mut label_present, &mut low_sacl, &mut label_defaulted) == 0 || label_present == 0 {
+        LocalFree(low_descriptor as HLOCAL);
+        if !original_descriptor.is_null() { LocalFree(original_descriptor as HLOCAL); }
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "constructed Low-integrity security descriptor has no SACL"));
+    }
+
+    let set_status = SetNamedSecurityInfoW(
+        path_w.as_mut_ptr(),
+        1,
+        LABEL_SECURITY_INFORMATION,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        ptr::null_mut(),
+        low_sacl,
+    );
+    LocalFree(low_descriptor as HLOCAL);
+    if set_status != 0 {
+        if !original_descriptor.is_null() { LocalFree(original_descriptor as HLOCAL); }
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("apply temporary Low-integrity workspace label: {}", io::Error::from_raw_os_error(set_status as i32)),
+        ));
+    }
+
+    Ok(AppContainerIntegrityGuard {
+        path: path_w,
+        original_descriptor,
+        original_sacl,
+    })
 }
 
 #[cfg(windows)]

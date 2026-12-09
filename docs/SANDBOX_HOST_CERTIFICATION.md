@@ -12,7 +12,7 @@ The `UNFOLD native Batch 1` workflow now exercises:
 
 - Ubuntu 24.04: provisions the default offline runner rootfs, configures a delegated cgroup-v2 subtree, starts the daemon, executes a write/read command inside the Linux namespace/seccomp/cgroup path and confirms the output and workspace artifact; it then opens an interactive PTY, claims the controlling terminal, checks terminal descriptors and exchanges a line of input/output.
 - macOS 15: starts the daemon and runs the harmless sandbox probe and interactive PTY handshake through the Seatbelt and POSIX resource-limit path.
-- Windows Server 2022: starts the daemon and runs the sandbox probe and ConPTY input/output handshake through the restricted-token/AppContainer and Job Object path.
+- Windows Server 2022: starts the daemon and runs the sandbox probe and ConPTY input/output handshake through the restricted-token/AppContainer and Job Object path. The per-run workspace receives an inheritable Low-integrity mandatory label while the child is alive; the original SACL is restored before the package SID DACL grants are revoked.
 
 The jobs use GitHub-hosted OS virtual machines, not the contributor's personal desktop. Their results are real-host smoke evidence for those runner images and that commit; they do not certify every supported host configuration.
 

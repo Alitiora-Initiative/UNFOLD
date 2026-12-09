@@ -59,7 +59,7 @@ struct PtyOpenRequest {
     limits: ResourceLimits,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct PtyInputRequest {
     bytes: Vec<u8>,
 }
