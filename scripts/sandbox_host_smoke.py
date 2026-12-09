@@ -24,8 +24,27 @@ def windows_normalize_path(path: str) -> str:
 
 
 def windows_probe_command_text(marker: str) -> str:
-    """Build a cmd.exe probe that writes relative to its assigned CWD."""
-    return f'cd & <nul set /p "={marker}" > sandbox-host-proof.txt & type sandbox-host-proof.txt'
+    """Probe AppContainer identity, environment and ACLs before a workspace write.
+
+    The diagnostics are emitted by the sandboxed child itself. They make a
+    denied relative file creation distinguishable from a bad working
+    directory, missing package SID, or integrity-label mismatch in CI logs.
+    """
+    return (
+        "cd"
+        " & echo __UNFOLD_CHILD_IDENTITY__"
+        " & whoami /all"
+        " & echo __UNFOLD_CHILD_ENVIRONMENT__"
+        " & echo LOCALAPPDATA=%LOCALAPPDATA%"
+        " & echo TEMP=%TEMP%"
+        " & echo USERPROFILE=%USERPROFILE%"
+        " & echo __UNFOLD_WORKSPACE_ACL__"
+        " & icacls ."
+        " & echo __UNFOLD_PARENT_ACL__"
+        " & icacls .."
+        f' & <nul set /p "={marker}" > sandbox-host-proof.txt'
+        " & type sandbox-host-proof.txt"
+    )
 
 def windows_appcontainer_workspace_path_matches(path: str, workspace_name: str) -> bool:
     """Require the staged AppContainer CWD to live under its profile-owned AC folder."""
