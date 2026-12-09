@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import agent_gateway, agent_proposals, auth, build_jobs, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
+from app import agent_gateway, agent_proposals, auth, build_bundle, build_jobs, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
 from app.bootstrap.fault_traps import install_global_fault_handlers
 from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownStage
 from app.bootstrap.preflight import run_startup_preflight
@@ -489,6 +489,37 @@ async def get_build_job(
     if record is None:
         raise HTTPException(status_code=404, detail="Build job not found.")
     return record
+
+
+@app.get("/api/build-jobs/{job_id}/download")
+async def download_build_result_bundle(
+    job_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> StreamingResponse:
+    if not database.is_postgres_configured():
+        raise HTTPException(status_code=503, detail="Build result downloads require PostgreSQL.")
+    record = await asyncio.to_thread(build_jobs.get_job_bundle_record, job_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Build job not found.")
+    if record["status"] in {"queued", "running"}:
+        raise HTTPException(
+            status_code=409,
+            detail="The build result bundle is available only after the job finishes.",
+        )
+    try:
+        archive = await asyncio.to_thread(build_bundle.build_build_result_bundle, record)
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="The saved build record failed export validation; no result bundle was created.",
+        ) from exc
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(record["project_name"])).strip("-").lower() or "unfold-build"
+    safe_job_id = re.sub(r"[^a-zA-Z0-9_-]+", "", str(record["id"]))[:12] or "result"
+    return StreamingResponse(
+        iter([archive]),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}-{safe_job_id}-build.zip"'},
+    )
 
 
 @app.post("/api/build-jobs/{job_id}/cancel")
