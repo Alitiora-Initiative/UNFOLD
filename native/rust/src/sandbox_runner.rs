@@ -1677,6 +1677,59 @@ unsafe fn apply_appcontainer_low_integrity(path: &Path) -> io::Result<AppContain
 }
 
 #[cfg(windows)]
+unsafe fn enable_appcontainer_traverse_privilege(token: windows_sys::Win32::Foundation::HANDLE) -> io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, ERROR_NOT_ALL_ASSIGNED},
+        Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES,
+            TOKEN_PRIVILEGES, SE_PRIVILEGE_ENABLED,
+        },
+    };
+
+    // DISABLE_MAX_PRIVILEGE also disables SeChangeNotifyPrivilege (bypass
+    // traverse checking). Without it, relative file access must pass a package
+    // SID ACE on every ancestor directory, including protected OS directories.
+    // Restore only this narrowly scoped traversal privilege; the AppContainer
+    // package SID, Low IL and absent capabilities still enforce the boundary.
+    let privilege_name = wide("SeChangeNotifyPrivilege");
+    let mut luid = std::mem::zeroed();
+    if LookupPrivilegeValueW(std::ptr::null(), privilege_name.as_ptr(), &mut luid) == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("resolve SeChangeNotifyPrivilege: {}", io::Error::last_os_error()),
+        ));
+    }
+    let privileges = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        Privileges: [LUID_AND_ATTRIBUTES {
+            Luid: luid,
+            Attributes: SE_PRIVILEGE_ENABLED,
+        }],
+    };
+    if AdjustTokenPrivileges(
+        token,
+        0,
+        &privileges,
+        std::mem::size_of::<TOKEN_PRIVILEGES>() as u32,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    ) == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("enable SeChangeNotifyPrivilege in restricted AppContainer token: {}", io::Error::last_os_error()),
+        ));
+    }
+    let status = GetLastError();
+    if status == ERROR_NOT_ALL_ASSIGNED {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "restricted AppContainer token does not contain SeChangeNotifyPrivilege",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 unsafe fn windows_create_process(
     request: &SandboxExecRequest,
     workspace: &Path,
@@ -1731,6 +1784,10 @@ unsafe fn windows_create_process(
     CloseHandle(token);
     if token_result == 0 {
         return Err(io::Error::last_os_error());
+    }
+    if let Err(error) = enable_appcontainer_traverse_privilege(restricted_token) {
+        CloseHandle(restricted_token);
+        return Err(error);
     }
 
     let mut capabilities = SECURITY_CAPABILITIES {
