@@ -14,7 +14,7 @@ The `UNFOLD native Batch 1` workflow now exercises:
 - macOS 15: starts the daemon and runs the harmless sandbox probe and interactive PTY handshake through the Seatbelt and POSIX resource-limit path.
 - Windows Server 2022: starts the daemon and runs the sandbox probe and ConPTY input/output handshake through the AppContainer package-SID launch and Job Object path. The process is created with `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`; the launcher resolves the AppContainer LocalAppData folder, stages the workspace beneath the profile-owned `AC` directory and copies the resulting ordinary files back after the child exits. Reparse points/special files are refused and transfer is bounded to 50,000 files/1 GiB. A temporary Low-integrity mandatory label is applied to the staged workspace and restored before cleanup. The launcher does not grant additional ACEs on the contributor's shared TEMP directory.
 
-The jobs use GitHub-hosted OS virtual machines, not the contributor's personal desktop. Their results are real-host smoke evidence for those runner images and that commit; they do not certify every supported host configuration.
+The jobs use GitHub-hosted OS virtual machines, not the contributor's personal desktop. The desktop packaging workflow repeats the same native sandbox/PTY smoke before collecting an installer, so a release artifact is not packaged from a host whose smoke probe failed. Their results are real-host smoke evidence for those runner images and that commit; they do not certify every supported host configuration or substitute for adversarial security testing.
 
 ## What the smoke test verifies
 
