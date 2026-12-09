@@ -423,11 +423,11 @@ mod tests {
         use std::os::unix::fs::{PermissionsExt, symlink};
         use std::path::PathBuf;
 
-        let unique = format!("unfold-data-permissions-{}-{}", std::process::id(), launch_secret().expect("secret"));
+        let unique = format!("unfold-data-permissions-{}-{}", std::process::id(), super::launch_secret().expect("secret"));
         let root = std::env::temp_dir().join(unique);
         let directory = root.join("private");
         std::fs::create_dir_all(&root).expect("create test root");
-        secure_data_directory(&directory).expect("secure data directory");
+        super::secure_data_directory(&directory).expect("secure data directory");
         assert_eq!(
             std::fs::metadata(&directory).expect("directory metadata").permissions().mode() & 0o777,
             0o700,
@@ -437,7 +437,7 @@ mod tests {
         std::fs::create_dir(&target).expect("create symlink target");
         let link = root.join("link");
         symlink(&target, &link).expect("create symlink");
-        assert!(secure_data_directory(&link).is_err());
+        assert!(super::secure_data_directory(&link).is_err());
 
         std::fs::remove_dir_all(PathBuf::from(root)).expect("remove test data");
     }
