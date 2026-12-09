@@ -223,21 +223,21 @@ def test_build_result_bundle_contains_verified_environment_lock(tmp_path, monkey
         "files": [
             {
                 "path": "Cargo.toml",
-                "content": '[package]\\nname = "locked-fixture"\\nversion = "0.1.0"\\nedition = "2021"\\n',
+                "content": '[package]\nname = "locked-fixture"\nversion = "0.1.0"\nedition = "2021"\n',
             },
-            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\\n"},
+            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\n"},
             {
                 "path": "unfold.project.toml",
                 "content": (
-                    'format = "unfold.project"\\n'
-                    'format_version = 1\\n'
-                    '[project]\\n'
-                    'name = "Locked Rust project"\\n'
-                    'stack = "Rust"\\n'
-                    '[environment]\\n'
-                    'runner_profile = "rust"\\n'
-                    'target = "linux-x86_64"\\n'
-                    'dependency_policy = "registered-profile"\\n'
+                    'format = "unfold.project"\n'
+                    'format_version = 1\n'
+                    '[project]\n'
+                    'name = "Locked Rust project"\n'
+                    'stack = "Rust"\n'
+                    '[environment]\n'
+                    'runner_profile = "rust"\n'
+                    'target = "linux-x86_64"\n'
+                    'dependency_policy = "registered-profile"\n'
                 ),
             },
         ],
