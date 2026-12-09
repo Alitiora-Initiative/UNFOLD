@@ -84,7 +84,7 @@ signed auto-updates remain release gates.
 - **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
 - **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
 - **Native desktop runtime:** the Tauri host supervises the bundled Rust core daemon and Python sidecar, exposes an xterm.js native PTY terminal with webview-reload recovery, and uses a pinned loopback origin with a challenge-response HMAC check before opening the webview. Remote Tauri IPC is limited to the main window and the seven terminal/core-status commands. This provides VT emulation but does not certify every terminal application or mean host sandbox execution has passed release certification.
-- **Offline polyglot Build & Verify:** trusted Ubuntu containers support Python/JavaScript, C/C++, Go, .NET, Rust, TypeScript and Solidity profiles. The Rust profile covers approved SHA-2, Keccak/SHA-3, Ed25519 verification and zeroization crates; TypeScript exposes Node Web Crypto; Solidity uses a pinned compiler and Foundry local-EVM tests. Jobs run without network access, wallet secrets, RPC endpoints or transaction broadcasting.
+- **Offline polyglot Build & Verify:** trusted Ubuntu containers support Python/JavaScript, C/C++, Go, .NET, Rust, TypeScript and Solidity profiles. The Rust profile covers approved SHA-2, Keccak/SHA-3, Ed25519 verification and zeroization crates; TypeScript exposes Node Web Crypto; Solidity uses a pinned compiler and Foundry local-EVM tests. Docker jobs run without network access, wallet secrets, RPC endpoints or transaction broadcasting. Each queued job exposes the SHA-256 of its exact immutable source snapshot; completed runs can include bounded evidence identifying the selected profile, backend and local Docker image ID. This evidence is not a digital signature or an independent security certification.
   See [the cryptography development guide](docs/CRYPTO_DEVELOPMENT.md) for supported primitives and security boundaries.
 
 Generated code is not executed by the FastAPI service. The application fails closed when a model is unavailable; it does not fabricate a saved result.
@@ -202,18 +202,26 @@ See docs/SUPABASE_AUTH.md for the dashboard checklist. CI performs a read-only S
 
 ## Build & Verify
 
-Code Studio includes a **Run isolated checks** action. It queues an immutable project-version snapshot in PostgreSQL; a separate worker claims it and executes a fixed verifier command in a disposable container. The FastAPI API process never executes generated source.
+Code Studio's **Run isolated checks** action creates a durable PostgreSQL job from the exact saved project version. The separate worker claims jobs transactionally and runs only a fixed verifier entrypoint. FastAPI never executes generated source. The API returns job state, the immutable source-snapshot SHA-256 and the owner-scoped build-evidence record.
 
-The first offline runner profile checks Python syntax, JSON and TOML, basic HTML parsing, CSS brace balance, JavaScript syntax and standard-library `unittest` suites. It does **not** install external packages, run npm scripts, start arbitrary servers, or build dependency-based React/Vite applications. Unsupported dependency manifests fail with a clear message rather than silently skipping package installation.
+The seven trusted offline profiles cover Python/JavaScript, C17/C++20, Go 1.27, .NET 10, Rust, TypeScript and Solidity/Foundry. They deliberately reject unsupported external packages and remote imports instead of silently skipping dependency installation. React/JSX, arbitrary Python packages, external Cargo crates, external Solidity libraries, service hosting, chain RPC, wallet signing and transaction broadcasting are not enabled by these profiles.
 
-The durable queue and isolated runner are implemented, and the queue schema is provisioned in the dedicated UNFOLD Supabase database. To activate it, set a server-side PostgreSQL `DATABASE_URL` on the API and worker hosts, build `Dockerfile.build-runner`, and run the worker on a separate dedicated Linux VM:
+For the Docker backend, the worker first inspects the configured local runner image and records its immutable Docker image ID. It starts the container by that image ID with `--pull=never`; a missing image fails closed rather than pulling a mutable tag during a customer build. Completed build evidence includes the source snapshot hash, project version, runner profile, backend, image name/ID where available, worker attempt and bounded execution-policy metadata. Evidence is owner-scoped and integrity-oriented, but it is **not signed**, does not prove the container resisted a malicious escape, and is not a substitute for independent security testing. The optional native-daemon backend currently cannot report the provisioned rootfs image digest; the evidence record states this limitation rather than inventing one.
+
+The durable queue requires server-side PostgreSQL. To activate the default Docker backend, set the same TLS-protected `DATABASE_URL` on the API and a separate dedicated Linux worker VM, build the seven reviewed images, then run the worker:
 
     docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
+    docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
+    docker build -f Dockerfile.build-runner-go -t unfold-build-runner-go:1 .
+    docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
+    docker build -f Dockerfile.build-runner-rust -t unfold-build-runner-rust:1 .
+    docker build -f Dockerfile.build-runner-typescript -t unfold-build-runner-typescript:1 .
+    docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
     python -m app.build_worker
 
-See [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md) for the full worker environment, limits and threat boundary.
+See [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md) for worker environment, local-image pinning, limits, evidence fields and host-hardening requirements.
 
-Before activating a production deployment, run the infrastructure preflight from the API host:
+Before production use, run the API migration preflight:
 
     python -m scripts.production_preflight --role api --apply-migrations
 
@@ -221,8 +229,7 @@ On the isolated worker VM, run:
 
     python -m scripts.production_preflight --role worker
 
-The preflight verifies production Auth settings, PostgreSQL connectivity, the application migration ledger, RLS on all expected tables, configured Redis connectivity and (for the worker) Docker plus the runner image. It never prints secret values or makes a billable model request. Warnings remain visible for services such as shared Redis and unverified model access; use `--strict-warnings` as a public-launch gate.
- The worker has Docker-daemon privileges, so it must not share the public API host. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued builds do not pass until an actual worker runs them.
+The preflight verifies production Auth settings, PostgreSQL connectivity, the migration ledger, RLS, configured Redis connectivity and the configured runner images. It does not run a customer build or perform a security certification. The worker has Docker-daemon privileges and must never share the public API host. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued jobs do not pass until a real worker completes them.
 
 ## Request limits
 
@@ -328,25 +335,21 @@ See docs/ARCHITECTURE.md, docs/SECURITY_AUDIT.md, docs/SUPABASE_AUTH.md, docs/BU
 
 ## Polyglot Build & Verify profiles
 
-Code Studio and the isolated worker now include four separate runner profiles:
+Code Studio and the isolated worker use seven registered runner profiles. The profile is selected from validated project paths/manifests; a project cannot choose an image or inject Docker arguments.
 
 | Profile | Toolchain | Current boundary |
 |---|---|---|
-| Default | Python 3.12, Node.js and HTML/CSS checks | Python unittest, dependency-free Node `node --test`, explicit Bash tests under `tests/`, JSON/TOML, HTML/CSS and Bash syntax |
-| Native | Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file programs, or multi-file C/C++ using CMake/Make; configured CTest or Make test targets |
-| Go | Official Go 1.27 image | Standard-library Go projects with offline tests and builds; external module downloads are disabled |
-| .NET | Microsoft .NET 10 LTS SDK image | Package-free .NET console projects restored from the local SDK; NuGet package downloads are disabled |
+| Default | Python 3.12, Node.js and HTML/CSS checks | Python AST/unittest, dependency-free Node tests, JSON/TOML, HTML/CSS, and explicit Bash tests under `tests/` |
+| Native | Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file programs or multi-file C/C++ using CMake/Make; configured CTest and Make test targets |
+| Go | Official Go 1.27 image | Standard-library projects with offline tests/builds; third-party modules and toolchain downloads disabled |
+| .NET | Microsoft .NET 10 LTS SDK image | Package-free .NET console projects; NuGet dependencies/downloads disabled |
+| Rust | Rust 1.100 with pre-vendored RustCrypto crates | Offline cargo fmt/test/build/Clippy for the approved SHA-2, SHA-3/Keccak, Ed25519 and zeroize crates |
+| TypeScript | TypeScript 7.0.2 on Node.js 26 | Strict dependency-free .ts compilation and tests with built-in Web Crypto; no npm installs or JSX |
+| Solidity | Solidity 0.8.39 and Foundry 1.10.1 | Offline local compilation and local-EVM tests; no RPC, chain forks, deployment or broadcasts |
 
-Build each image on the dedicated worker host:
+Build each image on the dedicated worker host using the commands in [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md). The worker resolves each configured tag to a local `sha256:` image ID, then runs that ID with `--pull=never`. A missing local image is an error, not permission to download one.
 
-    docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
-    docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
-    docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
-    docker build -f Dockerfile.build-runner-go -t unfold-build-runner-go:1 .
-
-The worker selects a runner from validated source extensions and manifests. It does not accept a caller-supplied image name. Each project container has no network, no secrets, a read-only source mount/root filesystem, dropped Linux capabilities, an unprivileged UID, bounded CPU/memory/processes/output/time, a no-execute home tmpfs, and a separate bounded executable build tmpfs. Compiled programs run only within that disposable container.
-
-This is the first native/.NET profile release. It does not install unreviewed dependencies, access the network, build arbitrary Docker-in-Docker images, or promise full ASP.NET service hosting. Those require separate reviewed profiles and test gates.
+Each Docker project container has no network, no application secrets, a read-only source mount/root filesystem, dropped Linux capabilities, an unprivileged UID, bounded CPU/memory/process/output/time, a no-execute home tmpfs, and a separate bounded executable build tmpfs. Compiled programs run only in that disposable container. This does not make the privileged worker host itself sandboxed, and it does not make the recorded evidence a signature or a security certification.
 
 
 ## Developer Extension Lab
