@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import hashlib
+import json
 import os
 import re
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import agent_gateway, agent_proposals, auth, build_bundle, build_jobs, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
+from app import agent_gateway, agent_proposals, auth, build_bundle, build_jobs, build_manifest, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
 from app.bootstrap.fault_traps import install_global_fault_handlers
 from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownStage
 from app.bootstrap.preflight import run_startup_preflight
@@ -422,6 +423,67 @@ async def generate_code_project(
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return await asyncio.to_thread(storage.store_code_project, document, owner_id)
+
+
+@app.get("/api/projects/{project_id}/environment-lock")
+async def download_project_environment_lock(
+    project_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> StreamingResponse:
+    record = await asyncio.to_thread(storage.get_code_project, project_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    try:
+        document = CodeProjectDocument(
+            name=record["name"],
+            summary=record["summary"],
+            stack=record["stack"],
+            files=record["files"],
+        )
+        source = json.dumps(
+            {
+                "name": document.name,
+                "summary": document.summary,
+                "stack": document.stack,
+                "files": [file.model_dump(mode="json") for file in document.files],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        manifest, _ = build_manifest.create_build_manifest(
+            project_id=project_id,
+            project_version=int(record["version_number"]),
+            source_json=source,
+        )
+    except (KeyError, TypeError, ValueError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="The saved project or its environment descriptor is invalid.",
+        ) from exc
+
+    environment = manifest.get("environment")
+    if not isinstance(environment, dict) or not isinstance(environment.get("lock"), dict):
+        raise HTTPException(
+            status_code=409,
+            detail="Add a valid unfold.project.toml descriptor before requesting an environment lock.",
+        )
+    lock = environment["lock"].get("document")
+    if not isinstance(lock, dict):
+        raise HTTPException(status_code=500, detail="The trusted environment lock could not be generated.")
+    payload = (
+        json.dumps(lock, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\\n"
+    ).encode("utf-8")
+    semantic_digest = environment["lock"]["sha256"]
+    archive_digest = hashlib.sha256(payload).hexdigest()
+    return StreamingResponse(
+        iter([payload]),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="unfold.environment.lock.json"',
+            "X-UNFOLD-Environment-Lock-SHA256": semantic_digest,
+            "X-UNFOLD-Environment-Lock-File-SHA256": archive_digest,
+        },
+    )
 
 
 @app.post("/api/projects/{project_id}/build")
