@@ -50,8 +50,50 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller
       - name: Build local service sidecar
         run: pyinstaller --clean --noconfirm desktop/pyinstaller/unfold-server.spec
-      - name: Build native core sidecars
-        run: cargo build --manifest-path native/rust/Cargo.toml --release --bin unfold-core-daemon --bin unfold-sandbox-exec
+      - name: Build native sandbox, daemon, control and PTY smoke binaries
+        run: cargo build --manifest-path native/rust/Cargo.toml --release --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec --bin unfold-pty-host-smoke
+      - name: Configure delegated Linux cgroup v2 for sandbox smoke
+        if: runner.os == 'Linux'
+        run: |
+          test -f /sys/fs/cgroup/cgroup.controllers
+          grep -qw cpu /sys/fs/cgroup/cgroup.controllers
+          grep -qw memory /sys/fs/cgroup/cgroup.controllers
+          grep -qw pids /sys/fs/cgroup/cgroup.controllers
+          sudo bash -euo pipefail -c '
+            root=/sys/fs/cgroup
+            enabled=$(cat "$root/cgroup.subtree_control")
+            missing=()
+            for controller in cpu memory pids; do
+              case " $enabled " in
+                *" $controller "*) ;;
+                *) missing+=("+$controller") ;;
+              esac
+            done
+            if (("${#missing[@]}" > 0)); then
+              printf "%s\\n" "${missing[*]}" > "$root/cgroup.subtree_control"
+            fi
+          '
+          sudo mkdir -p /sys/fs/cgroup/unfold-core
+          sudo chmod 0755 /sys/fs/cgroup/unfold-core
+          grep -qw cpu /sys/fs/cgroup/unfold-core/cgroup.controllers
+          grep -qw memory /sys/fs/cgroup/unfold-core/cgroup.controllers
+          grep -qw pids /sys/fs/cgroup/unfold-core/cgroup.controllers
+      - name: Provision default runner rootfs for Linux sandbox smoke
+        if: runner.os == 'Linux'
+        run: sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs bash scripts/provision_core_rootfs.sh default
+      - name: Run real-host native sandbox and PTY smoke
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo env \\
+              UNFOLD_CGROUP_ROOT=/sys/fs/cgroup/unfold-core \\
+              UNFOLD_SANDBOX_ROOTFS_DEFAULT=/var/lib/unfold-core/rootfs/default \\
+              UNFOLD_SANDBOX_UID=65534 \\
+              UNFOLD_SANDBOX_GID=65534 \\
+              "$(command -v python)" scripts/sandbox_host_smoke.py native/rust/target/release
+          else
+            python scripts/sandbox_host_smoke.py native/rust/target/release
+          fi
       - name: Stage sidecars
         shell: bash
         run: |
