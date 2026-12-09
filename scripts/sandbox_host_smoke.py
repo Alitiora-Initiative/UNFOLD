@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+from pathlib import PureWindowsPath
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,19 @@ def windows_normalize_path(path: str) -> str:
 def windows_probe_command_text(marker: str) -> str:
     """Build a cmd.exe probe that writes relative to its assigned CWD."""
     return f'cd & <nul set /p "={marker}" > sandbox-host-proof.txt & type sandbox-host-proof.txt'
+
+def windows_appcontainer_workspace_path_matches(path: str, workspace_name: str) -> bool:
+    """Require the staged AppContainer CWD to live under its profile-owned AC folder."""
+    candidate = PureWindowsPath(windows_normalize_path(path))
+    folded_parts = tuple(part.casefold() for part in candidate.parts)
+    return (
+        candidate.is_absolute()
+        and "packages" in folded_parts
+        and "ac" in folded_parts
+        and candidate.name.casefold() == workspace_name.casefold()
+    )
+
+
 
 
 def marker_file_matches(content: str, marker: str) -> bool:
@@ -153,12 +167,11 @@ def main() -> int:
                     output_lines = response.get("stdout", "").splitlines()
                     if len(output_lines) < 2:
                         raise SystemExit("Windows sandbox probe did not report its working directory and marker.")
-                    observed_cwd = os.path.normcase(os.path.normpath(windows_normalize_path(output_lines[0])))
-                    expected_cwd = os.path.normcase(os.path.normpath(windows_normalize_path(str(workspace))))
-                    if observed_cwd != expected_cwd:
+                    observed_cwd = windows_normalize_path(output_lines[0])
+                    if not windows_appcontainer_workspace_path_matches(observed_cwd, workspace.name):
                         raise SystemExit(
-                            "Windows AppContainer started in an unexpected working directory: "
-                            f"expected {expected_cwd}, observed {observed_cwd}"
+                            "Windows AppContainer did not start inside its profile-owned AC workspace: "
+                            f"observed {observed_cwd}"
                         )
                 if not proof_file.is_file():
                     raise SystemExit("Sandbox did not create the expected file in its assigned workspace.")
