@@ -432,7 +432,7 @@ async def import_code_project_archive(
     owner_id: str = Depends(auth.current_owner_id),
 ) -> dict:
     await enforce_request_limit(owner_id, "project-import", request)
-    source_name = Path((file.filename or "").replace("\\\\", "/")).name
+    source_name = Path((file.filename or "").replace("\\", "/")).name
     if Path(source_name).suffix.lower() != ".zip":
         await file.close()
         raise HTTPException(status_code=400, detail="Import a UNFOLD source-project .zip archive.")
