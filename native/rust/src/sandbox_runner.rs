@@ -1310,6 +1310,205 @@ fn run_child_with_timeout(
 }
 
 #[cfg(windows)]
+unsafe fn appcontainer_local_data_folder(
+    app_sid: windows_sys::Win32::Security::PSID,
+) -> io::Result<PathBuf> {
+    use std::{
+        ffi::{c_void, OsString},
+        os::windows::ffi::OsStringExt,
+    };
+    use windows_sys::Win32::Foundation::{HLOCAL, LocalFree};
+
+    #[link(name = "Advapi32")]
+    unsafe extern "system" {
+        fn ConvertSidToStringSidW(
+            sid: windows_sys::Win32::Security::PSID,
+            string_sid: *mut *mut u16,
+        ) -> i32;
+    }
+    #[link(name = "Userenv")]
+    unsafe extern "system" {
+        fn GetAppContainerFolderPath(
+            app_container_sid: *const u16,
+            path: *mut *mut u16,
+        ) -> i32;
+    }
+    #[link(name = "Ole32")]
+    unsafe extern "system" {
+        fn CoTaskMemFree(memory: *mut c_void);
+    }
+
+    let mut sid_text = std::ptr::null_mut();
+    if ConvertSidToStringSidW(app_sid, &mut sid_text) == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("convert AppContainer package SID to text: {}", io::Error::last_os_error()),
+        ));
+    }
+
+    let mut folder_text = std::ptr::null_mut();
+    let status = GetAppContainerFolderPath(sid_text, &mut folder_text);
+    LocalFree(sid_text as HLOCAL);
+    if status < 0 {
+        if !folder_text.is_null() {
+            CoTaskMemFree(folder_text as *mut c_void);
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("resolve AppContainer LocalAppData folder (HRESULT 0x{:08X})", status as u32),
+        ));
+    }
+    if folder_text.is_null() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "GetAppContainerFolderPath returned a null path",
+        ));
+    }
+
+    let mut length = 0usize;
+    while *folder_text.add(length) != 0 {
+        length += 1;
+        if length > 32_768 {
+            CoTaskMemFree(folder_text as *mut c_void);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "AppContainer LocalAppData path exceeds the Win32 path limit",
+            ));
+        }
+    }
+    let path = PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(
+        folder_text,
+        length,
+    )));
+    CoTaskMemFree(folder_text as *mut c_void);
+
+    if !path.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "AppContainer LocalAppData path is not absolute",
+        ));
+    }
+    Ok(path)
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct WorkspaceCopyBudget {
+    files: usize,
+    bytes: u64,
+}
+
+#[cfg(windows)]
+fn check_copy_entry(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
+    if metadata.file_type().is_symlink()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("AppContainer workspace sync refuses reparse points: {}", path.display()),
+        ));
+    }
+    if !metadata.is_dir() && !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("AppContainer workspace sync refuses special files: {}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn copy_workspace_tree(
+    source: &Path,
+    destination: &Path,
+    skip_private_dirs: bool,
+    budget: &mut WorkspaceCopyBudget,
+) -> io::Result<()> {
+    const MAX_FILES: usize = 50_000;
+    const MAX_BYTES: u64 = 1024 * 1024 * 1024;
+
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if skip_private_dirs && (name == ".unfold-home" || name == ".unfold-tmp") {
+            continue;
+        }
+        let source_path = entry.path();
+        let destination_path = destination.join(&name);
+        let metadata = fs::symlink_metadata(&source_path)?;
+        check_copy_entry(&source_path, &metadata)?;
+
+        if metadata.is_dir() {
+            fs::create_dir(&destination_path)?;
+            copy_workspace_tree(
+                &source_path,
+                &destination_path,
+                skip_private_dirs,
+                budget,
+            )?;
+        } else {
+            budget.files = budget.files.checked_add(1).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "workspace file count overflow")
+            })?;
+            budget.bytes = budget.bytes.checked_add(metadata.len()).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "workspace size overflow")
+            })?;
+            if budget.files > MAX_FILES || budget.bytes > MAX_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "AppContainer workspace transfer exceeds the 50,000-file / 1 GiB limit",
+                ));
+            }
+            fs::copy(&source_path, &destination_path)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn clear_workspace_tree(path: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let child = entry.path();
+        let metadata = fs::symlink_metadata(&child)?;
+        check_copy_entry(&child, &metadata)?;
+        if metadata.is_dir() {
+            clear_workspace_tree(&child)?;
+            fs::remove_dir(&child)?;
+        } else {
+            fs::remove_file(&child)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn sync_appcontainer_workspace_back(
+    source: &Path,
+    destination: &Path,
+) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(destination)?;
+    check_copy_entry(destination, &metadata)?;
+    if !metadata.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "original AppContainer workspace stopped being a directory",
+        ));
+    }
+    clear_workspace_tree(destination)?;
+    copy_workspace_tree(
+        source,
+        destination,
+        true,
+        &mut WorkspaceCopyBudget::default(),
+    )
+}
+
+#[cfg(windows)]
 fn run_windows(
     request: SandboxExecRequest,
     output_mode: OutputMode,
@@ -1318,18 +1517,8 @@ fn run_windows(
     use std::ptr;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
-        Security::{
-            CreateRestrictedToken, FreeSid, SECURITY_ATTRIBUTES,
-            SECURITY_CAPABILITIES, DISABLE_MAX_PRIVILEGE, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
-            TOKEN_QUERY, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, CONTAINER_INHERIT_ACE,
-        },
-        Security::Authorization::{
-            GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
-            EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, REVOKE_ACCESS,
-            NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID,
-        },
+        Security::{FreeSid, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES},
         Security::Isolation::CreateAppContainerProfile,
-        Storage::FileSystem::{FILE_ALL_ACCESS, FILE_READ_ATTRIBUTES, FILE_TRAVERSE},
         System::{
             Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
             JobObjects::{
@@ -1340,9 +1529,9 @@ fn run_windows(
                 JOB_OBJECT_LIMIT_JOB_TIME,
             },
             Threading::{
-                CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess,
-                GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread,
-                TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+                CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+                InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
+                UpdateProcThreadAttribute, WaitForSingleObject,
                 CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
                 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
                 STARTF_USESTDHANDLES, STARTUPINFOEXW,
@@ -1354,12 +1543,11 @@ fn run_windows(
     let workspace = fs::canonicalize(&request.workspace)?;
     let workspace_meta = fs::symlink_metadata(&workspace)?;
     if workspace_meta.file_type().is_symlink() || !workspace_meta.is_dir() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "AppContainer workspace must be a real directory"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "AppContainer workspace must be a real directory",
+        ));
     }
-    let private_home = workspace.join(".unfold-home");
-    let private_temp = workspace.join(".unfold-tmp");
-    create_private_directory(&private_home)?;
-    create_private_directory(&private_temp)?;
 
     let sequence = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let profile_name = wide(&format!("UNFOLD.Core.{}.{}", std::process::id(), sequence));
@@ -1368,83 +1556,120 @@ fn run_windows(
     let mut app_sid = ptr::null_mut();
     let profile_status = unsafe {
         CreateAppContainerProfile(
-            profile_name.as_ptr(), display_name.as_ptr(), description.as_ptr(),
-            ptr::null(), 0, &mut app_sid,
+            profile_name.as_ptr(),
+            display_name.as_ptr(),
+            description.as_ptr(),
+            ptr::null(),
+            0,
+            &mut app_sid,
         )
     };
     if profile_status < 0 {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("AppContainer profile creation failed: HRESULT 0x{:08X}", profile_status as u32)));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("AppContainer profile creation failed: HRESULT 0x{:08X}", profile_status as u32),
+        ));
     }
 
-    // The restricted AppContainer token cannot rely on SeChangeNotifyPrivilege
-    // to traverse the temporary parent directory. Grant traversal only on that
-    // parent, and full access only on the three private workspace directories.
-    let inherited_access = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
-    let mut acl_paths = Vec::with_capacity(4);
-    if let Some(parent) = workspace.parent() {
-        // No inheritance on the shared temporary parent: this ACE applies
-        // only to the one directory needed for path traversal.
-        acl_paths.push((parent.to_path_buf(), FILE_TRAVERSE | FILE_READ_ATTRIBUTES, 0));
-    }
-    acl_paths.extend([
-        (workspace.clone(), FILE_ALL_ACCESS, inherited_access),
-        (private_home.clone(), FILE_ALL_ACCESS, inherited_access),
-        (private_temp.clone(), FILE_ALL_ACCESS, inherited_access),
-    ]);
-    let mut granted_paths = Vec::with_capacity(acl_paths.len());
-    let mut grant_error = None;
-    for (path, access_mask, inheritance_flags) in &acl_paths {
-        match unsafe { update_appcontainer_workspace_acl(path, app_sid, true, *access_mask, *inheritance_flags) } {
-            Ok(()) => granted_paths.push((path.clone(), *access_mask, *inheritance_flags)),
-            Err(error) => {
-                grant_error = Some(error);
-                break;
+    // AppContainer processes are granted access to their own profile's AC
+    // directory by Windows. Run the command there instead of editing ACLs on
+    // the contributor's host TEMP ancestry, then copy only ordinary files back
+    // after the child and its Job Object have terminated.
+    let profile_root = match unsafe { appcontainer_local_data_folder(app_sid) } {
+        Ok(path) => path,
+        Err(error) => {
+            unsafe {
+                windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile(profile_name.as_ptr());
+                if !app_sid.is_null() { FreeSid(app_sid); }
             }
+            return Err(error);
         }
-    }
-    let execution = match grant_error {
-        Some(error) => Err(error),
-        None => match unsafe { apply_appcontainer_low_integrity(&workspace) } {
+    };
+    let session_root = profile_root
+        .join("UNFOLD")
+        .join(format!("session-{}-{}", std::process::id(), sequence));
+    let execution_workspace = session_root.join("workspace");
+    let setup_result = (|| -> io::Result<()> {
+        fs::create_dir_all(&session_root)?;
+        fs::create_dir(&execution_workspace)?;
+        copy_workspace_tree(
+            &workspace,
+            &execution_workspace,
+            true,
+            &mut WorkspaceCopyBudget::default(),
+        )?;
+        create_private_directory(&execution_workspace.join(".unfold-home"))?;
+        create_private_directory(&execution_workspace.join(".unfold-tmp"))?;
+        Ok(())
+    })();
+
+    let execution = match setup_result {
+        Err(error) => Err(io::Error::new(
+            error.kind(),
+            format!("prepare AppContainer profile workspace: {error}"),
+        )),
+        Ok(()) => match unsafe { apply_appcontainer_low_integrity(&execution_workspace) } {
             Err(error) => Err(error),
             Ok(mut integrity_guard) => {
-                let execution = unsafe {
-                    windows_create_process(&request, &workspace, app_sid, started, output_mode, &cancellation)
+                let mut staged_request = request.clone();
+                staged_request.workspace = execution_workspace.clone();
+                let run_result = unsafe {
+                    windows_create_process(
+                        &staged_request,
+                        &execution_workspace,
+                        app_sid,
+                        started,
+                        output_mode,
+                        &cancellation,
+                    )
                 };
-                let restore = integrity_guard.restore();
-                match (execution, restore) {
-                    (Err(execution_error), Ok(())) => Err(execution_error),
-                    (Ok(result), Err(restore_error)) => Err(io::Error::new(
+                let restore_result = integrity_guard.restore();
+                let sync_result = sync_appcontainer_workspace_back(&execution_workspace, &workspace);
+                match (run_result, restore_result, sync_result) {
+                    (Ok(result), Ok(()), Ok(())) => Ok(result),
+                    (Err(run_error), Ok(()), Ok(())) => Err(run_error),
+                    (Ok(_), Err(restore_error), _) => Err(io::Error::new(
                         restore_error.kind(),
                         format!("sandbox finished but workspace integrity-label restoration failed: {restore_error}"),
                     )),
-                    (Err(execution_error), Err(restore_error)) => Err(io::Error::new(
-                        execution_error.kind(),
-                        format!("sandbox execution failed: {execution_error}; workspace integrity-label restoration also failed: {restore_error}"),
+                    (Ok(_), Ok(()), Err(sync_error)) => Err(io::Error::new(
+                        sync_error.kind(),
+                        format!("sandbox finished but AppContainer workspace changes could not be copied back: {sync_error}"),
                     )),
-                    (Ok(result), Ok(())) => Ok(result),
+                    (Err(run_error), Err(restore_error), _) => Err(io::Error::new(
+                        run_error.kind(),
+                        format!("sandbox execution failed: {run_error}; workspace integrity-label restoration also failed: {restore_error}"),
+                    )),
+                    (Err(run_error), Ok(()), Err(sync_error)) => Err(io::Error::new(
+                        run_error.kind(),
+                        format!("sandbox execution failed: {run_error}; workspace copy-back also failed: {sync_error}"),
+                    )),
                 }
             }
         },
     };
-    let mut revoke_error = None;
-    for (path, access_mask, inheritance_flags) in granted_paths.iter().rev() {
-        if let Err(error) = unsafe { update_appcontainer_workspace_acl(path, app_sid, false, *access_mask, *inheritance_flags) } {
-            if revoke_error.is_none() {
-                revoke_error = Some(error);
-            }
-        }
-    }
-    let revoke_result = revoke_error.map_or(Ok(()), Err);
+
+    let cleanup_result = if session_root.exists() {
+        fs::remove_dir_all(&session_root)
+    } else {
+        Ok(())
+    };
     let deletion = unsafe {
         windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile(profile_name.as_ptr())
     };
     unsafe { if !app_sid.is_null() { FreeSid(app_sid); } }
 
-    if let Err(error) = revoke_result {
-        return Err(io::Error::new(error.kind(), format!("AppContainer workspace ACL cleanup failed: {error}")));
+    if let Err(error) = cleanup_result {
+        return Err(io::Error::new(
+            error.kind(),
+            format!("AppContainer profile workspace cleanup failed: {error}"),
+        ));
     }
     if deletion < 0 {
-        return Err(io::Error::other(format!("AppContainer profile cleanup failed: HRESULT 0x{:08X}", deletion as u32)));
+        return Err(io::Error::other(format!(
+            "AppContainer profile cleanup failed: HRESULT 0x{:08X}",
+            deletion as u32
+        )));
     }
     execution
 }
@@ -1478,79 +1703,6 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(path),
         Err(error) => Err(error),
     }
-}
-
-#[cfg(windows)]
-unsafe fn update_appcontainer_workspace_acl(
-    workspace: &Path,
-    app_sid: windows_sys::Win32::Security::PSID,
-    grant: bool,
-    access_mask: u32,
-    inheritance_flags: u32,
-) -> io::Result<()> {
-    use std::ptr;
-    use windows_sys::Win32::{
-        Foundation::{HLOCAL, LocalFree},
-        Security::DACL_SECURITY_INFORMATION,
-        Security::Authorization::{
-            GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
-            EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, REVOKE_ACCESS,
-            NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID,
-        },
-    };
-    let path = wide(workspace.as_os_str());
-    let mut old_acl = ptr::null_mut();
-    let mut descriptor = ptr::null_mut();
-    let result = GetNamedSecurityInfoW(
-        path.as_ptr() as *mut u16,
-        1,
-        DACL_SECURITY_INFORMATION,
-        ptr::null_mut(),
-        ptr::null_mut(),
-        &mut old_acl,
-        ptr::null_mut(),
-        &mut descriptor,
-    );
-    if result != 0 {
-        return Err(io::Error::from_raw_os_error(result as i32));
-    }
-
-    let trustee = TRUSTEE_W {
-        pMultipleTrustee: ptr::null_mut(),
-        MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
-        TrusteeForm: TRUSTEE_IS_SID,
-        // AppContainer package SIDs are supplied as SID trustees; the Windows
-        // AppContainer launch guidance uses TRUSTEE_IS_USER for this form.
-        TrusteeType: windows_sys::Win32::Security::Authorization::TRUSTEE_IS_USER,
-        ptstrName: app_sid as *mut u16,
-    };
-    let entry = EXPLICIT_ACCESS_W {
-        grfAccessPermissions: access_mask,
-        grfAccessMode: if grant { GRANT_ACCESS } else { REVOKE_ACCESS },
-        grfInheritance: inheritance_flags,
-        Trustee: trustee,
-    };
-    let mut new_acl = ptr::null_mut();
-    let acl_status = SetEntriesInAclW(1, &entry, old_acl, &mut new_acl);
-    if acl_status != 0 {
-        if !descriptor.is_null() { LocalFree(descriptor as HLOCAL); }
-        return Err(io::Error::from_raw_os_error(acl_status as i32));
-    }
-    let set_status = SetNamedSecurityInfoW(
-        path.as_ptr() as *mut u16,
-        1,
-        DACL_SECURITY_INFORMATION,
-        ptr::null_mut(),
-        ptr::null_mut(),
-        new_acl,
-        ptr::null_mut(),
-    );
-    if !new_acl.is_null() { LocalFree(new_acl as HLOCAL); }
-    if !descriptor.is_null() { LocalFree(descriptor as HLOCAL); }
-    if set_status != 0 {
-        return Err(io::Error::from_raw_os_error(set_status as i32));
-    }
-    Ok(())
 }
 
 #[cfg(windows)]
