@@ -1088,7 +1088,11 @@ fn run_macos(
     let workspace = fs::canonicalize(&request.workspace)?;
     let temp = workspace.join(".unfold-tmp");
     fs::create_dir_all(&temp)?;
-    let profile_path = std::env::temp_dir().join(format!(
+    // Keep the compiled Seatbelt policy inside the sandbox's readable
+    // temporary directory. Placing it in the host-wide temp directory means
+    // the deny-by-default policy can block sandbox-exec from opening the very
+    // profile it must load, which terminates the child before user code starts.
+    let profile_path = temp.join(format!(
         "unfold-seatbelt-{}-{}.sb", std::process::id(), RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
     let profile = seatbelt_profile(&workspace, &temp);
