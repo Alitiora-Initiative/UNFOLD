@@ -1,0 +1,166 @@
+"""Deterministic owner-scoped Build & Verify result bundles.
+
+A result bundle contains the exact validated source snapshot plus its queue-time
+manifest, bounded execution evidence, bounded logs and SHA-256 checksums. It
+does not claim to contain compiled binaries or a signed build attestation.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import zipfile
+from typing import Any
+
+from app.project_schema import CodeProjectDocument
+
+BUNDLE_FORMAT = "unfold.build-result"
+BUNDLE_VERSION = 1
+MANIFEST_NAME = "UNFOLD_BUILD_RESULT.json"
+EVIDENCE_NAME = "build-evidence.json"
+BUILD_MANIFEST_NAME = "build-manifest.json"
+LOG_NAME = "build.log"
+CHECKSUMS_NAME = "SHA256SUMS.txt"
+MAX_SOURCE_BYTES = 220_000
+MAX_LOG_BYTES = 24_000
+
+
+def _canonical_json(value: Any) -> bytes:
+    return (
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+            allow_nan=False,
+        ) + "\n"
+    ).encode("utf-8")
+
+
+def _zip_info(path: str) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 3
+    info.external_attr = 0o100644 << 16
+    return info
+
+
+def build_build_result_bundle(job: dict[str, Any]) -> bytes:
+    """Validate a finished owner-scoped job and return a reproducible ZIP."""
+    terminal_statuses = {"succeeded", "failed", "timed_out", "cancelled"}
+    if job.get("status") not in terminal_statuses:
+        raise ValueError("Build result bundles are available only after a job finishes.")
+
+    source_json = job.get("source_json")
+    if not isinstance(source_json, str):
+        raise ValueError("Build job source snapshot is unavailable.")
+    try:
+        snapshot = json.loads(source_json)
+        document = CodeProjectDocument.model_validate(snapshot)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Build job source snapshot no longer passes validation.") from exc
+
+    source_payloads: list[tuple[str, bytes]] = []
+    total_bytes = 0
+    for item in sorted(document.files, key=lambda value: value.path):
+        payload = item.content.encode("utf-8")
+        total_bytes += len(payload)
+        if total_bytes > MAX_SOURCE_BYTES:
+            raise ValueError("Build job source snapshot exceeds the export size limit.")
+        source_payloads.append(("source/" + item.path, payload))
+
+    source_digest = hashlib.sha256(source_json.encode("utf-8")).hexdigest()
+    if job.get("source_sha256") != source_digest:
+        raise ValueError("Build job source digest does not match its stored snapshot.")
+
+    build_manifest = job.get("build_manifest")
+    if not isinstance(build_manifest, dict):
+        build_manifest = {}
+    build_evidence = job.get("build_evidence")
+    if not isinstance(build_evidence, dict):
+        build_evidence = {}
+
+    logs = job.get("logs") or ""
+    if not isinstance(logs, str):
+        logs = str(logs)
+    log_payload = logs[-MAX_LOG_BYTES:].encode("utf-8", errors="replace")
+
+    result_manifest = {
+        "format": BUNDLE_FORMAT,
+        "format_version": BUNDLE_VERSION,
+        "job": {
+            "id": str(job.get("id", "")),
+            "status": job["status"],
+            "project_id": str(job.get("project_id", "")),
+            "project_version": job.get("project_version"),
+            "project_name": document.name,
+            "stack": document.stack,
+            "queued_at": job.get("queued_at"),
+            "started_at": job.get("started_at"),
+            "finished_at": job.get("finished_at"),
+            "attempts": job.get("attempts"),
+            "exit_code": job.get("exit_code"),
+            "duration_ms": job.get("duration_ms"),
+            "error_code": job.get("error_code"),
+        },
+        "source": {
+            "path_prefix": "source/",
+            "algorithm": "SHA-256",
+            "snapshot_sha256": source_digest,
+            "file_count": len(source_payloads),
+            "total_bytes": total_bytes,
+        },
+        "build_manifest": {
+            "format": build_manifest.get("format"),
+            "format_version": build_manifest.get("format_version"),
+            "sha256": job.get("build_manifest_sha256"),
+            "runner_profile": job.get("runner_profile"),
+            "runner_image_reference": job.get("runner_image_reference"),
+            "status": "present" if build_manifest else "legacy_unmanifested",
+            "signature": None,
+        },
+        "execution_evidence": {
+            "path": EVIDENCE_NAME,
+            "schema_version": build_evidence.get("schema_version"),
+            "signature": None,
+        },
+        "logs": {
+            "path": LOG_NAME,
+            "size_bytes": len(log_payload),
+            "truncated_to_last_bytes": MAX_LOG_BYTES,
+        },
+        "artifacts": {
+            "compiled_outputs_included": False,
+            "note": "This bundle contains source and verification evidence, not compiled binaries.",
+        },
+        "integrity": {
+            "algorithm": "SHA-256",
+            "checksums_path": CHECKSUMS_NAME,
+            "checksum_scope": "all bundle entries except the checksum file itself",
+            "signature": None,
+        },
+    }
+
+    entries: list[tuple[str, bytes]] = [
+        *source_payloads,
+        (MANIFEST_NAME, _canonical_json(result_manifest)),
+        (BUILD_MANIFEST_NAME, _canonical_json(build_manifest)),
+        (EVIDENCE_NAME, _canonical_json(build_evidence)),
+        (LOG_NAME, log_payload),
+    ]
+    checksums = "".join(
+        f"{hashlib.sha256(payload).hexdigest()}  {path}\n"
+        for path, payload in sorted(entries, key=lambda item: item[0])
+    ).encode("utf-8")
+    entries.append((CHECKSUMS_NAME, checksums))
+
+    output = io.BytesIO()
+    with zipfile.ZipFile(
+        output,
+        mode="w",
+        compression=zipfile.ZIP_DEFLATED,
+        compresslevel=6,
+    ) as archive:
+        for path, payload in sorted(entries, key=lambda item: item[0]):
+            archive.writestr(_zip_info(path), payload)
+    return output.getvalue()
