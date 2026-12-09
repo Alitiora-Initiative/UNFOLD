@@ -205,3 +205,11 @@ def test_worker_manifest_validation_accepts_only_fully_legacy_empty_metadata():
     partial_legacy = dict(legacy, runner_profile="rust")
     with pytest.raises(ValueError, match="incomplete"):
         validate_build_manifest(partial_legacy)
+
+
+def test_worker_manifest_validation_rejects_schema_invalid_source_without_escaping_worker_path():
+    job = manifest_job()
+    corrupted = dict(job, source_json="{}")
+
+    with pytest.raises(ValueError, match="cannot be reconstructed"):
+        validate_build_manifest(corrupted)
