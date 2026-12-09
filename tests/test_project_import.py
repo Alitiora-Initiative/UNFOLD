@@ -152,3 +152,48 @@ def test_import_rejects_empty_or_corrupt_archives(content):
 def test_import_rejects_archive_exceeding_upload_limit():
     with pytest.raises(ProjectImportError, match="1 MB"):
         parse_project_archive(b"x" * (1_000_001))
+
+
+def test_import_preserves_user_files_that_use_export_metadata_names():
+    record = project_record()
+    record["files"].extend([
+        {"path": "UNFOLD_EXPORT_MANIFEST.json", "content": '{"owned":true}\\n'},
+        {"path": "UNFOLD_EXPORT_SHA256SUMS.txt", "content": "owner notes\\n"},
+    ])
+
+    imported = parse_project_archive(build_project_archive(record))
+
+    files = {item.path: item.content for item in imported.files}
+    assert files["UNFOLD_EXPORT_MANIFEST.json"] == '{"owned":true}\\n'
+    assert files["UNFOLD_EXPORT_SHA256SUMS.txt"] == "owner notes\\n"
+
+
+@pytest.mark.parametrize(
+    "field,value,error",
+    [
+        ("size_bytes", True, "invalid source-file size"),
+        ("sha256", 123, "invalid source-file SHA-256"),
+    ],
+)
+def test_import_rejects_malformed_source_manifest_types(field, value, error):
+    entries = read_entries(build_project_archive(project_record()))
+    manifest_path = "UNFOLD_EXPORT_MANIFEST.json"
+    manifest = json.loads(entries[manifest_path])
+    manifest["files"][0][field] = value
+    manifest_bytes = json.dumps(
+        manifest, ensure_ascii=False, indent=2, sort_keys=True
+    ).encode("utf-8")
+    entries[manifest_path] = manifest_bytes
+
+    checksum_path = manifest["integrity"]["checksum_file"]
+    checksums = {}
+    for item in manifest["files"]:
+        source_path = item["path"]
+        checksums[source_path] = hashlib.sha256(entries[source_path]).hexdigest()
+    checksums[manifest_path] = hashlib.sha256(manifest_bytes).hexdigest()
+    entries[checksum_path] = "".join(
+        f"{digest}  {path}\\n" for path, digest in sorted(checksums.items())
+    ).encode("utf-8")
+
+    with pytest.raises(ProjectImportError, match=error):
+        parse_project_archive(write_entries(entries))
