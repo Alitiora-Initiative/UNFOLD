@@ -2,7 +2,7 @@ name: UNFOLD native Batch 1
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main]
     paths: ["native/**", "desktop/**", "static/terminal*", "tests/terminal/**", "scripts/build_terminal_assets.mjs", "scripts/sandbox_host_smoke.py", "scripts/provision_core_rootfs.sh", "package.json", "package-lock.json", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
   pull_request:
     branches: [main, "feature/**"]
