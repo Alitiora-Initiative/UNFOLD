@@ -12,7 +12,7 @@ The main shared runtime is in [rust/](rust/README.md). It contains:
 - A versioned, bounded MessagePack IPC protocol with a 15-byte header, CRC-32/IEEE validation and permission-restricted local transports
 - PTY management, bounded output, cancellation, process-tree termination and a typed process-table query pipeline
 - Content-addressed snapshot storage, SHA-256 blob verification, Merkle-root checks and staged restore
-- Platform sandbox implementations: Linux namespaces/seccomp/cgroup v2, macOS Seatbelt and Windows restricted-token/AppContainer/Job Object controls
+- Platform sandbox implementations: Linux namespaces/seccomp/cgroup v2, macOS Seatbelt and Windows AppContainer/Job Object controls
 
 The shell is intentionally not marketed as a complete Bash/Zsh compatibility layer. Structured process-table pipelines are implemented; other commands use the configured sandboxed native command path. The desktop Tauri host now bundles the shared daemon and sandbox launcher and exposes the xterm.js native PTY terminal with webview-reload recovery. Desktop installers, signing/notarization and clean-machine upgrade/uninstall are still release gates; the configured Linux/macOS/Windows host smoke jobs have not yet been verified green in this branch.
 
@@ -54,7 +54,7 @@ The core-daemon path must fail closed when the daemon, cgroup or registered root
 
 - Source and cross-platform compile checks exist. Real-host tests are wired, but a successful compile or a TTY smoke test is not full sandbox certification.
 - Linux namespace and cgroup behavior requires a privileged, deliberately provisioned runner host. Private tmpfs mounts keep filesystem options (size/mode) in the mount data string and enforce nosuid/nodev/noexec through mount flags; unsupported VFS tokens in tmpfs data cause EINVAL.
-- macOS Seatbelt and Windows AppContainer behavior require separate real-host smoke tests.
+- macOS Seatbelt and Windows AppContainer behavior require separate real-host smoke tests. The current macOS adapter does not enforce a per-job memory or process-count ceiling; the Windows adapter now uses `CreateProcessW` with `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` and a package SID rather than applying `DISABLE_MAX_PRIVILEGE` to a separate restricted token.
 - The desktop host now bundles and manages the shared core daemon and sandbox launcher, with a Tauri xterm.js terminal and webview-reload recovery. The installer is not yet a verified release.
 - The Rust gateway uses configured static key material; automated JWKS discovery and key rotation are not part of this batch.
 
