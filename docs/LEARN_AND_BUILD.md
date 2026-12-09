@@ -17,6 +17,8 @@ The catalogue is a gateway into UNFOLD's engineering lifecycle. It is not a gene
 7. Run Build & Verify only when the relevant registered profile, PostgreSQL queue and isolated worker are configured.
 8. Inspect the build result and logs, refine the project, preserve a new immutable version and export the project ZIP.
 
+Existing source projects can be imported without running them. Upload a ZIP created by UNFOLD's project export endpoint to `POST /api/projects/import`. The importer verifies the export manifest, each source-file SHA-256 and the `SHA256SUMS.txt` coverage before saving a new owner-scoped project at version 1. It rejects path traversal, duplicate paths, symlinks, encrypted archives, unexpected entries, invalid source files and modified checksums. Import preserves source files such as `unfold.project.toml` and `unfold.environment.lock.json`; it does not import the old project's version history, build jobs, compiled binaries or execution evidence. Import is source materialization only, never code execution.
+
 ## Registered engineering tracks
 
 | Track | Registered project type | Runner / verification scope |
