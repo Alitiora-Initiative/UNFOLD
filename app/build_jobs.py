@@ -26,6 +26,21 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _serialize_build_evidence(evidence: dict | None) -> str:
+    if evidence is not None and not isinstance(evidence, dict):
+        raise ValueError("Build evidence must be a JSON object.")
+    try:
+        serialized = json.dumps(
+            evidence or {}, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Build evidence must contain finite, JSON-serializable values.") from exc
+    if len(serialized.encode("utf-8")) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Build evidence exceeds the 16 KiB record limit.")
+    return serialized
+
+
 def _connect():
     if database.is_postgres_configured():
         return database.connect_postgres()
@@ -303,17 +318,7 @@ def finish_job(
 ) -> bool:
     if status not in {"succeeded", "failed", "timed_out", "cancelled"}:
         raise ValueError("Invalid terminal build status.")
-    if evidence is not None and not isinstance(evidence, dict):
-        raise ValueError("Build evidence must be a JSON object.")
-    try:
-        evidence_json = json.dumps(
-            evidence or {}, ensure_ascii=False, sort_keys=True,
-            separators=(",", ":"), allow_nan=False,
-        )
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Build evidence must contain finite, JSON-serializable values.") from exc
-    if len(evidence_json.encode("utf-8")) > MAX_EVIDENCE_BYTES:
-        raise ValueError("Build evidence exceeds the 16 KiB record limit.")
+    evidence_json = _serialize_build_evidence(evidence)
     now = _now()
     safe_logs = (logs or "")[-MAX_LOG_CHARS:]
     with database.connect_postgres() as connection:
