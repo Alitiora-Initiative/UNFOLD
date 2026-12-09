@@ -1,6 +1,7 @@
 """FastAPI application and HTTP API for UNFOLD."""
 import asyncio
 import base64
+import hashlib
 import os
 import re
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -515,10 +516,15 @@ async def download_build_result_bundle(
         ) from exc
     safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(record["project_name"])).strip("-").lower() or "unfold-build"
     safe_job_id = re.sub(r"[^a-zA-Z0-9_-]+", "", str(record["id"]))[:36] or "result"
+    archive_sha256 = hashlib.sha256(archive).hexdigest()
     return StreamingResponse(
         iter([archive]),
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}-{safe_job_id}-build.zip"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}-{safe_job_id}-build.zip"',
+            "X-UNFOLD-Bundle-Format": "unfold.build-result.v1",
+            "X-UNFOLD-Bundle-SHA256": archive_sha256,
+        },
     )
 
 
