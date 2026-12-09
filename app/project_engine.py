@@ -121,6 +121,11 @@ def _validate_runner_layout(document: CodeProjectDocument, profile: str) -> None
                 "A build-ready Solidity project needs a root foundry.toml and at least one .sol contract.",
                 status_code=422,
             )
+        if not any(path.startswith("test/") and path.endswith(".sol") for path in paths):
+            raise ProjectGenerationError(
+                "A build-ready Solidity project needs at least one Foundry test contract under test/.",
+                status_code=422,
+            )
     elif profile == "native":
         c_sources = [path for path in paths if path.endswith(".c")]
         cpp_sources = [
