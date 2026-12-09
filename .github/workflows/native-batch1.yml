@@ -9,6 +9,10 @@ on:
     paths: ["native/**", "desktop/**", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
