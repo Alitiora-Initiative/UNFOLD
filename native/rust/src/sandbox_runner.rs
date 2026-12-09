@@ -1124,9 +1124,15 @@ fn run_macos(
     unsafe {
         command.pre_exec(move || {
             if attach_terminal {
-                create_process_session()?;
+                create_process_session().map_err(|error| {
+                    io::Error::new(error.kind(), format!("create interactive PTY session: {error}"))
+                })?;
                 if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
-                    return Err(io::Error::last_os_error());
+                    let error = io::Error::last_os_error();
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("claim inherited PTY as controlling terminal: {error}"),
+                    ));
                 }
             }
             set_posix_limits(&posix_limits)
@@ -1171,8 +1177,13 @@ fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
 (allow file-write* (subpath "{workspace}") (subpath "{temp}"))
 (allow file-write-data (require-all (path "/dev/null") (vnode-type CHARACTER-DEVICE)))
 (allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))
-(allow file-read* file-write* (literal "/dev/tty"))
+; PTY slaves created before sandbox entry can carry the kernel-assigned
+; com.apple.sandbox.pty extension. Permit only those slave character devices.
+(allow file-read* file-write* (require-all (regex #"^/dev/ttys[0-9]+") (extension "com.apple.sandbox.pty")))
+; The inherited slave may not carry the extension, but terminal ioctl remains
+; required for TIOCSCTTY and shell terminal detection.
 (allow file-ioctl (regex #"^/dev/ttys[0-9]+"))
+(allow file-read* file-write* (literal "/dev/tty"))
 (allow pseudo-tty)
 (deny network*)
 (allow sysctl-read)
