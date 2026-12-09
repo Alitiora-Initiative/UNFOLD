@@ -113,6 +113,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Compile all core targets for macOS
         run: cargo check --manifest-path native/rust/Cargo.toml --all-targets
+      - name: Run macOS core tests, including native resource-limit probes
+        run: cargo test --manifest-path native/rust/Cargo.toml --lib
 
   windows-core:
     name: Windows shared core compile
