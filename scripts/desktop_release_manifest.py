@@ -91,7 +91,7 @@ def build_release_metadata(directory: Path) -> tuple[bytes, bytes]:
         if not path.is_file():
             continue
         relative = path.relative_to(output).as_posix()
-        if any(character in relative for character in ("\\n", "\\r", "\\0")):
+        if any(character in relative for character in ("\n", "\r", "\0")):
             raise ValueError(f"Release artifact path contains a control character: {relative!r}")
         size_bytes = path.stat().st_size
         digest = sha256_file(path)
