@@ -1124,14 +1124,29 @@ fn run_macos(
     unsafe {
         command.pre_exec(move || {
             if attach_terminal {
-                create_process_session().map_err(|error| {
-                    io::Error::new(error.kind(), format!("create interactive PTY session: {error}"))
-                })?;
-                if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as libc::c_ulong, 0) != 0 {
-                    let error = io::Error::last_os_error();
+                // portable-pty creates the session leader and assigns the slave
+                // PTY as its controlling terminal before sandbox-exec starts.
+                // Calling setsid/TIOCSCTTY here would try to steal a terminal
+                // already owned by this session and fails with EPERM on Darwin.
+                for descriptor in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+                    if libc::isatty(descriptor) != 1 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::NotConnected,
+                            format!("inherited PTY descriptor {descriptor} is not a terminal"),
+                        ));
+                    }
+                }
+                let foreground_group = libc::tcgetpgrp(libc::STDIN_FILENO);
+                if foreground_group < 0 {
                     return Err(io::Error::new(
-                        error.kind(),
-                        format!("claim inherited PTY as controlling terminal: {error}"),
+                        io::Error::last_os_error().kind(),
+                        format!("read inherited PTY foreground process group: {}", io::Error::last_os_error()),
+                    ));
+                }
+                if foreground_group != libc::getpgrp() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "sandbox launcher is not in the inherited PTY foreground process group",
                     ));
                 }
             }
