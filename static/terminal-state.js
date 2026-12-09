@@ -59,3 +59,28 @@ export function isNewOutputSequence(lastSequence, incomingSequence) {
     && incomingSequence > 0
     && incomingSequence > lastSequence;
 }
+
+
+/**
+ * Reconcile a persisted renderer cursor with the native PTY's authoritative
+ * retained-history window after a replay-gap notification.
+ *
+ * If the renderer fell behind, return the sequence immediately before the
+ * oldest retained chunk so that chunk is accepted. If the renderer cursor is
+ * ahead of the live PTY, clamp it to the PTY's latest sequence so future output
+ * is not suppressed indefinitely.
+ */
+export function reconcileReplayGapCursor(currentSequence, oldestSequence, latestSequence) {
+  const current = Number.isSafeInteger(currentSequence) && currentSequence >= 0
+    ? currentSequence
+    : 0;
+  const oldest = Number.isSafeInteger(oldestSequence) && oldestSequence >= 1
+    ? oldestSequence
+    : 1;
+  const latest = Number.isSafeInteger(latestSequence) && latestSequence >= 0
+    ? latestSequence
+    : current;
+
+  if (current > latest) return latest;
+  return Math.max(current, oldest - 1);
+}
