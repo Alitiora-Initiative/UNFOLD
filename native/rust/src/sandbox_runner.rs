@@ -1429,6 +1429,89 @@ unsafe fn appcontainer_local_data_folder(
 }
 
 #[cfg(windows)]
+unsafe fn grant_appcontainer_workspace_acl(
+    workspace: &Path,
+    app_sid: windows_sys::Win32::Security::PSID,
+) -> io::Result<()> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::{HLOCAL, LocalFree},
+        Security::DACL_SECURITY_INFORMATION,
+        Security::Authorization::{
+            GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
+            EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
+            TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP,
+        },
+    };
+
+    // AppContainer access is the intersection of the normal user DACL and the
+    // package-SID DACL. The profile AC directory is private to the package,
+    // but nested workspace directories created by the medium-integrity host
+    // must carry an inheritable package-SID ACE explicitly.
+    const FILE_ALL_ACCESS_MASK: u32 = 0x001F_01FF;
+    const OBJECT_AND_CONTAINER_INHERIT: u32 = 0x0000_0003;
+
+    let path = wide(workspace.as_os_str());
+    let mut old_acl = ptr::null_mut();
+    let mut descriptor = ptr::null_mut();
+    let status = GetNamedSecurityInfoW(
+        path.as_ptr() as *mut u16,
+        1, // SE_FILE_OBJECT
+        DACL_SECURITY_INFORMATION,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        &mut old_acl,
+        ptr::null_mut(),
+        &mut descriptor,
+    );
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+
+    let trustee = TRUSTEE_W {
+        pMultipleTrustee: ptr::null_mut(),
+        MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+        TrusteeForm: TRUSTEE_IS_SID,
+        TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+        ptstrName: app_sid as *mut u16,
+    };
+    let entry = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: FILE_ALL_ACCESS_MASK,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: OBJECT_AND_CONTAINER_INHERIT,
+        Trustee: trustee,
+    };
+    let mut new_acl = ptr::null_mut();
+    let acl_status = SetEntriesInAclW(1, &entry, old_acl, &mut new_acl);
+    if acl_status != 0 {
+        if !descriptor.is_null() {
+            LocalFree(descriptor as HLOCAL);
+        }
+        return Err(io::Error::from_raw_os_error(acl_status as i32));
+    }
+
+    let set_status = SetNamedSecurityInfoW(
+        path.as_ptr() as *mut u16,
+        1, // SE_FILE_OBJECT
+        DACL_SECURITY_INFORMATION,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        new_acl,
+        ptr::null_mut(),
+    );
+    if !new_acl.is_null() {
+        LocalFree(new_acl as HLOCAL);
+    }
+    if !descriptor.is_null() {
+        LocalFree(descriptor as HLOCAL);
+    }
+    if set_status != 0 {
+        return Err(io::Error::from_raw_os_error(set_status as i32));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 #[derive(Default)]
 struct WorkspaceCopyBudget {
     entries: usize,
@@ -1732,6 +1815,10 @@ fn run_windows(
         // Newly copied files/directories inherit it and remain writable to the
         // AppContainer process without weakening the host workspace ACLs.
         fs::create_dir(&execution_workspace)?;
+        // Scope full package-SID access to this disposable staged directory.
+        // The inheritable ACE applies to source files, build outputs, HOME and
+        // TEMP children created below it, without changing host project ACLs.
+        unsafe { grant_appcontainer_workspace_acl(&execution_workspace, app_sid)?; }
         Ok(())
     })();
 
