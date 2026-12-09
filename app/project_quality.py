@@ -21,7 +21,7 @@ def _has_test_or_verification(paths: set[str]) -> bool:
             return True
         if name in {"verify.sh", "verify.ps1", "verify.py"}:
             return True
-        if path.startswith(("tests/", "test/")) and name.endswith((".py", ".js", ".jsx", ".ts", ".tsx", ".sol")):
+        if path.startswith(("tests/", "test/")) and name.endswith((".py", ".js", ".jsx", ".ts", ".tsx", ".sol", ".rs", ".cs", ".c", ".cc", ".cpp", ".cxx", ".sh", ".bash", ".ps1")):
             return True
         if path.startswith("scripts/") and name.startswith(("verify.", "check.", "test.")):
             return True
