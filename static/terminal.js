@@ -180,7 +180,11 @@ import {
         oldest,
         latest,
       );
-      terminal.write(`\r\n[Recovery note: output before sequence ${oldest} is no longer in the bounded replay buffer.]\r\n`);
+      if (event.cursor_ahead === true) {
+        terminal.write("\r\n[Recovery note: the saved output cursor was ahead of the live PTY and has been realigned.]\r\n");
+      } else {
+        terminal.write(`\r\n[Recovery note: output before sequence ${oldest} is no longer in the bounded replay buffer.]\r\n`);
+      }
       saveRecovery(lastOutputSequence);
     } else if (event.kind === "exit" || event.kind === "error") {
       finishSession(event);
