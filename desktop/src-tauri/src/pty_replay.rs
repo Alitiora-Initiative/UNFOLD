@@ -84,10 +84,13 @@ mod tests {
         let snapshot = buffer.snapshot_after(1);
         assert!(!snapshot.missed_output);
         assert_eq!(snapshot.latest_sequence, 2);
-        assert_eq!(snapshot.chunks, vec![ReplayChunk {
-            sequence: 2,
-            bytes: b"second".to_vec(),
-        }]);
+        assert_eq!(
+            snapshot.chunks,
+            vec![ReplayChunk {
+                sequence: 2,
+                bytes: b"second".to_vec(),
+            }]
+        );
     }
 
     #[test]
@@ -101,7 +104,10 @@ mod tests {
         assert!(snapshot.missed_output);
         assert!(snapshot.oldest_sequence > 1);
         assert_eq!(snapshot.latest_sequence, 160);
-        assert_eq!(snapshot.chunks.first().unwrap().sequence, snapshot.oldest_sequence);
+        assert_eq!(
+            snapshot.chunks.first().unwrap().sequence,
+            snapshot.oldest_sequence
+        );
     }
 
     #[test]

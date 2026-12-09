@@ -348,7 +348,9 @@ impl PtySessionManager {
             .map_err(|_| "Native PTY session registry is unavailable.".to_string())?
             .get(session_id)
             .cloned()
-            .ok_or_else(|| "PTY session is no longer active in this desktop process.".to_string())?;
+            .ok_or_else(|| {
+                "PTY session is no longer active in this desktop process.".to_string()
+            })?;
 
         // Subscribe before taking the replay snapshot. Any output racing with the
         // snapshot is present in either the snapshot or the broadcast receiver;
@@ -441,10 +443,13 @@ impl PtySessionManager {
                 .cloned()
                 .ok_or_else(|| "PTY session was not found or is already closed.".to_string())?
         };
-        tokio::time::timeout(Duration::from_secs(1), entry.command_tx.send(PtyCommand::Close))
-            .await
-            .map_err(|_| "PTY command queue did not accept the close request.".to_string())?
-            .map_err(|_| "PTY session has already disconnected.".to_string())?;
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            entry.command_tx.send(PtyCommand::Close),
+        )
+        .await
+        .map_err(|_| "PTY command queue did not accept the close request.".to_string())?
+        .map_err(|_| "PTY session has already disconnected.".to_string())?;
         let mut done = entry.done_rx;
         tokio::time::timeout(Duration::from_secs(6), async {
             if !*done.borrow() {
@@ -909,10 +914,8 @@ mod tests {
 
     #[test]
     fn managed_directory_guard_rejects_regular_files() {
-        let base = std::env::temp_dir().join(format!(
-            "unfold-pty-dir-{}",
-            random_session_id().unwrap()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("unfold-pty-dir-{}", random_session_id().unwrap()));
         std::fs::create_dir_all(&base).expect("temporary parent");
         let file = base.join("not-a-directory");
         std::fs::write(&file, b"x").expect("temporary file");

@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use hmac::{Hmac, Mac};
+use serde::Deserialize;
+use sha2::Sha256;
 use std::{
     io::{BufReader, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -11,9 +14,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use hmac::{Hmac, Mac};
-use serde::Deserialize;
-use sha2::Sha256;
 use tauri::{ipc::Channel, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 mod daemon;
@@ -164,7 +164,10 @@ fn service_ready(address: &str, local_token: &str) -> bool {
         return false;
     }
     let mut response_bytes = Vec::new();
-    if BufReader::new(stream).read_to_end(&mut response_bytes).is_err() {
+    if BufReader::new(stream)
+        .read_to_end(&mut response_bytes)
+        .is_err()
+    {
         return false;
     }
     let response = String::from_utf8_lossy(&response_bytes);
@@ -373,7 +376,11 @@ mod tests {
 
         assert!(verify_desktop_handshake(&token, &challenge, &proof));
         assert!(!verify_desktop_handshake(&token, &"c".repeat(64), &proof));
-        assert!(!verify_desktop_handshake(&"d".repeat(64), &challenge, &proof));
+        assert!(!verify_desktop_handshake(
+            &"d".repeat(64),
+            &challenge,
+            &proof
+        ));
         assert!(!verify_desktop_handshake(&token, &challenge, "not-hex"));
     }
 
