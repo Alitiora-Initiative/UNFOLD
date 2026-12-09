@@ -56,10 +56,24 @@ architecture as the Tauri host. Then run:
     cargo tauri build
 
 The desktop release workflow automates platform-specific sidecar builds,
-native packaging and artifact collection. The generated Tauri build manifest
-and remote capability both include the seven-command PTY/core-status allowlist,
-including `pty_attach` for renderer-reload recovery. Installers are not declared
-available until that workflow has produced and smoke-tested artifacts.
+native packaging, unsigned artifact collection and integrity metadata. Each
+platform bundle receives `UNFOLD_DESKTOP_RELEASE.json` and `SHA256SUMS.txt`.
+The release manifest records the Tauri version, source commit/ref, host
+OS/architecture and each installer file's size and SHA-256 digest. The checksum
+file covers the installer artifacts and the release manifest. These checksums
+detect accidental or post-build modification; they do not authenticate the
+publisher. Artifacts remain explicitly unsigned until platform signing keys,
+notarization credentials and signed update metadata are configured.
+
+For a local package build, generate metadata after `cargo tauri build`:
+
+    python scripts/desktop_release_manifest.py --directory desktop/src-tauri/target/release/bundle
+
+The generated Tauri build manifest and remote capability both include the
+seven-command PTY/core-status allowlist, including `pty_attach` for
+renderer-reload recovery. Installers are not declared released until the
+platform artifacts have been installed and smoke-tested on clean target
+machines.
 
 ## Security model
 
