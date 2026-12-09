@@ -1130,7 +1130,7 @@ fn bounded_posix_limit(requested: u64, current: libc::rlimit) -> libc::rlimit {
     // Lower the child's soft limit without attempting to raise the inherited
     // hard limit. Darwin rejects setrlimit requests above that hard limit.
     libc::rlimit {
-        rlim_cur: (requested as libc::rlim_t).min(current.rlim_max),
+        rlim_cur: (requested as libc::rlim_t).min(current.rlim_cur).min(current.rlim_max),
         rlim_max: current.rlim_max,
     }
 }
@@ -2103,8 +2103,11 @@ mod tests {
     fn darwin_limits_never_raise_the_inherited_hard_limit() {
         let inherited = libc::rlimit { rlim_cur: 64, rlim_max: 128 };
         let bounded = bounded_posix_limit(256, inherited);
-        assert_eq!(bounded.rlim_cur, 128);
+        assert_eq!(bounded.rlim_cur, 64);
         assert_eq!(bounded.rlim_max, 128);
+        let stricter = bounded_posix_limit(32, inherited);
+        assert_eq!(stricter.rlim_cur, 32);
+        assert_eq!(stricter.rlim_max, 128);
     }
 
     #[test]
