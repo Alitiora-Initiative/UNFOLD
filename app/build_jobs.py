@@ -223,6 +223,24 @@ def get_job(job_id: str, owner_id: str) -> dict | None:
     return _row_to_public(row) if row else None
 
 
+def get_job_bundle_record(job_id: str, owner_id: str) -> dict | None:
+    """Return an owner-scoped internal export record including the source snapshot.
+
+    The API must pass this only to the deterministic bundle builder. The raw
+    source_json field is intentionally not included in ordinary job responses.
+    """
+    with _connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM build_jobs WHERE id = ? AND owner_id = ?",
+            (job_id, owner_id),
+        ).fetchone()
+    if row is None:
+        return None
+    record = _row_to_public(row)
+    record["source_json"] = str(row["source_json"])
+    return record
+
+
 def list_project_jobs(project_id: str, owner_id: str, limit: int = 10) -> list[dict]:
     with _connect() as connection:
         rows = connection.execute(
