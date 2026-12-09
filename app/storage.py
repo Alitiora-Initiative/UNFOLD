@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -14,6 +15,57 @@ from app import database
 DB_PATH = Path(os.getenv("DATABASE_PATH", "data/unfold.sqlite3"))
 
 
+def _secure_desktop_sqlite_path() -> None:
+    """Harden the desktop-local SQLite path before opening it.
+
+    POSIX desktop mode requires a real private directory (0700) and a regular
+    database file (0600). Windows relies on the per-user Tauri AppData ACL; the
+    runtime rejects a symlink database/path but does not claim an explicit DACL
+    has been installed.
+    """
+    if os.getenv("UNFOLD_DESKTOP_MODE", "").strip() != "1":
+        return
+    parent = DB_PATH.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    try:
+        parent_metadata = parent.lstat()
+    except OSError as exc:
+        raise RuntimeError("The desktop database directory is unavailable.") from exc
+    if stat.S_ISLNK(parent_metadata.st_mode) or not stat.S_ISDIR(parent_metadata.st_mode):
+        raise RuntimeError("The desktop database directory must be a real, non-symlink directory.")
+    if parent.resolve() != parent.absolute():
+        raise RuntimeError("The desktop database directory path must not traverse symlinked ancestors.")
+    try:
+        database_metadata = DB_PATH.lstat()
+    except FileNotFoundError:
+        database_metadata = None
+    except OSError as exc:
+        raise RuntimeError("The desktop database file could not be inspected safely.") from exc
+    if database_metadata is not None and (
+        stat.S_ISLNK(database_metadata.st_mode)
+        or not stat.S_ISREG(database_metadata.st_mode)
+    ):
+        raise RuntimeError("The desktop SQLite database must be a regular, non-symlink file.")
+
+    if os.name == "posix":
+        os.chmod(parent, 0o700)
+        if database_metadata is not None:
+            os.chmod(DB_PATH, 0o600)
+
+
+def _restrict_desktop_sqlite_file() -> None:
+    if os.getenv("UNFOLD_DESKTOP_MODE", "").strip() != "1" or os.name != "posix":
+        return
+    try:
+        os.chmod(DB_PATH, 0o600)
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(str(DB_PATH) + suffix)
+            if sidecar.exists() and not sidecar.is_symlink() and sidecar.is_file():
+                os.chmod(sidecar, 0o600)
+    except OSError as exc:
+        raise RuntimeError("Could not enforce owner-only permissions on desktop SQLite storage.") from exc
+
+
 def _ensure_column(connection: sqlite3.Connection, table: str, column: str, definition: str) -> None:
     columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
     if column not in columns:
@@ -23,12 +75,15 @@ def _ensure_column(connection: sqlite3.Connection, table: str, column: str, defi
 def _connect():
     if database.is_postgres_configured():
         return database.connect_postgres()
+    _secure_desktop_sqlite_path()
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=8.0)
+    _restrict_desktop_sqlite_file()
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 8000")
     connection.execute("PRAGMA journal_mode = WAL")
+    _restrict_desktop_sqlite_file()
     connection.execute("PRAGMA synchronous = NORMAL")
     connection.execute(
         """
