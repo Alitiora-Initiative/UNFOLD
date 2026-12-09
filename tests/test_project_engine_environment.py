@@ -232,7 +232,7 @@ def test_refinement_drops_a_stale_committed_environment_lock(monkeypatch):
         ("rust", ["src/main.rs"], "root Cargo.toml"),
         ("go", ["main.go"], "root go.mod"),
         ("dotnet", ["Program.cs"], ".csproj"),
-        ("typescript", ["src/app.tsx"], ".ts source"),
+        ("typescript", ["src/app.ts", "src/app.tsx"], "plain .ts files only"),
         ("solidity", ["src/Token.sol"], "foundry.toml"),
         ("native", ["main.c", "helper.c"], "Multi-file"),
     ],
