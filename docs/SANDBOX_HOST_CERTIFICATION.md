@@ -12,7 +12,7 @@ The `UNFOLD native Batch 1` workflow now exercises:
 
 - Ubuntu 24.04: provisions the default offline runner rootfs, configures a delegated cgroup-v2 subtree, starts the daemon, executes a write/read command inside the Linux namespace/seccomp/cgroup path and confirms the output and workspace artifact; it then opens an interactive PTY, claims the controlling terminal, checks terminal descriptors and exchanges a line of input/output.
 - macOS 15: starts the daemon and runs the harmless sandbox probe and interactive PTY handshake through the Seatbelt and POSIX resource-limit path.
-- Windows Server 2022: starts the daemon and runs the sandbox probe and ConPTY input/output handshake through the restricted-token/AppContainer and Job Object path. The per-run workspace receives an inheritable Low-integrity mandatory label while the child is alive; the original SACL is restored before the package SID DACL grants are revoked.
+- Windows Server 2022: starts the daemon and runs the sandbox probe and ConPTY input/output handshake through the AppContainer package-SID launch and Job Object path. The process is created with `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`; the launcher does not apply `DISABLE_MAX_PRIVILEGE` to a separate restricted token. The per-run workspace receives a temporary Low-integrity mandatory label while the child is alive; the original SACL is restored before the package SID DACL grants are revoked.
 
 The jobs use GitHub-hosted OS virtual machines, not the contributor's personal desktop. Their results are real-host smoke evidence for those runner images and that commit; they do not certify every supported host configuration.
 
@@ -72,7 +72,7 @@ The smoke test does not yet prove:
 
 - that a hostile process cannot escape the namespace, Seatbelt profile or AppContainer;
 - that network access is denied under all syscall/API paths;
-- that memory, CPU, process, file-descriptor, disk and output budgets resist adversarial pressure;
+- that memory, CPU, process, file-descriptor, disk and output budgets resist adversarial pressure; macOS currently has no per-job memory or process-count ceiling, so that platform is not memory-quota isolated;
 - that cancellation reliably kills every descendant and that all cgroups, ACLs, temporary profiles and workspaces are cleaned after abnormal exits;
 - that separate OS users or concurrent tenants cannot access one another's workspaces;
 - that the PTY's xterm/VT behavior is compatible with every full-screen terminal program.
