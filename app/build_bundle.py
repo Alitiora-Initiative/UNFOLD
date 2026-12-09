@@ -24,6 +24,18 @@ LOG_NAME = "build.log"
 CHECKSUMS_NAME = "SHA256SUMS.txt"
 MAX_SOURCE_BYTES = 220_000
 MAX_LOG_BYTES = 24_000
+MAX_EVIDENCE_BYTES = 64 * 1024
+
+
+def _tail_utf8_bytes(value: str, limit: int) -> bytes:
+    """Return the last limit UTF-8 bytes without starting inside a code point."""
+    payload = value.encode("utf-8", errors="replace")
+    if len(payload) <= limit:
+        return payload
+    start = len(payload) - limit
+    while start < len(payload) and payload[start] & 0b1100_0000 == 0b1000_0000:
+        start += 1
+    return payload[start:]
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -83,10 +95,14 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
     if not isinstance(build_evidence, dict):
         build_evidence = {}
 
+    evidence_payload = _canonical_json(build_evidence)
+    if len(evidence_payload) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Build evidence exceeds the result bundle size limit.")
+
     logs = job.get("logs") or ""
     if not isinstance(logs, str):
         logs = str(logs)
-    log_payload = logs[-MAX_LOG_BYTES:].encode("utf-8", errors="replace")
+    log_payload = _tail_utf8_bytes(logs, MAX_LOG_BYTES)
 
     result_manifest = {
         "format": BUNDLE_FORMAT,
@@ -148,7 +164,7 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
         *source_payloads,
         (MANIFEST_NAME, _canonical_json(result_manifest)),
         (BUILD_MANIFEST_NAME, _canonical_json(build_manifest)),
-        (EVIDENCE_NAME, _canonical_json(build_evidence)),
+        (EVIDENCE_NAME, evidence_payload),
         (LOG_NAME, log_payload),
     ]
     checksums = "".join(
