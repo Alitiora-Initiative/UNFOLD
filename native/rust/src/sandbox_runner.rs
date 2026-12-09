@@ -1670,62 +1670,6 @@ unsafe fn apply_appcontainer_low_integrity(path: &Path) -> io::Result<AppContain
 }
 
 #[cfg(windows)]
-unsafe fn enable_appcontainer_traverse_privilege(token: windows_sys::Win32::Foundation::HANDLE) -> io::Result<()> {
-    use windows_sys::Win32::{
-        Foundation::{GetLastError, SetLastError, ERROR_NOT_ALL_ASSIGNED, ERROR_SUCCESS},
-        Security::{
-            AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES,
-            TOKEN_PRIVILEGES, SE_PRIVILEGE_ENABLED,
-        },
-    };
-
-    // DISABLE_MAX_PRIVILEGE also disables SeChangeNotifyPrivilege (bypass
-    // traverse checking). Without it, relative file access must pass a package
-    // SID ACE on every ancestor directory, including protected OS directories.
-    // Restore only this narrowly scoped traversal privilege; the AppContainer
-    // package SID, Low IL and absent capabilities still enforce the boundary.
-    let privilege_name = wide("SeChangeNotifyPrivilege");
-    let mut luid = std::mem::zeroed();
-    if LookupPrivilegeValueW(std::ptr::null(), privilege_name.as_ptr(), &mut luid) == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("resolve SeChangeNotifyPrivilege: {}", io::Error::last_os_error()),
-        ));
-    }
-    let privileges = TOKEN_PRIVILEGES {
-        PrivilegeCount: 1,
-        Privileges: [LUID_AND_ATTRIBUTES {
-            Luid: luid,
-            Attributes: SE_PRIVILEGE_ENABLED,
-        }],
-    };
-    // The API reports partial assignment via GetLastError even when its
-    // return value is nonzero. Clear any stale thread error first.
-    SetLastError(ERROR_SUCCESS);
-    if AdjustTokenPrivileges(
-        token,
-        0,
-        &privileges,
-        std::mem::size_of::<TOKEN_PRIVILEGES>() as u32,
-        std::ptr::null_mut(),
-        std::ptr::null_mut(),
-    ) == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("enable SeChangeNotifyPrivilege in restricted AppContainer token: {}", io::Error::last_os_error()),
-        ));
-    }
-    let status = GetLastError();
-    if status == ERROR_NOT_ALL_ASSIGNED {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "restricted AppContainer token does not contain SeChangeNotifyPrivilege",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
 unsafe fn windows_create_process(
     request: &SandboxExecRequest,
     workspace: &Path,
@@ -1740,10 +1684,7 @@ unsafe fn windows_create_process(
     };
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
-        Security::{
-            CreateRestrictedToken, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
-            DISABLE_MAX_PRIVILEGE, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
-        },
+        Security::{SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES},
         System::JobObjects::{
             CreateJobObjectW, AssignProcessToJobObject, SetInformationJobObject,
             TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -1753,10 +1694,10 @@ unsafe fn windows_create_process(
         },
         System::Pipes::CreatePipe,
         System::Threading::{
-            CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
-            InitializeProcThreadAttributeList, DeleteProcThreadAttributeList, ResumeThread,
-            TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
-            CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+            CreateProcessW, GetExitCodeProcess, InitializeProcThreadAttributeList,
+            DeleteProcThreadAttributeList, ResumeThread, TerminateProcess,
+            UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED,
+            CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
             PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
             STARTF_USESTDHANDLES, STARTUPINFOEXW,
         },
@@ -1769,23 +1710,11 @@ unsafe fn windows_create_process(
     let workspace_w = wide(process_workspace.as_os_str());
     let mut command_w = wide(&quote_windows_command_line(&executable, &request.arguments));
     let mut environment = windows_environment(request)?;
-    let mut token: HANDLE = ptr::null_mut();
-    let mut restricted_token: HANDLE = ptr::null_mut();
-    if OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY, &mut token) == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let token_result = CreateRestrictedToken(
-        token, DISABLE_MAX_PRIVILEGE, 0, ptr::null(), 0, ptr::null(), 0, ptr::null(), &mut restricted_token,
-    );
-    CloseHandle(token);
-    if token_result == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if let Err(error) = enable_appcontainer_traverse_privilege(restricted_token) {
-        CloseHandle(restricted_token);
-        return Err(error);
-    }
-
+    // Let CreateProcessW construct the AppContainer token from the package SID
+    // attribute. Avoid DISABLE_MAX_PRIVILEGE here: it disables the standard
+    // SeChangeNotifyPrivilege and makes relative workspace paths fail unless
+    // every protected ancestor directory is modified with a package SID ACE.
+    // Windows' AppContainer token already applies the package/Low-IL boundary.
     let mut capabilities = SECURITY_CAPABILITIES {
         AppContainerSid: app_sid,
         Capabilities: ptr::null_mut(),
@@ -1795,13 +1724,11 @@ unsafe fn windows_create_process(
     let mut attribute_bytes = 0usize;
     let _ = InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut attribute_bytes);
     if attribute_bytes == 0 {
-        CloseHandle(restricted_token);
         return Err(io::Error::last_os_error());
     }
     let mut attribute_storage = vec![0usize; (attribute_bytes + std::mem::size_of::<usize>() - 1) / std::mem::size_of::<usize>()];
     let attribute_list = attribute_storage.as_mut_ptr() as *mut _;
     if InitializeProcThreadAttributeList(attribute_list, 1, 0, &mut attribute_bytes) == 0 {
-        CloseHandle(restricted_token);
         return Err(io::Error::last_os_error());
     }
     if UpdateProcThreadAttribute(
@@ -1814,7 +1741,6 @@ unsafe fn windows_create_process(
         ptr::null_mut(),
     ) == 0 {
         DeleteProcThreadAttributeList(attribute_list);
-        CloseHandle(restricted_token);
         return Err(io::Error::last_os_error());
     }
 
@@ -1833,14 +1759,12 @@ unsafe fn windows_create_process(
             };
             if CreatePipe(&mut read_pipe, &mut write_pipe, &mut security, 0) == 0 {
                 DeleteProcThreadAttributeList(attribute_list);
-                CloseHandle(restricted_token);
                 return Err(io::Error::last_os_error());
             }
             if SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0) == 0 {
                 CloseHandle(read_pipe);
                 CloseHandle(write_pipe);
                 DeleteProcThreadAttributeList(attribute_list);
-                CloseHandle(restricted_token);
                 return Err(io::Error::last_os_error());
             }
             startup.StartupInfo.hStdOutput = write_pipe;
@@ -1856,8 +1780,7 @@ unsafe fn windows_create_process(
     }
     startup.lpAttributeList = attribute_list;
     let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
-    let creation = CreateProcessAsUserW(
-        restricted_token,
+    let creation = CreateProcessW(
         executable_w.as_ptr(),
         command_w.as_mut_ptr(),
         ptr::null(),
@@ -1869,7 +1792,6 @@ unsafe fn windows_create_process(
         &mut startup.StartupInfo,
         &mut process_info,
     );
-    CloseHandle(restricted_token);
     DeleteProcThreadAttributeList(attribute_list);
     if capture_pipe { CloseHandle(write_pipe); }
     if creation == 0 {
