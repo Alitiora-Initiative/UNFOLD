@@ -1125,11 +1125,21 @@ fn seatbelt_profile(workspace: &Path, temp: &Path) -> String {
 }
 
 #[cfg(any(target_os = "macos"))]
+fn bounded_posix_limit(requested: u64, current: libc::rlimit) -> libc::rlimit {
+    // Lower the child's soft limit without attempting to raise the inherited
+    // hard limit. Darwin rejects setrlimit requests above that hard limit.
+    libc::rlimit {
+        rlim_cur: (requested as libc::rlim_t).min(current.rlim_max),
+        rlim_max: current.rlim_max,
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
     // RLIMIT_RSS aliases RLIMIT_AS in current Darwin headers, so setting both
     // is redundant. RLIMIT_NPROC is per-real-UID rather than per job; changing
     // it here would affect unrelated processes owned by the same user.
-    // Keep limits that can be applied independently to this child process.
+    // Preserve inherited hard limits and lower only the child soft limits.
     let entries = [
         ("RLIMIT_CPU", libc::RLIMIT_CPU, limits.cpu_seconds),
         ("RLIMIT_DATA", libc::RLIMIT_DATA, limits.memory_bytes),
@@ -1137,10 +1147,15 @@ fn set_posix_limits(limits: &ResourceLimits) -> io::Result<()> {
         ("RLIMIT_NOFILE", libc::RLIMIT_NOFILE, limits.max_open_files),
     ];
     for (name, resource, value) in entries {
-        let limit = libc::rlimit { rlim_cur: value as libc::rlim_t, rlim_max: value as libc::rlim_t };
+        let mut current = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+        if unsafe { libc::getrlimit(resource, current.as_mut_ptr()) } != 0 {
+            let error = io::Error::last_os_error();
+            return Err(io::Error::new(error.kind(), format!("read inherited {name}: {error}")));
+        }
+        let limit = bounded_posix_limit(value, unsafe { current.assume_init() });
         if unsafe { libc::setrlimit(resource, &limit) } != 0 {
             let error = io::Error::last_os_error();
-            return Err(io::Error::new(error.kind(), format!("set {name} to {value} bytes/count: {error}")));
+            return Err(io::Error::new(error.kind(), format!("set {name} soft limit to {}: {error}", limit.rlim_cur)));
         }
     }
     Ok(())
@@ -1280,7 +1295,7 @@ fn run_windows(
             NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_USER,
         },
         Security::Isolation::CreateAppContainerProfile,
-        Storage::FileSystem::FILE_ALL_ACCESS,
+        Storage::FileSystem::{FILE_ALL_ACCESS, FILE_READ_ATTRIBUTES, FILE_TRAVERSE},
         System::{
             Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
             JobObjects::{
@@ -1327,12 +1342,23 @@ fn run_windows(
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("AppContainer profile creation failed: HRESULT 0x{:08X}", profile_status as u32)));
     }
 
-    let acl_paths = [workspace.clone(), private_home.clone(), private_temp.clone()];
+    // The restricted AppContainer token cannot rely on SeChangeNotifyPrivilege
+    // to traverse the temporary parent directory. Grant traversal only on that
+    // parent, and full access only on the three private workspace directories.
+    let mut acl_paths = Vec::with_capacity(4);
+    if let Some(parent) = workspace.parent() {
+        acl_paths.push((parent.to_path_buf(), FILE_TRAVERSE | FILE_READ_ATTRIBUTES));
+    }
+    acl_paths.extend([
+        (workspace.clone(), FILE_ALL_ACCESS),
+        (private_home.clone(), FILE_ALL_ACCESS),
+        (private_temp.clone(), FILE_ALL_ACCESS),
+    ]);
     let mut granted_paths = Vec::with_capacity(acl_paths.len());
     let mut grant_error = None;
-    for path in &acl_paths {
-        match unsafe { update_appcontainer_workspace_acl(path, app_sid, true) } {
-            Ok(()) => granted_paths.push(path.clone()),
+    for (path, access_mask) in &acl_paths {
+        match unsafe { update_appcontainer_workspace_acl(path, app_sid, true, *access_mask) } {
+            Ok(()) => granted_paths.push((path.clone(), *access_mask)),
             Err(error) => {
                 grant_error = Some(error);
                 break;
@@ -1364,8 +1390,8 @@ fn run_windows(
         },
     };
     let mut revoke_error = None;
-    for path in granted_paths.iter().rev() {
-        if let Err(error) = unsafe { update_appcontainer_workspace_acl(path, app_sid, false) } {
+    for (path, access_mask) in granted_paths.iter().rev() {
+        if let Err(error) = unsafe { update_appcontainer_workspace_acl(path, app_sid, false, *access_mask) } {
             if revoke_error.is_none() {
                 revoke_error = Some(error);
             }
@@ -1422,6 +1448,7 @@ unsafe fn update_appcontainer_workspace_acl(
     workspace: &Path,
     app_sid: windows_sys::Win32::Security::PSID,
     grant: bool,
+    access_mask: u32,
 ) -> io::Result<()> {
     use std::ptr;
     use windows_sys::Win32::{
@@ -1432,7 +1459,6 @@ unsafe fn update_appcontainer_workspace_acl(
             EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, REVOKE_ACCESS,
             NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_USER,
         },
-        Storage::FileSystem::FILE_ALL_ACCESS,
     };
     let path = wide(workspace.as_os_str());
     let mut old_acl = ptr::null_mut();
@@ -1455,11 +1481,11 @@ unsafe fn update_appcontainer_workspace_acl(
         pMultipleTrustee: ptr::null_mut(),
         MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
         TrusteeForm: TRUSTEE_IS_SID,
-        TrusteeType: TRUSTEE_IS_USER,
+        TrusteeType: windows_sys::Win32::Security::Authorization::TRUSTEE_IS_WELL_KNOWN_GROUP,
         ptstrName: app_sid as *mut u16,
     };
     let entry = EXPLICIT_ACCESS_W {
-        grfAccessPermissions: FILE_ALL_ACCESS,
+        grfAccessPermissions: access_mask,
         grfAccessMode: if grant { GRANT_ACCESS } else { REVOKE_ACCESS },
         grfInheritance: OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
         Trustee: trustee,
@@ -2065,6 +2091,15 @@ mod tests {
         assert!(valid_environment_key("FOUNDRY_SOLC"));
         assert!(valid_environment_key("UNFOLD_RUNNER_PROFILE"));
         assert!(!valid_environment_key("LD_PRELOAD"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_limits_never_raise_the_inherited_hard_limit() {
+        let inherited = libc::rlimit { rlim_cur: 64, rlim_max: 128 };
+        let bounded = bounded_posix_limit(256, inherited);
+        assert_eq!(bounded.rlim_cur, 128);
+        assert_eq!(bounded.rlim_max, 128);
     }
 
     #[test]
