@@ -68,7 +68,7 @@ def test_docker_image_id_requires_a_valid_local_content_id(monkeypatch):
     result = build_worker._docker_image_id("/usr/bin/docker", "unfold-build-runner:1")
     assert result == "sha256:" + ("a" * 64)
     assert captured["arguments"] == [
-        "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}",
+        "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}}",
         "unfold-build-runner:1",
     ]
     assert captured["kwargs"]["timeout"] == 10
