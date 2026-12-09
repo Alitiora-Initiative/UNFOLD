@@ -299,6 +299,7 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 - DELETE /api/apps/{id} — delete a workspace.
 - GET /api/search?q=... — semantic or keyword search scoped to the owner.
 - POST /api/projects/generate — create a source project.
+- POST /api/projects/import — validate an exported UNFOLD ZIP and create a new owner-scoped project from its source snapshot.
 - POST /api/projects/{id}/refine — refine and create a new project version.
 - GET /api/projects/{id}/versions — list project versions.
 - POST /api/projects/{id}/build — queue isolated checks for the current immutable snapshot (PostgreSQL only).
