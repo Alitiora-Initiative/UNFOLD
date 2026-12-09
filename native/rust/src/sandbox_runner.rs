@@ -2231,6 +2231,46 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn appcontainer_workspace_copyback_mirrors_safe_files_and_omits_private_dirs() {
+        let root = std::env::temp_dir().join(format!(
+            "unfold-appcontainer-copyback-{}-{}",
+            std::process::id(),
+            RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let original = root.join("original");
+        let staged = root.join("profile").join("workspace");
+        fs::create_dir_all(original.join("nested")).expect("create original workspace");
+        fs::write(original.join("app.txt"), "before").expect("write initial file");
+        fs::write(original.join("nested/remove.txt"), "remove me").expect("write removable file");
+
+        copy_workspace_tree(
+            &original,
+            &staged,
+            true,
+            &mut WorkspaceCopyBudget::default(),
+        )
+        .expect("stage original workspace");
+        assert_eq!(fs::read_to_string(staged.join("app.txt")).unwrap(), "before");
+
+        fs::write(staged.join("app.txt"), "after").expect("update staged file");
+        fs::remove_file(staged.join("nested/remove.txt")).expect("remove staged file");
+        fs::write(staged.join("new.txt"), "created").expect("create staged file");
+        fs::create_dir(staged.join(".unfold-home")).expect("create private home");
+        fs::write(staged.join(".unfold-home/private.txt"), "private").expect("write private home");
+
+        sync_appcontainer_workspace_back(&staged, &original)
+            .expect("copy workspace output back safely");
+
+        assert_eq!(fs::read_to_string(original.join("app.txt")).unwrap(), "after");
+        assert_eq!(fs::read_to_string(original.join("new.txt")).unwrap(), "created");
+        assert!(!original.join("nested/remove.txt").exists());
+        assert!(!original.join(".unfold-home").exists());
+
+        fs::remove_dir_all(root).expect("remove copy-back fixture");
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_process_working_directory_removes_extended_drive_prefix() {
         use std::os::windows::ffi::OsStringExt;
         let extended = std::ffi::OsString::from_wide(&[92, 92, 63, 92, 67, 58, 92, 85, 115, 101, 114, 115]);
