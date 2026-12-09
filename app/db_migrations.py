@@ -30,7 +30,7 @@ def split_sql_statements(sql: str) -> list[str]:
         if state == "line_comment":
             current.append(char)
             index += 1
-            if char == "\\n":
+            if char == "\n":
                 state = "normal"
             continue
 
@@ -58,7 +58,7 @@ def split_sql_statements(sql: str) -> list[str]:
                 index += 1
             elif char == "'":
                 state = "normal"
-            elif char == "\\\\" and index < length:
+            elif char == "\\" and index < length:
                 current.append(sql[index])
                 index += 1
             continue
