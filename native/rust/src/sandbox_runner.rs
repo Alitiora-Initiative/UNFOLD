@@ -1346,20 +1346,23 @@ fn run_windows(
     // The restricted AppContainer token cannot rely on SeChangeNotifyPrivilege
     // to traverse the temporary parent directory. Grant traversal only on that
     // parent, and full access only on the three private workspace directories.
+    let inherited_access = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
     let mut acl_paths = Vec::with_capacity(4);
     if let Some(parent) = workspace.parent() {
-        acl_paths.push((parent.to_path_buf(), FILE_TRAVERSE | FILE_READ_ATTRIBUTES));
+        // No inheritance on the shared temporary parent: this ACE applies
+        // only to the one directory needed for path traversal.
+        acl_paths.push((parent.to_path_buf(), FILE_TRAVERSE | FILE_READ_ATTRIBUTES, 0));
     }
     acl_paths.extend([
-        (workspace.clone(), FILE_ALL_ACCESS),
-        (private_home.clone(), FILE_ALL_ACCESS),
-        (private_temp.clone(), FILE_ALL_ACCESS),
+        (workspace.clone(), FILE_ALL_ACCESS, inherited_access),
+        (private_home.clone(), FILE_ALL_ACCESS, inherited_access),
+        (private_temp.clone(), FILE_ALL_ACCESS, inherited_access),
     ]);
     let mut granted_paths = Vec::with_capacity(acl_paths.len());
     let mut grant_error = None;
-    for (path, access_mask) in &acl_paths {
-        match unsafe { update_appcontainer_workspace_acl(path, app_sid, true, *access_mask) } {
-            Ok(()) => granted_paths.push((path.clone(), *access_mask)),
+    for (path, access_mask, inheritance_flags) in &acl_paths {
+        match unsafe { update_appcontainer_workspace_acl(path, app_sid, true, *access_mask, *inheritance_flags) } {
+            Ok(()) => granted_paths.push((path.clone(), *access_mask, *inheritance_flags)),
             Err(error) => {
                 grant_error = Some(error);
                 break;
@@ -1391,8 +1394,8 @@ fn run_windows(
         },
     };
     let mut revoke_error = None;
-    for (path, access_mask) in granted_paths.iter().rev() {
-        if let Err(error) = unsafe { update_appcontainer_workspace_acl(path, app_sid, false, *access_mask) } {
+    for (path, access_mask, inheritance_flags) in granted_paths.iter().rev() {
+        if let Err(error) = unsafe { update_appcontainer_workspace_acl(path, app_sid, false, *access_mask, *inheritance_flags) } {
             if revoke_error.is_none() {
                 revoke_error = Some(error);
             }
@@ -1450,11 +1453,12 @@ unsafe fn update_appcontainer_workspace_acl(
     app_sid: windows_sys::Win32::Security::PSID,
     grant: bool,
     access_mask: u32,
+    inheritance_flags: u32,
 ) -> io::Result<()> {
     use std::ptr;
     use windows_sys::Win32::{
         Foundation::{HLOCAL, LocalFree},
-        Security::{DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, CONTAINER_INHERIT_ACE},
+        Security::DACL_SECURITY_INFORMATION,
         Security::Authorization::{
             GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
             EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, REVOKE_ACCESS,
@@ -1488,7 +1492,7 @@ unsafe fn update_appcontainer_workspace_acl(
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: access_mask,
         grfAccessMode: if grant { GRANT_ACCESS } else { REVOKE_ACCESS },
-        grfInheritance: OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+        grfInheritance: inheritance_flags,
         Trustee: trustee,
     };
     let mut new_acl = ptr::null_mut();
