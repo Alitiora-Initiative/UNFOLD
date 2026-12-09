@@ -107,8 +107,8 @@ readiness can be claimed.
 - macOS: signed and notarized DMG/PKG; test Gatekeeper and supported CPUs.
 - Linux: signed package metadata and AppImage or deb; test clean install,
   desktop entry, permissions and removal.
-- Every artifact needs SHA-256 checksums, SBOM, source revision, provenance,
-  license inventory, dependency scan and smoke-test report.
+- The desktop release workflow now emits a per-platform JSON manifest with source revision, OS/architecture, installer file sizes and SHA-256 hashes, plus a checksum file covering every installer and the manifest. These metadata files are unsigned integrity evidence, not publisher authentication.
+- Remaining supply-chain gates: SBOM, signed provenance/attestation, license inventory, dependency scan and target-host smoke-test report.
 - Update manifests must be signed; rollback must be possible.
 - No release may claim signing, notarization, auto-update or terminal isolation
   until the implementation and external credentials are verified.
