@@ -56,7 +56,14 @@ architecture as the Tauri host. Then run:
     cargo tauri build
 
 The desktop release workflow automates platform-specific sidecar builds,
-native packaging, unsigned artifact collection and integrity metadata. Each
+native packaging, unsigned artifact collection and integrity metadata. Before
+packaging, each Ubuntu, Windows and macOS job also builds the core daemon,
+control client, sandbox launcher and PTY smoke tool, then runs the real-host
+sandbox write/read probe and terminal handshake. The Ubuntu job provisions the
+default runner rootfs and delegated cgroup-v2 subtree; Windows verifies that
+its process runs from the AppContainer profile-owned `Packages/.../AC`
+workspace and that files are copied back; macOS exercises the Seatbelt policy.
+These are host smoke tests, not adversarial security certification. Each
 platform bundle receives `UNFOLD_DESKTOP_RELEASE.json` and `SHA256SUMS.txt`.
 The release manifest records the Tauri version, source commit/ref, host
 OS/architecture and each installer file's size and SHA-256 digest. The checksum
