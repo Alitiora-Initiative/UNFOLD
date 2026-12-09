@@ -471,7 +471,7 @@ async def download_project_environment_lock(
     if not isinstance(lock, dict):
         raise HTTPException(status_code=500, detail="The trusted environment lock could not be generated.")
     payload = (
-        json.dumps(lock, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\\n"
+        json.dumps(lock, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
     ).encode("utf-8")
     semantic_digest = environment["lock"]["sha256"]
     archive_digest = hashlib.sha256(payload).hexdigest()
