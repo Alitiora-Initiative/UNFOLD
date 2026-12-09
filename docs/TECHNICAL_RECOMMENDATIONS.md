@@ -68,15 +68,15 @@ Do not position UNFOLD as a replacement for every editor, IDE, cloud platform, g
 
 **Goal:** a project checked out on another supported machine should resolve to the same declared toolchain and inputs, with clear evidence when it cannot.
 
-1. Introduce a versioned, schema-validated **unfold.project.toml** (or equivalent) for project identity, source roots, language/toolchain profiles, target OS/architecture, build/test commands, resource limits and policy references.
-2. Introduce a separate **unfold.environment.lock** or generated lock representation for resolved runtime/compiler versions, OCI image digests, package lockfiles, downloaded tool checksums and relevant system dependencies.
+1. **First increment implemented:** optional versioned `unfold.project.toml` v1 validates saved project identity, registered runner profile, the current `linux-x86_64` target and the fixed registered-profile dependency policy. Unknown fields, user commands, arbitrary images, mounts, secrets and network settings are rejected. Extend this contract later with explicit source roots, OS/architecture matrix and policy-version references only when those fields are enforced end to end.
+2. **First increment implemented:** `unfold.environment.lock` is derived from the descriptor and trusted runner registry, can be downloaded by the project owner, may be committed as `unfold.environment.lock.json` and is revalidated against the registry at build time. It currently locks the profile/reference and offline policy; the worker resolves the local image ID at execution time. Full compiler/package versions, OCI digest resolution at queue time, package lockfiles and system dependency checksums remain future work.
 3. Build adapters rather than invent a closed ecosystem:
    - import/export Dev Container configuration (**devcontainer.json**);
    - understand Dockerfile and Compose references;
    - recognise existing ecosystem lockfiles (**Cargo.lock**, **go.sum**, **packages.lock.json**, **uv.lock**/**poetry.lock**, npm/pnpm/yarn lockfiles and Foundry/Solidity configuration);
    - support Nix **flake.nix** / **flake.lock** as an optional advanced environment path.
 4. Resolve mutable tags to immutable digests at lock time. Keep update workflows that propose refreshed dependencies instead of silently changing locked environments.
-5. Record a build manifest with source tree digest, environment lock digest, toolchain versions, target architecture, runner image digest, policy version, command IDs and output digests.
+5. **Partially implemented:** queue-time build manifests now bind the exact source snapshot and optional environment-lock digest/document to the project version and trusted runner reference. Worker evidence records the local Docker image ID when available. Add explicit policy versions, toolchain version inventory, output/artifact digests and signed provenance at the publishing boundary.
 6. Make claims precise:
    - **isolated:** the build ran within the named execution boundary;
    - **locked:** declared dependencies/toolchain references resolved from the committed lock data;
