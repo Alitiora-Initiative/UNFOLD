@@ -443,10 +443,10 @@ mod tests {
     #[test]
     fn desktop_data_directory_is_owner_only_and_rejects_symlinks() {
         use std::os::unix::fs::{PermissionsExt, symlink};
-        use std::path::PathBuf;
-
+        
         let unique = format!("unfold-data-permissions-{}-{}", std::process::id(), super::launch_secret().expect("secret"));
-        let root = std::env::temp_dir().join(unique);
+        let temp_root = std::env::temp_dir().canonicalize().expect("canonical temp root");
+        let root = temp_root.join(unique);
         let directory = root.join("private");
         std::fs::create_dir_all(&root).expect("create test root");
         super::secure_data_directory(&directory).expect("secure data directory");
@@ -461,7 +461,7 @@ mod tests {
         symlink(&target, &link).expect("create symlink");
         assert!(super::secure_data_directory(&link).is_err());
 
-        std::fs::remove_dir_all(PathBuf::from(root)).expect("remove test data");
+        std::fs::remove_dir_all(root).expect("remove test data");
     }
 
     #[test]
