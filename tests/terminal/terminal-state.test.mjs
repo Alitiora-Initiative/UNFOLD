@@ -7,6 +7,7 @@ import {
   isNewOutputSequence,
   loadTerminalRecovery,
   persistTerminalRecovery,
+  reconcileReplayGapCursor,
 } from "../../static/terminal-state.js";
 
 function memoryStorage() {
@@ -87,4 +88,22 @@ test("output cursor accepts only strictly increasing safe sequences", () => {
   assert.equal(isNewOutputSequence(10, 10), false);
   assert.equal(isNewOutputSequence(10, 9), false);
   assert.equal(isNewOutputSequence(0, Number.MAX_SAFE_INTEGER + 1), false);
+});
+
+
+test("replay gap moves a lagging cursor to the first retained chunk", () => {
+  assert.equal(reconcileReplayGapCursor(1, 5, 10), 4);
+  assert.equal(reconcileReplayGapCursor(4, 5, 10), 4);
+});
+
+test("replay gap clamps a cursor ahead of the native PTY", () => {
+  assert.equal(reconcileReplayGapCursor(99, 1, 2), 2);
+  assert.equal(reconcileReplayGapCursor(1, 1, 0), 0);
+});
+
+test("replay gap sanitizes malformed cursors without producing unsafe sequences", () => {
+  assert.equal(reconcileReplayGapCursor(-1, 5, 10), 4);
+  assert.equal(reconcileReplayGapCursor(Number.MAX_SAFE_INTEGER + 1, 5, 10), 4);
+  assert.equal(reconcileReplayGapCursor(1, 0, 10), 1);
+  assert.equal(reconcileReplayGapCursor(1, 5, Number.MAX_SAFE_INTEGER + 1), 1);
 });
