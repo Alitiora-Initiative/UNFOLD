@@ -169,7 +169,19 @@ import {
     if (event.kind === "output") {
       handleOutput(event);
     } else if (event.kind === "replay_gap") {
-      const oldest = Number(event.oldest_sequence) || 0;
+      const oldest = Number(event.oldest_sequence) || 1;
+      const latest = Number(event.latest_sequence);
+      if (Number.isSafeInteger(latest) && latest >= 0) {
+        // The native session is authoritative. A local cursor can be stale or
+        // corrupted; never let a cursor beyond the live session suppress new
+        // output. When history fell behind, resume immediately before the
+        // oldest retained chunk so the host's replay follows this event.
+        lastOutputSequence = lastOutputSequence > latest
+          ? latest
+          : Math.max(lastOutputSequence, oldest - 1);
+      } else {
+        lastOutputSequence = Math.max(lastOutputSequence, oldest - 1);
+      }
       terminal.write(`\r\n[Recovery note: output before sequence ${oldest} is no longer in the bounded replay buffer.]\r\n`);
       saveRecovery(lastOutputSequence);
     } else if (event.kind === "exit" || event.kind === "error") {
