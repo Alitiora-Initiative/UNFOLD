@@ -1,0 +1,132 @@
+import hashlib
+import json
+import zipfile
+from io import BytesIO
+
+import pytest
+
+from app import build_jobs, storage
+from app.build_bundle import build_build_result_bundle
+
+
+def project_fixture():
+    return {
+        "name": "Bundle fixture",
+        "summary": "A small source project for build result export tests.",
+        "stack": "Python CLI tool",
+        "version_number": 3,
+        "files": [
+            {"path": "app.py", "content": "def answer():\n    return 42\n"},
+            {"path": "tests/test_app.py", "content": "def test_answer():\n    assert 42 == 42\n"},
+            {"path": "README.md", "content": "# Bundle fixture\n"},
+        ],
+    }
+
+
+def create_finished_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "build-result.sqlite3")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    job = build_jobs.create_job(
+        owner_id="alice",
+        project_id="project-bundle",
+        project=project_fixture(),
+    )
+    with build_jobs._connect() as connection:
+        connection.execute(
+            """
+            UPDATE build_jobs
+            SET status = 'succeeded', exit_code = 0, duration_ms = 1250,
+                logs = ?, error_code = NULL, finished_at = ?,
+                evidence_json = ?
+            WHERE id = ? AND owner_id = ?
+            """,
+            (
+                "Runner profile: default\nPASS: 2 checks completed.\n",
+                "2026-12-09T12:00:00+00:00",
+                json.dumps({
+                    "schema_version": 1,
+                    "source_snapshot_sha256": job["source_sha256"],
+                    "execution_backend": "docker",
+                    "runner_profile": "default",
+                }),
+                job["id"],
+                "alice",
+            ),
+        )
+    return build_jobs.get_job_bundle_record(job["id"], "alice")
+
+
+def read_bundle(content):
+    with zipfile.ZipFile(BytesIO(content)) as archive:
+        return archive.namelist(), {
+            name: archive.read(name) for name in archive.namelist()
+        }
+
+
+def test_build_result_bundle_is_deterministic_and_contains_exact_source(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+
+    first = build_build_result_bundle(job)
+    second = build_build_result_bundle(job)
+
+    assert first == second
+    names, files = read_bundle(first)
+    result = json.loads(files["UNFOLD_BUILD_RESULT.json"])
+    evidence = json.loads(files["build-evidence.json"])
+    build_manifest = json.loads(files["build-manifest.json"])
+
+    assert result["format"] == "unfold.build-result"
+    assert result["format_version"] == 1
+    assert result["job"]["status"] == "succeeded"
+    assert result["source"]["snapshot_sha256"] == job["source_sha256"]
+    assert result["artifacts"]["compiled_outputs_included"] is False
+    assert build_manifest["format"] == "unfold.build-manifest"
+    assert evidence["schema_version"] == 1
+    assert files["source/app.py"] == b"def answer():\n    return 42\n"
+    assert files["build.log"] == b"Runner profile: default\nPASS: 2 checks completed.\n"
+    assert "SHA256SUMS.txt" in names
+
+
+def test_build_result_bundle_checksums_cover_every_entry_except_checksum_file(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+
+    names, files = read_bundle(build_build_result_bundle(job))
+    checksum_lines = files["SHA256SUMS.txt"].decode("utf-8").splitlines()
+    expected = {
+        name: hashlib.sha256(payload).hexdigest()
+        for name, payload in files.items()
+        if name != "SHA256SUMS.txt"
+    }
+    observed = {}
+    for line in checksum_lines:
+        digest, filename = line.split("  ", 1)
+        observed[filename] = digest
+
+    assert observed == expected
+    assert set(names) == set(expected) | {"SHA256SUMS.txt"}
+
+
+def test_build_result_bundle_is_owner_scoped_and_rejects_active_jobs(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+
+    assert build_jobs.get_job_bundle_record(job["id"], "bob") is None
+
+    running = dict(job, status="running")
+    with pytest.raises(ValueError, match="only after a job finishes"):
+        build_build_result_bundle(running)
+
+
+def test_build_result_bundle_supports_legacy_unmanifested_jobs(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+    legacy = dict(
+        job,
+        build_manifest={},
+        build_manifest_sha256=None,
+        runner_profile=None,
+        runner_image_reference=None,
+    )
+
+    _, files = read_bundle(build_build_result_bundle(legacy))
+    result = json.loads(files["UNFOLD_BUILD_RESULT.json"])
+    assert result["build_manifest"]["status"] == "legacy_unmanifested"
+    assert json.loads(files["build-manifest.json"]) == {}
