@@ -237,7 +237,13 @@ def get_job_bundle_record(job_id: str, owner_id: str) -> dict | None:
     if row is None:
         return None
     record = _row_to_public(row)
+    # Raw queue-time manifest and source are included only in this private
+    # owner-scoped export record, never in normal API job responses.
     record["source_json"] = str(row["source_json"])
+    try:
+        record["build_manifest_json"] = str(row["build_manifest_json"])
+    except (KeyError, IndexError):
+        record["build_manifest_json"] = "{}"
     return record
 
 
