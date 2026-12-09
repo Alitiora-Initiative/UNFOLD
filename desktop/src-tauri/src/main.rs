@@ -33,6 +33,11 @@ fn secure_data_directory(path: &Path) -> Result<(), Box<dyn std::error::Error>> 
             "UNFOLD desktop data directory must be a real, non-symlink directory",
         ).into());
     }
+    if !path.is_absolute() || path.canonicalize()? != path {
+        return Err(std::io::Error::other(
+            "UNFOLD desktop data directory cannot traverse symlinked or non-canonical ancestors",
+        ).into());
+    }
 
     // The directory lives beneath Tauri's per-user AppData location. Unix
     // builds enforce owner-only access explicitly. Windows currently relies on
