@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import agent_gateway, agent_proposals, auth, build_bundle, build_jobs, build_manifest, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
+from app import agent_gateway, agent_proposals, auth, build_bundle, build_jobs, build_manifest, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, project_import, rate_limit, storage, usage
 from app.bootstrap.fault_traps import install_global_fault_handlers
 from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownStage
 from app.bootstrap.preflight import run_startup_preflight
@@ -422,6 +422,30 @@ async def generate_code_project(
             document = await project_engine.generate_project(body.prompt, body.stack)
     except project_engine.ProjectGenerationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return await asyncio.to_thread(storage.store_code_project, document, owner_id)
+
+
+@app.post("/api/projects/import")
+async def import_code_project_archive(
+    request: Request,
+    file: UploadFile = File(...),
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    await enforce_request_limit(owner_id, "project-import", request)
+    source_name = Path((file.filename or "").replace("\\\\", "/")).name
+    if Path(source_name).suffix.lower() != ".zip":
+        await file.close()
+        raise HTTPException(status_code=400, detail="Import a UNFOLD source-project .zip archive.")
+    try:
+        content = await file.read(project_import.MAX_ARCHIVE_BYTES + 1)
+    finally:
+        await file.close()
+    if len(content) > project_import.MAX_ARCHIVE_BYTES:
+        raise HTTPException(status_code=413, detail="Project archive exceeds the 1 MB import limit.")
+    try:
+        document = project_import.parse_project_archive(content)
+    except project_import.ProjectImportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return await asyncio.to_thread(storage.store_code_project, document, owner_id)
 
 
