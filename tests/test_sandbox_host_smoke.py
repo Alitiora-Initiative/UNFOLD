@@ -1,6 +1,10 @@
 """Regression tests for Windows AppContainer smoke-probe path handling."""
 
-from scripts.sandbox_host_smoke import windows_normalize_path, windows_probe_command_text
+from scripts.sandbox_host_smoke import (
+    windows_appcontainer_workspace_path_matches,
+    windows_normalize_path,
+    windows_probe_command_text,
+)
 
 
 def test_windows_drive_extended_path_is_normalized_for_comparison() -> None:
@@ -42,3 +46,17 @@ def test_marker_file_rejects_extra_content_or_multiple_lines() -> None:
 
     assert not marker_file_matches("UNFOLD_MARKER\nextra", "UNFOLD_MARKER")
     assert not marker_file_matches("UNFOLD_MARKER\n\n", "UNFOLD_MARKER")
+
+def test_windows_appcontainer_cwd_must_be_inside_profile_ac_folder() -> None:
+    assert windows_appcontainer_workspace_path_matches(
+        r"C:\\Users\\runner\\AppData\\Local\\Packages\\S-1-15-2-123\\AC\\UNFOLD\\session\\workspace",
+        "workspace",
+    )
+    assert not windows_appcontainer_workspace_path_matches(
+        r"C:\\Users\\runner\\AppData\\Local\\Temp\\workspace",
+        "workspace",
+    )
+    assert not windows_appcontainer_workspace_path_matches(
+        r"C:\\Users\\runner\\AppData\\Local\\Packages\\S-1-15-2-123\\AC\\UNFOLD\\other",
+        "workspace",
+    )
