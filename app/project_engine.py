@@ -74,6 +74,79 @@ def _descriptor_text(document: CodeProjectDocument, profile: str) -> str:
     )
 
 
+def _validate_runner_layout(document: CodeProjectDocument, profile: str) -> None:
+    """Require the minimum source layout that the real registered runner uses."""
+    paths = [item.path for item in document.files]
+    root_names = {path for path in paths if "/" not in path}
+    suffixes = {path.rsplit(".", 1)[-1].lower() for path in paths if "." in path.rsplit("/", 1)[-1]}
+    if profile == "rust":
+        cargo_files = [path for path in paths if path.rsplit("/", 1)[-1].lower() == "cargo.toml"]
+        if "Cargo.toml" not in root_names or cargo_files != ["Cargo.toml"]:
+            raise ProjectGenerationError(
+                "A build-ready Rust project needs exactly one root Cargo.toml; workspaces and nested crates are not supported.",
+                status_code=422,
+            )
+    elif profile == "go":
+        if "go.mod" not in root_names:
+            raise ProjectGenerationError(
+                "A build-ready Go project must include a root go.mod file.",
+                status_code=422,
+            )
+    elif profile == "dotnet":
+        projects = [path for path in paths if path.lower().endswith(".csproj")]
+        solutions = [path for path in paths if path.lower().endswith((".sln", ".slnx"))]
+        if not projects:
+            raise ProjectGenerationError(
+                "A build-ready .NET project must include at least one .csproj file.",
+                status_code=422,
+            )
+        if len(projects) > 1 and not solutions:
+            raise ProjectGenerationError(
+                "Multiple .NET projects require a .sln or .slnx solution file.",
+                status_code=422,
+            )
+    elif profile == "typescript":
+        if not any(path.lower().endswith(".ts") for path in paths):
+            raise ProjectGenerationError(
+                "A build-ready TypeScript project must include at least one .ts source file.",
+                status_code=422,
+            )
+        if any(path.lower().endswith((".tsx", ".jsx")) for path in paths):
+            raise ProjectGenerationError(
+                "The registered TypeScript runner supports plain .ts files only; JSX needs a separate frontend profile.",
+                status_code=422,
+            )
+    elif profile == "solidity":
+        if "foundry.toml" not in root_names or not any(path.lower().endswith(".sol") for path in paths):
+            raise ProjectGenerationError(
+                "A build-ready Solidity project needs a root foundry.toml and at least one .sol contract.",
+                status_code=422,
+            )
+    elif profile == "native":
+        c_sources = [path for path in paths if path.lower().endswith(".c")]
+        cpp_sources = [
+            path for path in paths
+            if path.lower().endswith((".cc", ".cpp", ".cxx"))
+        ]
+        has_cmake = "CMakeLists.txt" in root_names
+        has_make = bool(root_names.intersection({"Makefile", "makefile", "GNUmakefile"}))
+        if not c_sources and not cpp_sources and not has_cmake and not has_make:
+            raise ProjectGenerationError(
+                "A build-ready native project needs C/C++ source files or a root CMakeLists.txt/Makefile.",
+                status_code=422,
+            )
+        if c_sources and cpp_sources and not has_cmake:
+            raise ProjectGenerationError(
+                "Mixed C and C++ source projects need a root CMakeLists.txt.",
+                status_code=422,
+            )
+        if len(c_sources) + len(cpp_sources) > 1 and not has_cmake and not has_make:
+            raise ProjectGenerationError(
+                "Multi-file C/C++ projects need a root CMakeLists.txt or Makefile.",
+                status_code=422,
+            )
+
+
 def _attach_environment_descriptor(
     document: CodeProjectDocument,
     profile: str | None,
@@ -95,6 +168,7 @@ def _attach_environment_descriptor(
             "Generated source files do not match the selected registered runner profile.",
             status_code=422,
         )
+    _validate_runner_layout(document, profile)
     if len(document.files) >= 24:
         raise ProjectGenerationError(
             "The project uses all 24 source-file slots. Remove a nonessential file so UNFOLD can attach its environment descriptor.",
