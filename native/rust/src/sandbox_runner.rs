@@ -1826,19 +1826,25 @@ fn run_windows(
             return Err(error);
         }
     };
-    let session_root = profile_root
-        .join("UNFOLD")
-        .join(format!("session-{}-{}", std::process::id(), sequence));
+    // Put each disposable session directly below the profile-owned AC root.
+    // Avoid host-created intermediate UNFOLD/session directories: AppContainer
+    // profiles grant package access to AC, and only this unique session subtree
+    // receives explicit inheritable Full Control.
+    let session_root = profile_root.join(format!(
+        "unfold-session-{}-{}",
+        std::process::id(),
+        sequence
+    ));
     let execution_workspace = session_root.join("workspace");
     let setup_result = (|| -> io::Result<()> {
-        fs::create_dir_all(&session_root)?;
+        fs::create_dir(&session_root)?;
+        unsafe { grant_appcontainer_workspace_acl(&session_root, app_sid)?; }
         // Apply the Low-integrity label before materializing project files.
         // Newly copied files/directories inherit it and remain writable to the
         // AppContainer process without weakening the host workspace ACLs.
         fs::create_dir(&execution_workspace)?;
-        // Scope full package-SID access to this disposable staged directory.
-        // The inheritable ACE applies to source files, build outputs, HOME and
-        // TEMP children created below it, without changing host project ACLs.
+        // The workspace itself also receives a package-SID ACE. Its files,
+        // generated outputs, private HOME and TEMP inherit this permission.
         unsafe { grant_appcontainer_workspace_acl(&execution_workspace, app_sid)?; }
         Ok(())
     })();
