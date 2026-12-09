@@ -121,6 +121,7 @@ def test_build_result_bundle_supports_legacy_unmanifested_jobs(tmp_path, monkeyp
     legacy = dict(
         job,
         build_manifest={},
+        build_manifest_json="{}",
         build_manifest_sha256=None,
         runner_profile=None,
         runner_image_reference=None,
