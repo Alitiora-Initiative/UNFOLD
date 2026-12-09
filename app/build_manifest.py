@@ -145,6 +145,15 @@ def validate_build_manifest(job: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("Build job manifest is not valid JSON.") from exc
     if not isinstance(manifest, dict):
         raise ValueError("Build job manifest must be a JSON object.")
+    if manifest.get("format") != BUILD_MANIFEST_FORMAT or manifest.get("format_version") != BUILD_MANIFEST_VERSION:
+        raise ValueError("Build job manifest format or version is not supported.")
+    manifest_runner = manifest.get("runner")
+    if not isinstance(manifest_runner, dict):
+        raise ValueError("Build job manifest has no trusted runner declaration.")
+    if stored_profile != manifest_runner.get("profile"):
+        raise ValueError("Build job runner profile field does not match the queue-time manifest.")
+    if stored_image != manifest_runner.get("image_reference"):
+        raise ValueError("Build job runner image reference field does not match the queue-time manifest.")
 
     try:
         project_id = job["project_id"]
@@ -154,7 +163,7 @@ def validate_build_manifest(job: dict[str, Any]) -> dict[str, Any] | None:
             project_id=project_id,
             project_version=project_version,
             source_json=source_json,
-            runner_image_reference=stored_image,
+            runner_image_reference=manifest_runner["image_reference"],
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("Build job manifest cannot be reconstructed from its immutable source snapshot.") from exc
@@ -163,8 +172,4 @@ def validate_build_manifest(job: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("Build job manifest does not match its immutable project/source snapshot.")
     if stored_digest != expected_digest:
         raise ValueError("Build job manifest SHA-256 digest does not match its contents.")
-    if stored_profile != expected["runner"]["profile"]:
-        raise ValueError("Build job runner profile does not match the queue-time manifest.")
-    if stored_image != expected["runner"]["image_reference"]:
-        raise ValueError("Build job runner image reference does not match the queue-time manifest.")
     return manifest
