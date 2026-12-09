@@ -43,6 +43,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Strict TypeScript compilation and Web Crypto hashing/signature tests on Node.js.
 - Solidity 0.8.39 compilation and Foundry local-EVM tests with RPC, FFI, deployment and broadcasts disabled.
 - Bash syntax validation and isolated execution of small C/C++ and package-free .NET console programs.
+- Code Studio automatically attaches a backend-generated `unfold.project.toml` to build-ready tracks after static source validation; model output cannot set runner policy. Refinements hide server-owned metadata from the model and restore it after validation.
 - Offline CMake/Ninja/Make and .NET build paths, including CTest/Make test targets where declared.
 - Optional `unfold.project.toml` v1 descriptor with a closed schema for saved project identity, registered runner profile, Linux x86-64 target and fixed offline dependency policy; arbitrary commands, images, mounts and network settings are rejected.
 - Derived `unfold.environment.lock` embedded in queue-time build manifests, optional committed `unfold.environment.lock.json` validation, owner-scoped lock download and inclusion in completed result bundles.
@@ -261,6 +262,7 @@ is protected at rest; all supported OS builds pass security tests.
 - Each card maps to a registered project type and a concrete, reviewable engineering brief.
 - The catalogue explains the division between application orchestration, native runtime, language runners and desktop packaging.
 - Beginner-friendly instructions lead into genuine programming and systems-engineering workflows; they do not turn UNFOLD into a no-code application builder.
+- Build-ready starters receive trusted project/environment descriptors and an owner-downloadable registered-profile lock; generation-only tracks do not receive a false build-ready declaration.
 - Reviewed community extensions remain the first contribution path.
 
 **Remaining:** add project architecture manifests, language-specific starter repositories, clean-environment reproducibility checks, cross-OS toolchain matrices, progressive lessons, code review exercises and guided debugging labs.
