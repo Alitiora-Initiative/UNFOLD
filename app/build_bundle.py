@@ -12,6 +12,7 @@ import json
 import zipfile
 from typing import Any
 
+from app.build_manifest import validate_build_manifest
 from app.project_schema import CodeProjectDocument
 
 BUNDLE_FORMAT = "unfold.build-result"
@@ -73,9 +74,11 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
     if job.get("source_sha256") != source_digest:
         raise ValueError("Build job source digest does not match its stored snapshot.")
 
-    build_manifest = job.get("build_manifest")
-    if not isinstance(build_manifest, dict):
-        build_manifest = {}
+    try:
+        validated_manifest = validate_build_manifest(job)
+    except ValueError as exc:
+        raise ValueError("Build result manifest failed integrity validation.") from exc
+    build_manifest = validated_manifest or {}
     build_evidence = job.get("build_evidence")
     if not isinstance(build_evidence, dict):
         build_evidence = {}
