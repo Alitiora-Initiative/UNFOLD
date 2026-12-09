@@ -38,7 +38,7 @@ def _docker_path() -> str | None:
 def _docker_image_id(docker_bin: str, image: str) -> str | None:
     """Return the immutable local Docker image ID without pulling or resolving tags remotely."""
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # nosec B603 - resolved Docker executable, queue-time validated image reference, fixed argv and no shell
             [docker_bin, "image", "inspect", "--format", "{{.Id}}", image],
             capture_output=True,
             text=True,
