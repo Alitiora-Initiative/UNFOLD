@@ -710,7 +710,8 @@ async fn forward_events(
                 {
                     break;
                 }
-                let latest_sequence = snapshot.latest_sequence;
+                let next_live_cursor =
+                    snapshot.live_cursor_after_replay(last_output_sequence);
                 let mut delivery_failed = false;
                 for chunk in snapshot.chunks {
                     if on_event
@@ -727,10 +728,7 @@ async fn forward_events(
                 if delivery_failed {
                     break;
                 }
-                // The replay snapshot is authoritative even when the previous
-                // renderer cursor was ahead of this PTY session. Never preserve
-                // that stale high-water mark or future live output would be dropped.
-                last_output_sequence = latest_sequence;
+                last_output_sequence = next_live_cursor;
                 continue;
             }
         };
