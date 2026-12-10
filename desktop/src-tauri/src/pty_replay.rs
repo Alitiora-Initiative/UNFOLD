@@ -18,6 +18,21 @@ pub struct ReplaySnapshot {
     pub cursor_ahead: bool,
 }
 
+impl ReplaySnapshot {
+    /// Return the native sequence from which the live forwarder should continue.
+    ///
+    /// A lagging renderer advances to the newest sequence just replayed. A
+    /// cursor ahead of the native PTY must be clamped backwards to the native
+    /// latest value or every subsequent output event would be discarded.
+    pub fn live_cursor_after_replay(&self, requested_sequence: u64) -> u64 {
+        if self.cursor_ahead {
+            self.latest_sequence
+        } else {
+            requested_sequence.max(self.latest_sequence)
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct PtyReplayBuffer {
     chunks: VecDeque<ReplayChunk>,
@@ -167,6 +182,26 @@ mod tests {
         assert_eq!(snapshot.oldest_sequence, 1);
         assert_eq!(snapshot.latest_sequence, 0);
         assert!(snapshot.chunks.is_empty());
+    }
+
+    #[test]
+    fn live_forwarder_cursor_clamps_ahead_requests_to_the_native_latest_sequence() {
+        let mut buffer = PtyReplayBuffer::default();
+        buffer.push(1, b"one".to_vec());
+        buffer.push(2, b"two".to_vec());
+        let snapshot = buffer.snapshot_after(99);
+
+        assert_eq!(snapshot.live_cursor_after_replay(99), 2);
+    }
+
+    #[test]
+    fn live_forwarder_cursor_advances_after_replaying_retained_history() {
+        let mut buffer = PtyReplayBuffer::default();
+        buffer.push(4, b"four".to_vec());
+        buffer.push(5, b"five".to_vec());
+        let snapshot = buffer.snapshot_after(1);
+
+        assert_eq!(snapshot.live_cursor_after_replay(1), 5);
     }
 
     #[test]
