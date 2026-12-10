@@ -23,7 +23,10 @@ fn output_budget_exceeded(emitted_bytes: usize, incoming_bytes: usize, limit_byt
 }
 
 pub struct PtySession {
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    // Option allows termination to close the native PTY master explicitly.
+    // On Windows this closes the ConPTY handle and releases a reader blocked
+    // waiting for the pseudoconsole to produce more output.
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     output_limit_bytes: usize,
@@ -120,7 +123,7 @@ impl PtySession {
         let writer = pair.master.take_writer()
             .map_err(|error| io::Error::other(format!("PTY master writer setup failed: {error}")))?;
         Ok(Self {
-            master: Mutex::new(pair.master),
+            master: Mutex::new(Some(pair.master)),
             writer: Arc::new(Mutex::new(writer)),
             child: Arc::new(Mutex::new(child)),
             output_limit_bytes,
@@ -130,6 +133,8 @@ impl PtySession {
     pub async fn stream_output(&self, sender: mpsc::Sender<Vec<u8>>) -> io::Result<()> {
         let mut reader = self.master.lock()
             .map_err(|error| io::Error::other(format!("PTY master lock is poisoned: {error}")))?
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "PTY master is already closed"))?
             .try_clone_reader()
             .map_err(|error| io::Error::other(format!("PTY reader clone failed: {error}")))?;
         let output_limit_bytes = self.output_limit_bytes;
@@ -179,6 +184,8 @@ impl PtySession {
         }
         self.master.lock()
             .map_err(|_| io::Error::other("PTY master lock is poisoned"))?
+            .as_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "PTY master is already closed"))?
             .resize(PtySize { rows, cols: columns, pixel_width: 0, pixel_height: 0 })
             .map_err(|error| io::Error::other(format!("native PTY resize failed: {error}")))
     }
@@ -198,10 +205,31 @@ impl PtySession {
     }
 
     pub fn terminate(&self) -> io::Result<()> {
-        self.child.lock()
-            .map_err(|_| io::Error::other("PTY child lock is poisoned"))?
-            .kill()
-            .map_err(|error| io::Error::other(format!("PTY child termination failed: {error}")))
+        let termination_result = (|| -> io::Result<()> {
+            let mut child = self.child.lock()
+                .map_err(|_| io::Error::other("PTY child lock is poisoned"))?;
+            if child.try_wait()
+                .map_err(|error| io::Error::other(format!("PTY child status check failed before termination: {error}")))?
+                .is_none()
+            {
+                child.kill()
+                    .map_err(|error| io::Error::other(format!("PTY child termination failed: {error}")))?;
+            }
+            child.wait()
+                .map_err(|error| io::Error::other(format!("PTY child reap failed after termination: {error}")))?;
+            Ok(())
+        })();
+
+        // Closing the master is part of termination, not just object drop:
+        // ConPTY can retain its reader until ClosePseudoConsole is issued.
+        let close_result = self.master.lock()
+            .map_err(|_| io::Error::other("PTY master lock is poisoned"))
+            .map(|mut master| {
+                drop(master.take());
+            });
+        termination_result?;
+        close_result?;
+        Ok(())
     }
 }
 
