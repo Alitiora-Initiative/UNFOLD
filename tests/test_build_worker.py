@@ -141,6 +141,28 @@ def test_build_evidence_binds_profile_to_exact_source_snapshot():
 
 
 
+def test_native_daemon_cancellation_is_preserved_in_worker_result():
+    from app.build_worker import _core_response_cancelled
+
+    no_worker_cancellation = {
+        "cancelled": False,
+        "lease_lost": False,
+        "database_unavailable": False,
+    }
+    assert _core_response_cancelled(
+        {"exit_code": 125, "cancelled": True},
+        no_worker_cancellation,
+    )
+    assert not _core_response_cancelled(
+        {"exit_code": 0},
+        no_worker_cancellation,
+    )
+    assert _core_response_cancelled(
+        {"exit_code": 125},
+        {**no_worker_cancellation, "lease_lost": True},
+    )
+
+
 def test_worker_uses_verified_queue_time_manifest_runner_reference(monkeypatch):
     import hashlib
     from app.build_manifest import canonical_json, create_build_manifest
