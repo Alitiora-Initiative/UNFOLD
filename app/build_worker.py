@@ -255,6 +255,14 @@ def _core_daemon_ping() -> None:
         raise RuntimeError("UNFOLD core daemon ping did not return the matching nonce")
 
 
+def _core_response_cancelled(response: dict, cancellation_state: dict) -> bool:
+    """Preserve cancellation initiated by either the worker or the native daemon."""
+    return bool(response.get("cancelled", False)) or any(
+        bool(cancellation_state.get(key))
+        for key in ("cancelled", "lease_lost", "database_unavailable")
+    )
+
+
 def _core_runner_executable(profile: str) -> str:
     if profile == "default":
         return "/usr/local/bin/python"
@@ -477,7 +485,7 @@ def run_core_daemon_isolated(
     logs.extend(combined[:MAX_STORED_LOG_CHARS])
     exit_code = response.get("exit_code")
     timed_out = bool(response.get("timed_out", False)) or bool(cancellation_state.get("timed_out"))
-    cancelled = cancellation_state["cancelled"] or cancellation_state["lease_lost"] or cancellation_state["database_unavailable"]
+    cancelled = _core_response_cancelled(response, cancellation_state)
     if cancelled:
         status = "cancelled"
     elif timed_out:
