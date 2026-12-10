@@ -65,7 +65,7 @@ async fn terminate_and_drain(
 
 #[cfg(windows)]
 fn shell_command(workspace: &std::path::Path) -> io::Result<(PathBuf, Vec<String>, Vec<u8>)> {
-    let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\\Windows".into());
+    let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let shell = PathBuf::from(root).join("System32").join("cmd.exe");
     // Run a real batch file instead of a compound /c command. cmd.exe parses
     // an entire "&"-joined command line before delayed expansion can observe
@@ -73,17 +73,17 @@ fn shell_command(workspace: &std::path::Path) -> io::Result<(PathBuf, Vec<String
     // parse-time expansion trap and tests actual terminal stdin handling.
     let script_path = workspace.join("unfold-pty-smoke.cmd");
     let script = concat!(
-        "@echo off\\r\\n",
-        "setlocal EnableDelayedExpansion\\r\\n",
-        "echo UNFOLD_PTY_READY\\r\\n",
-        "set /p \\"response=\\"\\r\\n",
-        "echo UNFOLD_PTY_RESPONSE=[!response!]\\r\\n",
-        "if /I \\"!response!\\"==\\"UNFOLD_PTY_INPUT_OK\\" goto :success\\r\\n",
-        "echo UNFOLD_PTY_BAD_INPUT\\r\\n",
-        "exit /b 24\\r\\n",
-        ":success\\r\\n",
-        "echo UNFOLD_PTY_OK\\r\\n",
-        "exit /b 0\\r\\n"
+        "@echo off\r\n",
+        "setlocal EnableDelayedExpansion\r\n",
+        "echo UNFOLD_PTY_READY\r\n",
+        "set /p \"response=\"\r\n",
+        "echo UNFOLD_PTY_RESPONSE=[!response!]\r\n",
+        "if /I \"!response!\"==\"UNFOLD_PTY_INPUT_OK\" goto :success\r\n",
+        "echo UNFOLD_PTY_BAD_INPUT\r\n",
+        "exit /b 24\r\n",
+        ":success\r\n",
+        "echo UNFOLD_PTY_OK\r\n",
+        "exit /b 0\r\n"
     );
     std::fs::write(&script_path, script)?;
     Ok((
@@ -95,7 +95,7 @@ fn shell_command(workspace: &std::path::Path) -> io::Result<(PathBuf, Vec<String
             "/c".into(),
             script_path.to_string_lossy().into_owned(),
         ],
-        b"UNFOLD_PTY_INPUT_OK\\r\\n".to_vec(),
+        b"UNFOLD_PTY_INPUT_OK\r\n".to_vec(),
     ))
 }
 #[cfg(not(windows))]
