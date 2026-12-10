@@ -236,7 +236,7 @@ def test_import_rejects_malformed_source_manifest_types(field, value, error):
         (
             lambda raw: raw.replace(
                 b'"format": "unfold.source-project",',
-                b'"format": "unfold.source-project",\\n  "format": "unfold.source-project",',
+                b'"format": "unfold.source-project",\n  "format": "unfold.source-project",',
                 1,
             ),
             "duplicate JSON object key",
@@ -263,7 +263,9 @@ def test_import_rejects_special_file_modes_in_zip_entries():
         for name, payload in entries.items():
             info = zipfile.ZipInfo(name)
             info.create_system = 3
-            info.external_attr = ((stat.S_IFIFO | 0o600) << 16)
+            file_type = stat.S_IFIFO if name == "README.md" else stat.S_IFREG
+            permissions = 0o600 if file_type == stat.S_IFIFO else 0o644
+            info.external_attr = ((file_type | permissions) << 16)
             archive.writestr(info, payload)
 
     with pytest.raises(ProjectImportError, match="special files"):
