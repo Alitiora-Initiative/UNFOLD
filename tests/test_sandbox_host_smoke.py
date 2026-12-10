@@ -31,7 +31,8 @@ def test_windows_probe_reports_identity_acl_and_uses_relative_workspace_file() -
     assert "TEMP=%TEMP%" in command
     assert "icacls ." in command
     assert "icacls .." in command
-    assert 'set /p "=UNFOLD_TEST_MARKER" > sandbox-host-proof.txt' in command
+    assert "echo UNFOLD_TEST_MARKER > sandbox-host-proof.txt" in command
+    assert "<nul" not in command
     assert "type sandbox-host-proof.txt" in command
     assert ":\\" not in command
 
@@ -45,6 +46,7 @@ def test_marker_file_matches_cmd_echo_line_ending() -> None:
     from scripts.sandbox_host_smoke import marker_file_matches
 
     assert marker_file_matches("UNFOLD_MARKER\n", "UNFOLD_MARKER")
+    assert marker_file_matches("UNFOLD_MARKER\r\n", "UNFOLD_MARKER")
 
 
 def test_marker_file_rejects_extra_content_or_multiple_lines() -> None:
