@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from app.project_export import build_project_archive
-from app.project_import import MAX_SOURCE_FILE_BYTES, ProjectImportError, _read_entry, parse_project_archive
+from app.project_import import ProjectImportError, _read_entry, parse_project_archive
 
 
 def project_record():
