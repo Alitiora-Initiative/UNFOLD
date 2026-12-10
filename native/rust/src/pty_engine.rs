@@ -27,7 +27,7 @@ pub struct PtySession {
     // On Windows this closes the ConPTY handle and releases a reader blocked
     // waiting for the pseudoconsole to produce more output.
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    writer: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     output_limit_bytes: usize,
 }
@@ -124,7 +124,7 @@ impl PtySession {
             .map_err(|error| io::Error::other(format!("PTY master writer setup failed: {error}")))?;
         Ok(Self {
             master: Mutex::new(Some(pair.master)),
-            writer: Arc::new(Mutex::new(writer)),
+            writer: Arc::new(Mutex::new(Some(writer))),
             child: Arc::new(Mutex::new(child)),
             output_limit_bytes,
         })
@@ -173,6 +173,9 @@ impl PtySession {
         tokio::task::spawn_blocking(move || {
             let mut writer = writer.lock()
                 .map_err(|_| io::Error::other("PTY writer lock is poisoned"))?;
+            let writer = writer.as_mut().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::BrokenPipe, "PTY input writer is already closed")
+            })?;
             writer.write_all(&bytes)?;
             writer.flush()
         }).await.map_err(|error| io::Error::other(format!("PTY input task failed: {error}")))?
@@ -220,15 +223,22 @@ impl PtySession {
             Ok(())
         })();
 
-        // Closing the master is part of termination, not just object drop:
-        // ConPTY can retain its reader until ClosePseudoConsole is issued.
-        let close_result = self.master.lock()
+        // Close both sides of the native PTY after reaping the child. On
+        // Windows, the input pipe and ConPTY master must be released as part
+        // of cancellation so blocked reader tasks can observe shutdown.
+        let writer_close_result = self.writer.lock()
+            .map_err(|_| io::Error::other("PTY writer lock is poisoned"))
+            .map(|mut writer| {
+                drop(writer.take());
+            });
+        let master_close_result = self.master.lock()
             .map_err(|_| io::Error::other("PTY master lock is poisoned"))
             .map(|mut master| {
                 drop(master.take());
             });
         termination_result?;
-        close_result?;
+        writer_close_result?;
+        master_close_result?;
         Ok(())
     }
 }
