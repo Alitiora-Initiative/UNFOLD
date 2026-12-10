@@ -23,7 +23,7 @@ permissions:
 jobs:
   test:
     name: Tests and Python compile
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
@@ -161,7 +161,7 @@ jobs:
 
   desktop-host:
     name: Desktop host compile
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node.js 22 for the desktop terminal
