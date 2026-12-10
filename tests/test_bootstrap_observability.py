@@ -85,15 +85,6 @@ def test_domain_event_rejects_invalid_version_and_identifiers(overrides, error_c
     assert result.error.code == error_code
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        ["not", "an", "object"],
-        {1: "numeric key"},
-        {"value": float("nan")},
-        {"level": {"nested": {"too": {"deep": {"value": "x"}}}}},
-    ],
-)
 def test_domain_event_rejects_control_characters_in_aggregate_id():
     result = DomainEvent.create(
         "project.saved",
@@ -104,6 +95,15 @@ def test_domain_event_rejects_control_characters_in_aggregate_id():
     assert result.error.code == "INVALID_AGGREGATE_ID"
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        ["not", "an", "object"],
+        {1: "numeric key"},
+        {"value": float("nan")},
+        {"level": {"nested": {"too": {"deep": {"value": "x"}}}}},
+    ],
+)
 def test_domain_event_rejects_non_json_or_deep_payloads(payload):
     value = payload
     if payload == {"level": {"nested": {"too": {"deep": {"value": "x"}}}}}:
