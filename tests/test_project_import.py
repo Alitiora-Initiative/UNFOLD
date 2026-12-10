@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from app.project_export import build_project_archive
-from app.project_import import ProjectImportError, parse_project_archive
+from app.project_import import MAX_SOURCE_FILE_BYTES, ProjectImportError, _read_entry, parse_project_archive
 
 
 def project_record():
@@ -128,6 +128,37 @@ def test_import_rejects_manifest_path_disagreement():
     ).encode("utf-8")
 
     with pytest.raises(ProjectImportError, match="manifest path"):
+        parse_project_archive(write_entries(entries))
+
+
+def test_zip_reader_enforces_decompressed_size_even_when_metadata_understates_it():
+    class UnderstatedZip:
+        def open(self, info, mode="r"):
+            assert mode == "r"
+            return io.BytesIO(b"x" * 9)
+
+    info = zipfile.ZipInfo("source.py")
+    info.file_size = 1
+
+    with pytest.raises(ProjectImportError, match="expands beyond"):
+        _read_entry(
+            UnderstatedZip(),
+            info,
+            "source.py",
+            max_bytes=8,
+        )
+
+
+def test_import_rejects_non_integer_manifest_version():
+    entries = read_entries(build_project_archive(project_record()))
+    manifest_path = "UNFOLD_EXPORT_MANIFEST.json"
+    manifest = json.loads(entries[manifest_path])
+    manifest["format_version"] = 1.0
+    entries[manifest_path] = json.dumps(
+        manifest, ensure_ascii=False, indent=2, sort_keys=True
+    ).encode("utf-8")
+
+    with pytest.raises(ProjectImportError, match="version"):
         parse_project_archive(write_entries(entries))
 
 
