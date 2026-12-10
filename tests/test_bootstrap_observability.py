@@ -35,6 +35,23 @@ def test_event_bus_fans_out_and_isolates_listener_failure():
     assert received == [2]
 
 
+
+def test_event_bus_wildcard_listener_receives_events_and_can_unsubscribe():
+    bus = DomainEventBus()
+    received = []
+    unsubscribe = bus.subscribe("*", lambda event: received.append(event.name))
+
+    first = DomainEvent.create("project.saved", "project-1", {"version": 1})
+    second = DomainEvent.create("build.completed", "job-1", {"status": "succeeded"})
+    assert isinstance(first, Success) and isinstance(second, Success)
+    assert isinstance(bus.publish(first.value), Success)
+    assert isinstance(bus.publish(second.value), Success)
+    unsubscribe()
+
+    third = DomainEvent.create("project.deleted", "project-1", {})
+    assert isinstance(third, Success) and isinstance(bus.publish(third.value), Success)
+    assert received == ["project.saved", "build.completed"]
+
 def test_event_payload_is_immutable_and_bounded():
     event = DomainEvent.create("project.saved", "project-1", {"nested": {"key": "value"}})
     assert isinstance(event, Success)
