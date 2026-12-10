@@ -166,6 +166,53 @@ def test_environment_lock_cannot_exist_without_project_descriptor():
         )
 
 
+@pytest.mark.parametrize(
+    "mutate,reason",
+    [
+        (
+            lambda text: text.replace(
+                '"format": "unfold.environment-lock",',
+                '"format": "unfold.environment-lock",\n  "format": "unfold.environment-lock",',
+                1,
+            ),
+            "duplicate keys",
+        ),
+        (
+            lambda text: text.replace('"format_version": 1,', '"format_version": NaN,', 1),
+            "non-finite values",
+        ),
+    ],
+)
+def test_committed_environment_lock_rejects_ambiguous_json(monkeypatch, mutate, reason):
+    monkeypatch.delenv("UNFOLD_BUILD_RUNNER_RUST_IMAGE", raising=False)
+    files = rust_files()
+    descriptor = parse_project_descriptor(
+        PROJECT_DESCRIPTOR,
+        project_name="Rust fixture",
+        project_stack="Rust",
+        runner_profile="rust",
+    )
+    lock = create_environment_lock(
+        descriptor=descriptor,
+        descriptor_sha256=sha256_text(PROJECT_DESCRIPTOR),
+        runner_image_reference="unfold-build-runner-rust:1",
+    )
+    lock_text = json.dumps(lock, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    files.append(ProjectFile(
+        path=ENVIRONMENT_LOCK_PATH,
+        content=mutate(lock_text),
+    ))
+
+    with pytest.raises(ValueError, match=reason):
+        resolve_project_environment(
+            files=files,
+            project_name="Rust fixture",
+            project_stack="Rust",
+            runner_profile="rust",
+            runner_image_reference="unfold-build-runner-rust:1",
+        )
+
+
 def test_committed_environment_lock_rejects_runner_registry_drift(monkeypatch):
     files = rust_files()
     descriptor = parse_project_descriptor(
