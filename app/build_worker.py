@@ -486,11 +486,14 @@ def run_core_daemon_isolated(
     exit_code = response.get("exit_code")
     timed_out = bool(response.get("timed_out", False)) or bool(cancellation_state.get("timed_out"))
     cancelled = _core_response_cancelled(response, cancellation_state)
-    if cancelled:
-        status = "cancelled"
-    elif timed_out:
+    if timed_out:
+        # A worker-side deadline is the stronger outcome even though the
+        # daemon correctly reports that its process was cancelled to enforce it.
         status = "timed_out"
         error_code = "time_limit"
+    elif cancelled:
+        status = "cancelled"
+        error_code = error_code or "cancelled"
     elif output_limit_hit or cancellation_state.get("cancel_failed"):
         status = "failed"
         if cancellation_state.get("cancel_failed") and error_code is None:
