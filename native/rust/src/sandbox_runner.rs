@@ -1508,7 +1508,8 @@ unsafe fn grant_appcontainer_workspace_acl(
         pMultipleTrustee: ptr::null_mut(),
         MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
         TrusteeForm: TRUSTEE_IS_SID,
-        TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+        // Microsoft documents package SIDs as SID/user trustees in ACL entries.
+        TrusteeType: TRUSTEE_IS_USER,
         ptstrName: app_sid as *mut u16,
     };
     let entry = EXPLICIT_ACCESS_W {
