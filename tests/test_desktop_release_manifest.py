@@ -38,6 +38,31 @@ def test_desktop_release_manifest_and_checksums_are_deterministic(tmp_path, monk
     assert observed == expected
 
 
+def test_desktop_release_tag_must_match_installer_version(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "installer.msi").write_bytes(b"installer")
+    monkeypatch.setattr(release_manifest, "_git_commit", lambda: "a" * 40)
+    monkeypatch.setattr(release_manifest, "_tauri_version", lambda: "0.8.0")
+    monkeypatch.setenv("GITHUB_REF_NAME", "desktop-v0.8.1")
+
+    with pytest.raises(RuntimeError, match="does not match Tauri version"):
+        release_manifest.build_release_metadata(bundle)
+
+
+def test_desktop_release_manifest_records_matching_tag(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "installer.msi").write_bytes(b"installer")
+    monkeypatch.setattr(release_manifest, "_git_commit", lambda: "a" * 40)
+    monkeypatch.setattr(release_manifest, "_tauri_version", lambda: "0.8.0")
+    monkeypatch.setenv("GITHUB_REF_NAME", "desktop-v0.8.0")
+
+    manifest_bytes, _ = release_manifest.build_release_metadata(bundle)
+
+    assert json.loads(manifest_bytes)["source"]["git_ref"] == "desktop-v0.8.0"
+
+
 def test_desktop_release_manifest_rejects_empty_bundle_directory(tmp_path):
     with pytest.raises(ValueError, match="no installer artifacts"):
         release_manifest.build_release_metadata(tmp_path)
