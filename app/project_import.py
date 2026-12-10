@@ -7,6 +7,7 @@ import json
 import re
 import stat
 import zipfile
+import zlib
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -59,11 +60,47 @@ def _decode_json(data: bytes, label: str) -> dict:
     return value
 
 
-def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, label: str) -> bytes:
+def _read_entry(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    label: str,
+    *,
+    max_bytes: int = MAX_SOURCE_FILE_BYTES,
+) -> bytes:
+    """Read one ZIP entry with a hard limit on bytes actually decompressed.
+
+    ZIP central-directory sizes are untrusted metadata. Check the declared size
+    early, but also count the bytes returned by the decompressor so an entry
+    whose header understates its output cannot allocate unbounded memory.
+    """
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0:
+        raise ValueError("ZIP entry read limit must be a non-negative integer.")
+    if info.file_size < 0 or info.file_size > max_bytes:
+        raise ProjectImportError(f"Project archive entry exceeds its size limit: {label}")
+
+    payload = bytearray()
     try:
-        return archive.read(info)
-    except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, zipfile.LargeZipFile) as exc:
+        with archive.open(info, mode="r") as stream:
+            while True:
+                remaining = max_bytes + 1 - len(payload)
+                chunk = stream.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                payload.extend(chunk)
+                if len(payload) > max_bytes:
+                    raise ProjectImportError(
+                        f"Project archive entry expands beyond its size limit: {label}"
+                    )
+    except ProjectImportError:
+        raise
+    except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, zipfile.LargeZipFile, zlib.error) as exc:
         raise ProjectImportError(f"Project archive entry could not be read safely: {label}") from exc
+
+    if len(payload) != info.file_size:
+        raise ProjectImportError(
+            f"Project archive entry size does not match its ZIP metadata: {label}"
+        )
+    return bytes(payload)
 
 
 def _checksum_map(data: bytes) -> dict[str, str]:
@@ -134,7 +171,7 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
         for path, info in info_by_name.items():
             if not path.lower().endswith(".json") or info.file_size > MAX_METADATA_BYTES:
                 continue
-            raw = _read_entry(archive, info, path)
+            raw = _read_entry(archive, info, path, max_bytes=MAX_METADATA_BYTES)
             try:
                 value = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -147,6 +184,7 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
         manifest_path, manifest_bytes, manifest = manifests[0]
         if (
             isinstance(manifest.get("format_version"), bool)
+            or not isinstance(manifest.get("format_version"), int)
             or manifest.get("format_version") != EXPORT_FORMAT_VERSION
         ):
             raise ProjectImportError("UNFOLD export manifest version is not supported.")
@@ -219,7 +257,7 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
                 raise ProjectImportError(f"Project archive is missing source file: {path}")
             if info.file_size > MAX_SOURCE_FILE_BYTES:
                 raise ProjectImportError(f"Project source file exceeds its size limit: {path}")
-            payload = _read_entry(archive, info, path)
+            payload = _read_entry(archive, info, path, max_bytes=MAX_SOURCE_FILE_BYTES)
             total_source_bytes += len(payload)
             if total_source_bytes > MAX_TOTAL_SOURCE_BYTES:
                 raise ProjectImportError("Project source exceeds the 220 KB limit.")
@@ -248,7 +286,12 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
             raise ProjectImportError("Project archive checksum file is too large.")
 
         expected_checksums[manifest_path] = _sha256(manifest_bytes)
-        checksum_data = _read_entry(archive, info_by_name[checksum_path], checksum_path)
+        checksum_data = _read_entry(
+            archive,
+            info_by_name[checksum_path],
+            checksum_path,
+            max_bytes=MAX_METADATA_BYTES,
+        )
         observed_checksums = _checksum_map(checksum_data)
         if observed_checksums != expected_checksums:
             raise ProjectImportError("SHA256SUMS.txt does not cover exactly the source files and export manifest.")
