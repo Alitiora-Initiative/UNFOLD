@@ -3060,6 +3060,35 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_result_preserves_cancellation_and_reads_legacy_payloads() {
+        let cancelled = SandboxExecResult {
+            exit_code: Some(125),
+            signal: Some(libc::SIGKILL),
+            timed_out: false,
+            cancelled: true,
+            duration_ms: 17,
+            stdout: String::new(),
+            stderr: String::new(),
+            output_truncated: false,
+        };
+        let encoded = serde_json::to_value(&cancelled).expect("serialize sandbox result");
+        assert_eq!(encoded["cancelled"], true);
+
+        let legacy = r#"{
+            "exit_code": 0,
+            "signal": null,
+            "timed_out": false,
+            "duration_ms": 3,
+            "stdout": "ok",
+            "stderr": "",
+            "output_truncated": false
+        }"#;
+        let decoded: SandboxExecResult =
+            serde_json::from_str(legacy).expect("decode pre-cancellation result");
+        assert!(!decoded.cancelled);
+    }
+
+    #[test]
     fn resource_limits_have_bounded_defaults() {
         let limits = ResourceLimits::default();
         assert!(limits.timeout_ms > 0 && limits.timeout_ms <= MAX_TIMEOUT_MS);
