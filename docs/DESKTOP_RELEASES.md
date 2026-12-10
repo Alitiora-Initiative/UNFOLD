@@ -3,7 +3,13 @@
 ## Current package matrix
 
 The manually dispatched or `desktop-v*` tag workflow builds native Tauri
-packages on GitHub-hosted operating systems:
+packages on GitHub-hosted operating systems. A successful `desktop-v*` tag
+build then creates a **draft GitHub prerelease** only after all three platform
+jobs have uploaded their unsigned bundles and the publisher job has downloaded
+and re-verified each manifest/checksum set. A manual branch dispatch builds
+CI artifacts but does not create a GitHub Release. Release tags must match the
+Tauri product version exactly (for example, `desktop-v0.8.0` for version
+`0.8.0`).
 
 | Build host | Package formats |
 |---|---|
@@ -52,11 +58,13 @@ from the checksum contract.
 
 ## Current trust limitations
 
-The present workflow uploads **unsigned** packages. The manifest records
-`signature: null` and `signed: false`. SHA-256 detects accidental corruption
-and post-build changes when the expected checksums are trusted; it does not
-prove the publisher's identity when an attacker can replace both an installer
-and its checksum files.
+The workflow uploads **unsigned** packages and, on matching release
+tags, assembles them into a **draft** GitHub prerelease for human review. The
+draft is not a signed public release. The manifest records `signature: null`
+and `signed: false`. SHA-256 detects accidental corruption and post-build
+changes when the expected checksums are trusted; it does not prove the
+publisher's identity when an attacker can replace both an installer and its
+checksum files.
 
 Before a public stable release, UNFOLD still needs:
 - Windows Authenticode signing and timestamp validation;
