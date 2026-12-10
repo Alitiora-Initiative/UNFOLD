@@ -18,7 +18,7 @@ The architecture combines:
 - **TypeScript and JavaScript** for interfaces, tooling and Web Crypto development.
 - **Solidity** for smart-contract development and local-EVM testing.
 - **Docker and Ubuntu/Linux** for reviewed build environments, execution profiles and Linux system mechanics.
-- **Tauri** as the native desktop host direction for Windows, macOS and Linux.
+- **Tauri 2** as the native desktop host for Windows, macOS and Linux.
 
 These languages and components have distinct responsibilities; their presence does not imply that every runtime is directly linked into one process or that every toolchain is enabled on every host today.
 
@@ -363,17 +363,13 @@ See [docs/EXTENSION_ECOSYSTEM.md](docs/EXTENSION_ECOSYSTEM.md) for package schem
 
 ## Orchestration capabilities
 
-- GET `/api/capabilities` returns the non-secret runner, command and extension capability map.
-- The worker selects only a server-configured runner image from validated project paths.
-- The default runner checks Python/Node/HTML/CSS/Bash; the native runner uses Ubuntu 24.04 with GCC/G++, CMake/Ninja/Make for C17/C++20; the .NET runner uses the official .NET 10 LTS SDK image for offline, package-free console projects.
-- All generated project builds run inside a disposable offline container, never inside FastAPI.
+- `GET /api/capabilities` returns the non-secret, server-owned runner registry, project-stack map, extension kinds and allowed command IDs.
+- The API validates saved project snapshots and queues immutable owner-scoped builds in PostgreSQL. It does not execute generated source.
+- The worker selects one of seven registered profiles from validated paths and, where supplied, the closed-schema project descriptor. A project cannot choose a Docker image, shell command, mount, network policy or host path.
+- Docker is the default isolated execution backend. It requires a dedicated worker host and local reviewed images, resolves each configured reference to a content-addressed image ID, and starts jobs with `--pull=never`. The optional Linux core-daemon backend requires separately provisioned rootfs profiles and delegated cgroup v2; it is not enabled by merely compiling the native binaries.
+- Queue-time manifests bind a saved project version and source digest to the registered profile/reference. Completion evidence and deterministic source/evidence bundles are owner-scoped integrity records, not digital signatures, signed attestations or proof against sandbox escape.
 
-The initial .NET runner intentionally blocks unreviewed NuGet package downloads. Dependency-enabled .NET, Python and React/Vite profiles require pinned lockfiles, approved package mirrors/caches and separate security tests.
-
-
-### Go 1.27 runner
-
-Code Studio supports offline Go 1.27 standard-library projects with a root `go.mod` file. The runner executes tests and builds with module downloads disabled; third-party packages are not downloaded by the first profile.
+The seven profiles and their deliberately restricted dependency models are documented in the [Polyglot Build & Verify table](#polyglot-build--verify-profiles) and [Build Worker guide](docs/BUILD_WORKER.md). Package-based Python, React/Vite, external Go modules, arbitrary Cargo crates, external Solidity libraries, wallet custody, chain RPC and transaction broadcasting are not part of the current offline profiles.
 
 
 ## Developer domain scaffolding
