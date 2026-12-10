@@ -197,7 +197,6 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
   version, OS/architecture, file sizes and SHA-256 digests. These are unsigned
   integrity checks, not publisher signatures.
 - A consumer-side verifier validates the release schema, source Git commit, complete installer inventory, safe paths, sizes and SHA-256 digests; the desktop packaging workflow runs it before uploading artifacts. The verifier does not execute installers or claim a publisher signature.
-- A separate consumer verifier validates the release schema, Git source commit, complete installer inventory, safe paths, artifact sizes and SHA-256 digests; the desktop packaging workflow runs it before uploading package artifacts.
 
 **Remaining release blockers:** verify PyInstaller collection on all target
 platforms; compile and bundle each native target; test resource lookup and
