@@ -101,6 +101,24 @@ def test_flight_recorder_is_bounded_and_persists_report(tmp_path):
     assert len(saved["flight_recorder"]) == 10
 
 
+
+def test_flight_recorder_snapshot_cannot_mutate_nested_history():
+    recorder = FlightRecorder(capacity=10)
+    recorder.record(
+        "test",
+        "unit",
+        "immutable snapshot",
+        metadata={"nested": {"value": "original"}, "items": [{"id": 1}]},
+    )
+
+    snapshot = recorder.snapshot()
+    snapshot[0]["metadata"]["nested"]["value"] = "modified"
+    snapshot[0]["metadata"]["items"][0]["id"] = 99
+
+    stored = recorder.snapshot()[0]["metadata"]
+    assert stored["nested"]["value"] == "original"
+    assert stored["items"][0]["id"] == 1
+
 def test_redaction_covers_structured_and_inline_secret_values():
     assert redact_value({"api_key": "private", "safe": "visible"}) == {"api_key": "[REDACTED]", "safe": "visible"}
     assert "[REDACTED]" in redact_text("Bearer abcdefghijklmnop")
