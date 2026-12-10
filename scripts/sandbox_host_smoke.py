@@ -42,7 +42,7 @@ def windows_probe_command_text(marker: str) -> str:
         " & icacls ."
         " & echo __UNFOLD_PARENT_ACL__"
         " & icacls .."
-        f' & echo {marker} > sandbox-host-proof.txt'
+        f' & > sandbox-host-proof.txt echo {marker}'
         " & type sandbox-host-proof.txt"
     )
 
