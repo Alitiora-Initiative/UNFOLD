@@ -42,7 +42,7 @@ def windows_probe_command_text(marker: str) -> str:
         " & icacls ."
         " & echo __UNFOLD_PARENT_ACL__"
         " & icacls .."
-        f' & <nul set /p "={marker}" > sandbox-host-proof.txt'
+        f' & echo {marker} > sandbox-host-proof.txt'
         " & type sandbox-host-proof.txt"
     )
 
@@ -62,7 +62,7 @@ def windows_appcontainer_workspace_path_matches(path: str, workspace_name: str) 
 
 def marker_file_matches(content: str, marker: str) -> bool:
     """Accept the single line terminator emitted by cmd.exe echo."""
-    return content.removesuffix("\n") == marker
+    return content.rstrip("\r\n") == marker
 
 
 def require_file(path: Path, label: str) -> Path:
