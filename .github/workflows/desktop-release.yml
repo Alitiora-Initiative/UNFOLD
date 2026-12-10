@@ -127,3 +127,57 @@ jobs:
           name: unfold-${{ runner.os }}-unsigned
           path: desktop/src-tauri/target/release/bundle/**
           if-no-files-found: error
+
+  draft-release:
+    name: Create verified draft desktop prerelease
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Download Linux installer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: unfold-Linux-unsigned
+          path: release-assets/linux
+      - name: Download Windows installer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: unfold-Windows-unsigned
+          path: release-assets/windows
+      - name: Download macOS installer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: unfold-macOS-unsigned
+          path: release-assets/macos
+      - name: Re-verify all downloaded platform bundles
+        run: |
+          python scripts/verify_desktop_release.py --directory release-assets/linux
+          python scripts/verify_desktop_release.py --directory release-assets/windows
+          python scripts/verify_desktop_release.py --directory release-assets/macos
+      - name: Create a draft, unsigned GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: UNFOLD ${{ github.ref_name }}
+          draft: true
+          prerelease: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            Cross-platform UNFOLD desktop packages built from this tag.
+
+            **These packages are unsigned.** SHA-256 manifests are verified for
+            integrity but do not authenticate the publisher. Windows signing,
+            macOS notarization, Linux repository signing and clean-machine
+            installation tests remain release gates.
+          files: |
+            release-assets/linux/**
+            release-assets/windows/**
+            release-assets/macos/**
