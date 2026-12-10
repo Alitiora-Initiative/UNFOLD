@@ -50,11 +50,31 @@ def _safe_archive_path(value: Any, *, metadata: bool = False) -> str:
     return value
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate JSON keys rather than silently selecting the last value."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-finite JSON constant is not permitted: {value}")
+
+
 def _decode_json(data: bytes, label: str) -> dict:
     try:
-        value = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ProjectImportError(f"{label} is not valid UTF-8 JSON.") from exc
+        value = json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ProjectImportError(
+            f"{label} is not unambiguous UTF-8 JSON without non-finite values."
+        ) from exc
     if not isinstance(value, dict):
         raise ProjectImportError(f"{label} must be a JSON object.")
     return value
@@ -152,8 +172,11 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
             if info.is_dir():
                 raise ProjectImportError("Project archive directory entries are not supported.")
             mode = info.external_attr >> 16
+            file_type = stat.S_IFMT(mode)
             if stat.S_ISLNK(mode):
                 raise ProjectImportError("Project archive symbolic links are not permitted.")
+            if file_type not in {0, stat.S_IFREG}:
+                raise ProjectImportError("Project archive special files are not permitted.")
             if info.flag_bits & 0x1:
                 raise ProjectImportError("Encrypted project archives are not supported.")
             if info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
@@ -172,11 +195,16 @@ def parse_project_archive(content: bytes) -> CodeProjectDocument:
             if not path.lower().endswith(".json") or info.file_size > MAX_METADATA_BYTES:
                 continue
             raw = _read_entry(archive, info, path, max_bytes=MAX_METADATA_BYTES)
+            # First identify likely export manifests without treating an
+            # unrelated user-owned JSON source file as archive metadata. Once
+            # the format marker matches, parse strictly: duplicate keys and
+            # non-finite constants must never be interpreted ambiguously.
             try:
-                value = json.loads(raw.decode("utf-8"))
+                candidate = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 continue
-            if isinstance(value, dict) and value.get(MANIFEST_FORMAT_KEY) == EXPORT_FORMAT:
+            if isinstance(candidate, dict) and candidate.get(MANIFEST_FORMAT_KEY) == EXPORT_FORMAT:
+                value = _decode_json(raw, "UNFOLD export manifest")
                 manifests.append((path, raw, value))
         if len(manifests) != 1:
             raise ProjectImportError("Project archive must contain exactly one UNFOLD export manifest.")
