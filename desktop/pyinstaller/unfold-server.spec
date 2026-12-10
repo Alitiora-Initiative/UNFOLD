@@ -14,7 +14,7 @@ analysis = Analysis(
     [project_root + "/scripts/desktop_server.py"],
     pathex=[project_root],
     binaries=[],
-    datas=[(project_root + "/static", "static")],
+    datas=[(project_root + "/static", "static"), (project_root + "/config", "config")],
     hiddenimports=hidden,
     hookspath=[],
     hooksconfig={},

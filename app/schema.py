@@ -1,7 +1,7 @@
 """Strict, declarative schema for generated mini-apps."""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 BlockKind = Literal[
@@ -50,6 +50,59 @@ class AppBlock(BaseModel):
         return self
 
 
+SourceType = Literal["txt", "md", "csv", "json", "pdf", "docx", "xlsx", "image"]
+
+
+class SourceSegment(BaseModel):
+    """A bounded locator into the exact source bytes used for materialization."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    locator: str = Field(min_length=1, max_length=180)
+    start: int = Field(ge=0, le=12_000)
+    end: int = Field(ge=0, le=12_000)
+
+    @field_validator("locator")
+    @classmethod
+    def validate_locator(cls, value: str) -> str:
+        if any(ord(char) < 32 for char in value):
+            raise ValueError("Source locators cannot contain control characters.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_range(self) -> "SourceSegment":
+        if self.end < self.start:
+            raise ValueError("Source locator end cannot precede its start.")
+        return self
+
+
+class SourceProvenance(BaseModel):
+    """Server-derived, immutable identity and location evidence for one upload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1, max_length=180)
+    source_type: SourceType
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    byte_length: int = Field(default=0, ge=0, le=5 * 1024 * 1024)
+    extracted_characters: int = Field(default=0, ge=0, le=12_000)
+    truncated: bool = False
+    segments: list[SourceSegment] = Field(default_factory=list, max_length=128)
+
+    @field_validator("filename")
+    @classmethod
+    def validate_filename(cls, value: str) -> str:
+        if "/" in value or "\\" in value or any(ord(char) < 32 for char in value):
+            raise ValueError("Source provenance must store a filename, not a path.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_segments(self) -> "SourceProvenance":
+        if any(segment.end > self.extracted_characters for segment in self.segments):
+            raise ValueError("Source locator range exceeds the extracted text length.")
+        return self
+
+
 class AppDocument(BaseModel):
     """An application description understood by the safe renderer."""
 
@@ -59,6 +112,13 @@ class AppDocument(BaseModel):
     summary: str = Field(min_length=1, max_length=240)
     category: str = Field(default="Custom tool", max_length=48)
     blocks: list[AppBlock] = Field(min_length=1, max_length=24)
+    source_provenance: SourceProvenance | None = None
+
+    @field_validator("source_provenance", mode="before")
+    @classmethod
+    def normalize_legacy_empty_provenance(cls, value):
+        # Earlier versions stored {} for a workspace that had no uploaded source.
+        return None if value == {} else value
 
 
 class RefineRequest(BaseModel):

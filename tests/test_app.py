@@ -111,6 +111,10 @@ def test_csv_upload_passes_real_source_values_to_model(tmp_path, monkeypatch):
     assert "Jan,12" in captured["source_text"]
     assert "Feb,18" in captured["source_text"]
     assert captured["source_type"] == "csv"
+    assert captured["source_provenance"]["filename"] == "sales.csv"
+    assert captured["source_provenance"]["source_type"] == "csv"
+    assert captured["source_provenance"]["sha256"]
+    assert any("CSV row 2" in segment["locator"] for segment in captured["source_provenance"]["segments"])
 
 
 def test_image_upload_checks_file_signature(tmp_path, monkeypatch):
@@ -295,7 +299,7 @@ def test_public_capabilities_and_extension_catalogue_are_safe(tmp_path, monkeypa
     capabilities_response = client.get("/api/capabilities")
     assert capabilities_response.status_code == 200
     capability_data = capabilities_response.json()
-    assert [item["id"] for item in capability_data["runners"]] == ["default", "native", "go", "dotnet"]
+    assert [item["id"] for item in capability_data["runners"]] == ["default", "native", "go", "dotnet", "rust", "typescript", "solidity"]
     assert "Docker" not in str(capability_data.get("private_environment", {}))
 
     extension_response = client.get("/api/extensions")

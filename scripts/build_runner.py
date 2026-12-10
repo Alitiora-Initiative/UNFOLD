@@ -20,7 +20,24 @@ MAX_FILES = 24
 MAX_BYTES = 220_000
 MAX_OUTPUT = 16_000
 MAX_SECONDS_PER_CHECK = 25
+MAX_SECONDS_PER_HEAVY_CHECK = 60
+MAX_GO_SECONDS_PER_CHECK = 60
 MAX_PROGRAM_SECONDS = 8
+GENERATED_CACHE_PARTS = {"__pycache__", ".pytest_cache"}
+
+
+def _is_generated_cache_artifact(path: Path) -> bool:
+    """Ignore interpreter/test-runner caches, never actual project source."""
+    return path.suffix.lower() == ".pyc" or any(
+        part in GENERATED_CACHE_PARTS for part in path.parts
+    )
+
+DEFAULT_ALLOWED_SUFFIXES = {
+    ".py", ".js", ".html", ".css", ".json", ".toml", ".sh",
+    ".md", ".txt", ".example",
+}
+DEFAULT_ALLOWED_NAMES = {"dockerfile", ".gitignore"}
+
 
 
 def emit(message: str) -> None:
@@ -34,7 +51,7 @@ def _safe_source(root: Path) -> list[Path]:
     for path in root.rglob("*"):
         if path.is_symlink():
             raise ValueError("Symlinks are not allowed in a build snapshot.")
-        if not path.is_file():
+        if not path.is_file() or _is_generated_cache_artifact(path):
             continue
         resolved = path.resolve(strict=True)
         if root not in resolved.parents:
@@ -126,34 +143,97 @@ def _check_manifest(root: Path) -> None:
             raise ValueError("Python project dependencies require a reviewed, prebuilt runner image.")
 
 
+def _reject_unverified_sources(work: Path) -> None:
+    """Fail closed for source-like files that have no reviewed analyzer."""
+    reviewed_default = {
+        ".py", ".json", ".toml", ".js", ".sh", ".html", ".css",
+        ".md", ".txt", ".csv", ".example",
+    }
+    reviewed_profiles = {
+        ".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx",
+        ".cs", ".csproj", ".sln", ".slnx", ".props", ".targets",
+        ".go", ".mod", ".sum", ".rs", ".sol", ".ts", ".cmake", ".mk",
+    }
+    reviewed_names = {
+        ".gitignore", "dockerfile", "makefile", "gnumakefile",
+        "cmakelists.txt", "cargo.toml", "cargo.lock", "go.mod", "go.sum",
+        "foundry.toml", "tsconfig.json", "directory.build.props",
+        "directory.build.targets",
+    }
+    unsupported = sorted(
+        path.relative_to(work).as_posix()
+        for path in work.rglob("*")
+        if path.is_file()
+        and not _is_generated_cache_artifact(path)
+        and (
+            path.suffix.lower() not in reviewed_default | reviewed_profiles
+            and path.name.lower() not in reviewed_names
+            and path.name.lower() not in {".", ".."}
+        )
+    )
+    if unsupported:
+        names = ", ".join(unsupported[:8])
+        more = " (and additional files)" if len(unsupported) > 8 else ""
+        raise ValueError(
+            "No reviewed Build & Verify analyzer is provisioned for these source/config files: "
+            + names + more + ". The job was not reported as successful."
+        )
+
+
 def _detect_profile(root: Path) -> str:
+    """Choose one trusted toolchain; never let a forced profile hide mixed source."""
     forced = os.getenv("UNFOLD_RUNNER_PROFILE", "auto").strip().lower()
-    if forced in {"default", "native", "dotnet", "go", "rust", "typescript", "solidity"}:
-        return forced
-    if forced != "auto":
+    allowed = {"auto", "default", "native", "dotnet", "go", "rust", "typescript", "solidity"}
+    if forced not in allowed:
         raise ValueError("Unsupported runner profile configuration.")
+
     files = [path for path in root.rglob("*") if path.is_file()]
     names = {path.name.lower() for path in files}
     suffixes = {path.suffix.lower() for path in files}
-    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
-        return "dotnet"
+    candidates = set()
+    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}) or names.intersection(
+        {"directory.build.props", "directory.build.targets"}
+    ):
+        candidates.add("dotnet")
     if "foundry.toml" in names or ".sol" in suffixes:
-        return "solidity"
-    if "cargo.toml" in names or ".rs" in suffixes:
-        return "rust"
+        candidates.add("solidity")
+    if names.intersection({"cargo.toml", "cargo.lock"}) or ".rs" in suffixes:
+        candidates.add("rust")
     if "tsconfig.json" in names or ".ts" in suffixes:
-        return "typescript"
-    if "go.mod" in names or ".go" in suffixes:
-        return "go"
+        candidates.add("typescript")
+    if names.intersection({"go.mod", "go.sum"}) or ".go" in suffixes:
+        candidates.add("go")
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
         {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
     ):
-        return "native"
-    return "default"
+        candidates.add("native")
+    if len(candidates) > 1:
+        raise ValueError(
+            "This build snapshot contains multiple language toolchain families. "
+            "Run one isolated Build & Verify job per language family."
+        )
+    detected = next(iter(candidates), "default")
+    if forced != "auto" and forced != detected:
+        raise ValueError("The requested trusted runner profile does not match the source snapshot.")
+    return detected
 
 
 def _verify_default(work: Path) -> int:
     _check_manifest(work)
+    unsupported = sorted(
+        path.relative_to(work).as_posix()
+        for path in work.rglob("*")
+        if path.is_file()
+        and path.suffix.lower() not in DEFAULT_ALLOWED_SUFFIXES
+        and path.name.lower() not in DEFAULT_ALLOWED_NAMES
+    )
+    if unsupported:
+        names = ", ".join(unsupported[:8])
+        more = " (and additional files)" if len(unsupported) > 8 else ""
+        raise ValueError(
+            "No reviewed Build & Verify analyzer is registered for these source files: "
+            + names + more + ". The job was not reported as successful."
+        )
     checked = 0
 
     unsupported = sorted(
@@ -309,9 +389,9 @@ def _verify_go(work: Path) -> int:
     if (work / "vendor").exists():
         raise ValueError("Vendored dependencies are not accepted by the offline Go profile.")
     emit("Running Go tests with module downloads disabled...")
-    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
     emit("Building Go packages with module downloads disabled...")
-    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
     main_file = work / "main.go"
     if main_file.is_file() and re.search(r"(?m)^\s*package\s+main\s*(?://.*)?$", main_file.read_text(encoding="utf-8")):
         binary = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-go-program"
@@ -468,19 +548,19 @@ def _verify_rust(work: Path) -> int:
             expected = _RUST_CRYPTO_DEPENDENCIES.get(name)
             if expected is None:
                 raise ValueError(f"Rust dependency '{name}' is not in UNFOLD's reviewed offline crypto allowlist.")
-            if isinstance(spec, str):
-                version = spec
-                options = {}
-            elif isinstance(spec, dict):
-                version = spec.get("version")
-                options = spec
-            else:
-                raise ValueError(f"Invalid Rust dependency declaration for '{name}'.")
-            if version != "=" + expected:
+            if not isinstance(spec, str):
+                raise ValueError(
+                    f"Rust dependency '{name}' must use a plain exact-version string; "
+                    "custom features and dependency overrides are disabled."
+                )
+            if spec != "=" + expected:
                 raise ValueError(f"Rust dependency '{name}' must be pinned to exactly {expected}.")
-            if set(options) - {"version", "features", "default-features", "optional"}:
-                raise ValueError(f"Rust dependency '{name}' contains unsupported source or override options.")
 
+    package_settings = data.get("package", {})
+    if not isinstance(package_settings, dict):
+        raise ValueError("Rust package settings must be a TOML table.")
+    if package_settings.get("build") not in (None, False):
+        raise ValueError("Custom Rust build scripts are disabled in the first reviewed crypto profile.")
     if data.get("build-dependencies"):
         raise ValueError("External or custom build dependencies are disabled in the Rust profile.")
     cargo_home = Path(os.environ.get("TMPDIR", "/build-tmp")) / "cargo-home"
@@ -510,11 +590,11 @@ def _verify_rust(work: Path) -> int:
     emit("Checking Rust formatting...")
     _run(["cargo", "fmt", "--all", "--", "--check"], work)
     emit("Running Rust tests with the pinned crypto crate vendor set...")
-    _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit("Building the Rust release target...")
-    _run(["cargo", "build", "--locked", "--offline", "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "build", "--locked", "--offline", "--release"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit("Running Rust Clippy...")
-    _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit("PASS: Rust formatting, offline tests, release build and Clippy completed.")
     return 0
 
@@ -596,7 +676,7 @@ def _verify_solidity(work: Path) -> int:
         _run([
             "forge", "test", "--offline", "--use", compiler,
             "--root", str(root), "--out", str(out), "--cache-path", str(cache),
-        ], work, timeout=MAX_SECONDS_PER_CHECK)
+        ], work, timeout=MAX_SECONDS_PER_HEAVY_CHECK)
     emit(f"PASS: {len(contracts)} Solidity source file(s) compiled; {len(test_sources)} local test file(s) checked.")
     return 0
 
@@ -607,7 +687,12 @@ def verify(source: Path) -> int:
     work = Path(tempfile.gettempdir()) / "unfold-project"
     if work.exists():
         shutil.rmtree(work)
-    shutil.copytree(root, work)
+    shutil.copytree(
+        root,
+        work,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
+    )
+    _reject_unverified_sources(work)
     profile = _detect_profile(work)
     emit("UNFOLD runner profile: " + profile)
     if profile == "native":

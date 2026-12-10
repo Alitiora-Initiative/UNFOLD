@@ -9,7 +9,7 @@ import json
 import os
 from uuid import uuid4
 
-from app import database, storage
+from app import capabilities, database, storage
 from app.project_schema import CodeProjectDocument
 
 MAX_LOG_CHARS = 24_000
@@ -50,13 +50,26 @@ def _connect():
             duration_ms INTEGER,
             logs TEXT NOT NULL DEFAULT '',
             error_code TEXT,
-            cancel_requested INTEGER NOT NULL DEFAULT 0
+            cancel_requested INTEGER NOT NULL DEFAULT 0,
+            contract_version INTEGER NOT NULL DEFAULT 1,
+            snapshot_digest TEXT NOT NULL DEFAULT '',
+            runner_profile TEXT NOT NULL DEFAULT '',
+            result_digest TEXT
         )
         """
     )
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_build_jobs_owner_queued ON build_jobs(owner_id, queued_at DESC)"
     )
+    for column, definition in (
+        ("contract_version", "INTEGER NOT NULL DEFAULT 1"),
+        ("snapshot_digest", "TEXT NOT NULL DEFAULT ''"),
+        ("runner_profile", "TEXT NOT NULL DEFAULT ''"),
+        ("result_digest", "TEXT"),
+    ):
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(build_jobs)")}
+        if column not in columns:
+            connection.execute(f"ALTER TABLE build_jobs ADD COLUMN {column} {definition}")
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_build_jobs_status_heartbeat ON build_jobs(status, heartbeat_at)"
     )
@@ -67,6 +80,10 @@ def _connect():
 def _row_to_public(row) -> dict:
     return {
         "id": row["id"],
+        "contract_version": int(row["contract_version"]),
+        "snapshot_digest": row["snapshot_digest"],
+        "runner_profile": row["runner_profile"],
+        "result_digest": row["result_digest"],
         "project_id": row["project_id"],
         "project_version": int(row["project_version"]),
         "project_name": row["project_name"],
@@ -103,6 +120,8 @@ def create_job(
         ensure_ascii=False,
         separators=(",", ":"),
     )
+    source_digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    runner_profile = capabilities.detect_runner_profile([file.path for file in document.files])
     now = _now()
     job_id = str(uuid4())
     with _connect() as connection:
@@ -124,12 +143,13 @@ def create_job(
             """
             INSERT INTO build_jobs
             (id, owner_id, project_id, project_version, project_name, stack,
-             source_json, status, queued_at, logs)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '')
+             source_json, status, queued_at, logs, contract_version, snapshot_digest,
+             runner_profile)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', 1, ?, ?)
             """,
             (
                 job_id, owner_id, project_id, int(project["version_number"]),
-                document.name, document.stack, source, now,
+                document.name, document.stack, source, now, source_digest, runner_profile,
             ),
         )
         row = connection.execute(
@@ -280,21 +300,60 @@ def finish_job(
     duration_ms: int,
     logs: str,
     error_code: str | None = None,
+    snapshot_digest: str | None = None,
+    runner_profile: str | None = None,
 ) -> bool:
     if status not in {"succeeded", "failed", "timed_out", "cancelled"}:
         raise ValueError("Invalid terminal build status.")
     now = _now()
     safe_logs = (logs or "")[-MAX_LOG_CHARS:]
     with database.connect_postgres() as connection:
+        row = connection.execute(
+            """
+            SELECT contract_version, snapshot_digest, runner_profile, cancel_requested,
+                   owner_id, project_id, project_version
+            FROM build_jobs
+            WHERE id = ? AND worker_id = ? AND status = 'running' /*LOCK_ROW*/
+            """,
+            (job_id, worker_id),
+        ).fetchone()
+        if row is None:
+            return False
+        terminal_status = "cancelled" if bool(row["cancel_requested"]) else status
+        stored_digest = row["snapshot_digest"] or snapshot_digest or ""
+        stored_profile = row["runner_profile"] or runner_profile or ""
+        if snapshot_digest and row["snapshot_digest"] and snapshot_digest != row["snapshot_digest"]:
+            return False
+        if runner_profile and row["runner_profile"] and runner_profile != row["runner_profile"]:
+            return False
+        result_record = {
+            "contract_version": int(row["contract_version"]),
+            "job_id": job_id,
+            "owner_id": row["owner_id"],
+            "project_id": row["project_id"],
+            "project_version": int(row["project_version"]),
+            "snapshot_digest": stored_digest,
+            "runner_profile": stored_profile,
+            "status": terminal_status,
+            "exit_code": exit_code,
+            "duration_ms": max(0, min(int(duration_ms), 3_600_000)),
+            "logs": safe_logs,
+            "error_code": (error_code or "")[:80] or None,
+        }
+        result_digest = hashlib.sha256(
+            json.dumps(result_record, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
         cursor = connection.execute(
             """
             UPDATE build_jobs
             SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE ? END,
                 exit_code = ?, duration_ms = ?, logs = ?, error_code = ?,
-                finished_at = ?, heartbeat_at = ?
+                finished_at = ?, heartbeat_at = ?, result_digest = ?,
+                snapshot_digest = ?, runner_profile = ?
             WHERE id = ? AND worker_id = ? AND status = 'running'
             """,
             (status, exit_code, max(0, min(int(duration_ms), 3_600_000)),
-             safe_logs, (error_code or "")[:80] or None, now, now, job_id, worker_id),
+             safe_logs, (error_code or "")[:80] or None, now, now, result_digest,
+             stored_digest, stored_profile, job_id, worker_id),
         )
     return cursor.rowcount == 1

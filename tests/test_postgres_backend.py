@@ -1,4 +1,6 @@
 """Real PostgreSQL integration tests. Skipped unless POSTGRES_TEST_URL is provided."""
+import hashlib
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 
@@ -39,10 +41,10 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         rls_rows = connection.execute(
             "SELECT relname, relrowsecurity FROM pg_class "
             "WHERE oid IN ('public.applications'::regclass, 'public.code_projects'::regclass, "
-            "'public.build_jobs'::regclass, 'public.extension_packages'::regclass, "
+            "'public.build_jobs'::regclass, 'public.embedding_cache'::regclass, 'public.extension_packages'::regclass, "
             "'public.extension_installs'::regclass, 'public.domain_events'::regclass, 'public.event_outbox'::regclass, 'public.agent_proposals'::regclass)"
         ).fetchall()
-    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs", "domain_events", "event_outbox", "agent_proposals"}
+    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "embedding_cache", "extension_packages", "extension_installs", "domain_events", "event_outbox", "agent_proposals"}
     assert all(row["relrowsecurity"] for row in rls_rows)
     with database.connect_postgres() as connection:
         public_table_grants = connection.execute(
@@ -76,7 +78,7 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "TRUNCATE agent_proposals, event_outbox, domain_events, extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6, 7]
+    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",
@@ -92,6 +94,16 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     assert storage.get_app(alice["id"], owner_id="alice")["title"] == "PostgreSQL tenant fixture"
     assert storage.get_app(alice["id"], owner_id="bob") is None
     assert [item["id"] for item in storage.list_apps("alice")] == [alice["id"]]
+
+    # Semantic embedding cache rows are private to their tenant even when
+    # the source text happens to produce the same content digest.
+    cache_key = "a" * 64
+    storage.set_cached_embedding("alice", cache_key, [0.1, 0.2, 0.3])
+    assert storage.get_cached_embedding("alice", cache_key) == [0.1, 0.2, 0.3]
+    assert storage.get_cached_embedding("bob", cache_key) is None
+    storage.set_cached_embedding("bob", cache_key, [0.9, 0.8, 0.7])
+    assert storage.get_cached_embedding("bob", cache_key) == [0.9, 0.8, 0.7]
+    assert storage.get_cached_embedding("alice", cache_key) == [0.1, 0.2, 0.3]
 
     updated = storage.update_app(
         alice["id"], document.model_copy(update={"title": "Alice v2"}), owner_id="alice"
@@ -124,6 +136,9 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         project=source_record,
     )
     assert queued["status"] == "queued"
+    assert queued["contract_version"] == 1
+    assert len(queued["snapshot_digest"]) == 64
+    assert queued["runner_profile"] == "default"
     assert build_jobs.get_job(queued["id"], "bob") is None
     claimed = build_jobs.claim_next_job("postgres-ci-worker")
     assert claimed["id"] == queued["id"]
@@ -141,6 +156,27 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     assert completed["status"] == "succeeded"
     assert completed["logs"] == "PASS: source checks"
     assert completed["exit_code"] == 0
+    assert len(completed["result_digest"]) == 64
+    result_record = {
+        "contract_version": completed["contract_version"],
+        "job_id": queued["id"],
+        "owner_id": "alice",
+        "project_id": saved_project["id"],
+        "project_version": queued["project_version"],
+        "snapshot_digest": queued["snapshot_digest"],
+        "runner_profile": queued["runner_profile"],
+        "status": "succeeded",
+        "exit_code": 0,
+        "duration_ms": 12,
+        "logs": "PASS: source checks",
+        "error_code": None,
+    }
+    expected_result_digest = hashlib.sha256(
+        json.dumps(
+            result_record, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+    ).hexdigest()
+    assert completed["result_digest"] == expected_result_digest
     assert build_jobs.get_job(queued["id"], "bob") is None
     assert storage.delete_code_project(saved_project["id"], owner_id="alice") is True
     assert build_jobs.get_job(queued["id"], "alice") is None

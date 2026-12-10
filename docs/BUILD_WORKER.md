@@ -184,3 +184,19 @@ The Rust, Solidity and .NET profiles receive a bounded 1 GiB memory limit, 128 P
 The toolchain image build may download pinned upstream compiler/runtime artifacts and verifies the Foundry archive SHA-256. This happens while trusted images are built in CI or by the operator. The per-project container itself has no network and does not download compilers, crates, npm packages, Solidity libraries or other dependencies.
 
 The profiles are development/test environments, not wallet custody or production transaction systems. Never put a seed phrase, private key, wallet file, RPC credential or signing secret in a project file. This runner does not expose user secrets to project containers. Real key storage, transaction signing, RPC access and deployment require separate security review, OS-backed secret storage and explicit owner authorization.
+
+
+## Immutable queue evidence
+
+New jobs persist contract version 1, the SHA-256 digest of the canonical source snapshot,
+and the fixed runner profile selected from the validated source manifest. Before Docker is
+started, the worker recomputes the digest and profile and rejects any mismatch. A terminal
+job receives a result digest bound to the job ID, owner ID, project ID, project version,
+source digest, runner profile, terminal status, exit code, duration, bounded logs and safe
+error code. Terminal settlement locks the job row so a concurrent cancellation cannot make
+the stored status disagree with its result digest.
+
+Older queued rows are compatible with the new schema: their source digest and profile can
+be derived by the worker when possible. New jobs always persist those values at enqueue
+time. The digest is an integrity fingerprint, not a digital signature or proof that a
+program is safe.

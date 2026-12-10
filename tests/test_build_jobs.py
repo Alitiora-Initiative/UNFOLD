@@ -28,6 +28,10 @@ def test_build_job_is_an_immutable_owner_scoped_snapshot(tmp_path, monkeypatch):
 
     assert created["status"] == "queued"
     assert created["project_version"] == 3
+    assert created["contract_version"] == 1
+    assert len(created["snapshot_digest"]) == 64
+    assert created["runner_profile"] == "default"
+    assert created["result_digest"] is None
     assert build_jobs.get_job(created["id"], "bob") is None
     assert build_jobs.get_job(created["id"], "alice")["id"] == created["id"]
     assert build_jobs.list_project_jobs("project-1", "alice")[0]["id"] == created["id"]
@@ -93,3 +97,38 @@ def test_worker_refuses_sqlite_queue(tmp_path, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(RuntimeError, match="require DATABASE_URL"):
         build_jobs.claim_next_job("test-worker")
+
+
+def test_build_runner_profile_is_bound_when_the_snapshot_is_queued(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "build-contract.sqlite3")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    project = project_fixture()
+    project["files"] = [
+        {"path": "Cargo.toml", "content": '[package]\\nname = "x"\\nversion = "0.1.0"\\nedition = "2024"\\n'},
+        {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }"},
+    ]
+    queued = build_jobs.create_job(
+        owner_id="alice",
+        project_id="project-rust",
+        project=project,
+    )
+    assert queued["runner_profile"] == "rust"
+    assert len(queued["snapshot_digest"]) == 64
+
+
+def test_mixed_language_snapshot_is_rejected_before_queueing(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "build-mixed.sqlite3")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    project = project_fixture()
+    project["files"] = [
+        {"path": "Cargo.toml", "content": '[package]\\nname = "x"\\nversion = "0.1.0"\\nedition = "2024"\\n'},
+        {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }"},
+        {"path": "foundry.toml", "content": "[profile.default]"},
+        {"path": "src/Vault.sol", "content": "contract Vault {}"},
+    ]
+    with pytest.raises(ValueError, match="multiple language toolchain families"):
+        build_jobs.create_job(
+            owner_id="alice",
+            project_id="project-mixed",
+            project=project,
+        )

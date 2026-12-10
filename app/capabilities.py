@@ -7,6 +7,8 @@ supply Docker images, shell commands, imports, or arbitrary callbacks.
 from pathlib import Path
 import os
 
+from app import polyglot_registry
+
 RUNNER_PROFILES = {
     "default": {
         "image_env": "UNFOLD_BUILD_RUNNER_IMAGE",
@@ -181,23 +183,30 @@ EXTENSION_KINDS = {
 
 
 def detect_runner_profile(source_paths: list[str]) -> str:
+    """Select exactly one trusted toolchain family; mixed projects fail closed."""
     names = {Path(value).name.lower() for value in source_paths}
     suffixes = {Path(value).suffix.lower() for value in source_paths}
-    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx"}):
-        return "dotnet"
+    candidates = set()
+    if suffixes.intersection({".cs", ".csproj", ".sln", ".slnx", ".props", ".targets"}):
+        candidates.add("dotnet")
     if "foundry.toml" in names or ".sol" in suffixes:
-        return "solidity"
-    if "cargo.toml" in names or ".rs" in suffixes:
-        return "rust"
+        candidates.add("solidity")
+    if names.intersection({"cargo.toml", "cargo.lock"}) or ".rs" in suffixes:
+        candidates.add("rust")
     if "tsconfig.json" in names or ".ts" in suffixes:
-        return "typescript"
-    if "go.mod" in names or ".go" in suffixes:
-        return "go"
+        candidates.add("typescript")
+    if names.intersection({"go.mod", "go.sum"}) or ".go" in suffixes:
+        candidates.add("go")
     if names.intersection({"cmakelists.txt", "makefile", "gnumakefile"}) or suffixes.intersection(
         {".c", ".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx"}
     ):
-        return "native"
-    return "default"
+        candidates.add("native")
+    if len(candidates) > 1:
+        raise ValueError(
+            "This build request contains multiple language toolchain families. "
+            "Submit each language component as a separate Build & Verify job."
+        )
+    return next(iter(candidates), "default")
 
 
 def runner_image(profile: str) -> str:
@@ -239,4 +248,5 @@ def public_capabilities() -> dict:
             "extensions": "draft -> validate -> submit -> review -> publish -> install",
             "self_improvement": "source evidence -> proposal -> branch patch -> isolated tests and scans -> human approval -> staged release",
         },
+        "polyglot_catalogue": polyglot_registry.public_catalogue(),
     }

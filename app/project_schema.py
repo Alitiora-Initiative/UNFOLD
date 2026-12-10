@@ -5,12 +5,41 @@ from pathlib import PurePosixPath
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+# Accepted source-file formats for materialization and immutable versioning.
+# This is not a promise that Build & Verify has a compiler for each extension.
+# The isolated runner independently rejects every language without a reviewed analyzer.
 ALLOWED_SUFFIXES = {
+    # Existing structured workspace and common systems formats.
     ".py", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".json",
     ".md", ".toml", ".yaml", ".yml", ".sql", ".txt", ".sh",
     ".gitignore", ".example", ".c", ".h", ".hpp", ".hh", ".hxx",
     ".cpp", ".cc", ".cxx", ".cmake", ".cs", ".csproj", ".sln",
     ".slnx", ".props", ".targets", ".mk", ".go", ".mod", ".sum", ".rs", ".sol",
+    # Systems, native, safety-critical and low-level languages.
+    ".zig", ".asm", ".s", ".adb", ".ads", ".d", ".nim", ".odin",
+    ".v", ".carbon", ".mojo", ".c3", ".ha", ".fth", ".forth", ".4th",
+    ".f", ".for", ".f90", ".f95", ".f03", ".f08", ".pas", ".pp",
+    ".dpr", ".dpk", ".dproj", ".dfm", ".obn", ".ob",
+    # Distributed, functional, JVM and server-side languages.
+    ".erl", ".hrl", ".ex", ".exs", ".gleam", ".pony", ".cr",
+    ".scala", ".sc", ".java", ".kt", ".kts", ".clj", ".cljs",
+    ".cljc", ".edn", ".bal", ".occ", ".chpl", ".x10", ".b",
+    ".fs", ".fsi", ".fsx", ".vb", ".vbproj", ".groovy", ".gradle",
+    ".rb", ".ceylon", ".fan", ".gs", ".gst", ".swift", ".m",
+    ".mm", ".vala", ".hx", ".dart",
+    # Proof, logic, schema and language-tooling sources.
+    ".hs", ".lhs", ".ml", ".mli", ".sml", ".sig", ".re", ".rei",
+    ".res", ".resi", ".elm", ".purs", ".idr", ".agda", ".lean",
+    ".rkt", ".scm", ".ss", ".lisp", ".lsp", ".cl", ".el", ".pl",
+    ".int", ".dl",
+    # Numerical, analytics, telemetry and statistical languages.
+    ".jl", ".r", ".mlx", ".wl", ".wls", ".sas", ".sps", ".stan",
+    ".ijs", ".apl", ".dyalog", ".q",
+    # Operations, scripting, database, graph, contract and hardware languages.
+    ".zsh", ".ps1", ".psm1", ".psd1", ".pm", ".raku", ".rakumod",
+    ".p6", ".php", ".lua", ".luau", ".tcl", ".awk", ".sed",
+    ".pgsql", ".psql", ".tsql", ".pls", ".pkb", ".pks", ".plsql",
+    ".cypher", ".cql", ".rq", ".sparql", ".vy", ".sv", ".vh", ".svh",
 }
 BLOCKED_PARTS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv",

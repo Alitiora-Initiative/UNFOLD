@@ -20,6 +20,69 @@ def _ensure_column(connection: sqlite3.Connection, table: str, column: str, defi
         connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
+def _ensure_embedding_cache_schema(connection: sqlite3.Connection) -> None:
+    """Migrate the local cache to a tenant-scoped composite primary key."""
+    table_exists = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'embedding_cache'"
+    ).fetchone() is not None
+    if not table_exists:
+        connection.execute(
+            """
+            CREATE TABLE embedding_cache (
+                owner_id TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                vector_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (owner_id, content_hash)
+            )
+            """
+        )
+    else:
+        info = connection.execute("PRAGMA table_info(embedding_cache)").fetchall()
+        columns = {row["name"] for row in info}
+        primary_key = tuple(
+            row["name"] for row in sorted(
+                (row for row in info if row["pk"]), key=lambda row: row["pk"]
+            )
+        )
+        if "owner_id" not in columns or primary_key != ("owner_id", "content_hash"):
+            connection.execute("ALTER TABLE embedding_cache RENAME TO embedding_cache_legacy")
+            connection.execute(
+                """
+                CREATE TABLE embedding_cache (
+                    owner_id TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    vector_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (owner_id, content_hash)
+                )
+                """
+            )
+            if "owner_id" in columns:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO embedding_cache
+                        (owner_id, content_hash, vector_json, updated_at)
+                    SELECT owner_id, content_hash, vector_json, updated_at
+                    FROM embedding_cache_legacy
+                    """
+                )
+            else:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO embedding_cache
+                        (owner_id, content_hash, vector_json, updated_at)
+                    SELECT 'local', content_hash, vector_json, updated_at
+                    FROM embedding_cache_legacy
+                    """
+                )
+            connection.execute("DROP TABLE embedding_cache_legacy")
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_embedding_cache_owner_updated "
+        "ON embedding_cache(owner_id, updated_at DESC)"
+    )
+
+
 def _connect():
     if database.is_postgres_configured():
         return database.connect_postgres()
@@ -132,15 +195,7 @@ def _connect():
         ON project_versions(owner_id, project_id, version_number DESC)
         """
     )
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS embedding_cache (
-            content_hash TEXT PRIMARY KEY,
-            vector_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
+    _ensure_embedding_cache_schema(connection)
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS extension_packages (
@@ -648,25 +703,29 @@ def restore_code_project_version(
     return _to_project_record(row)
 
 
-def get_cached_embedding(content_hash: str) -> list[float] | None:
+def get_cached_embedding(owner_id: str, content_hash: str) -> list[float] | None:
+    if not owner_id or not owner_id.strip():
+        raise ValueError("An owner ID is required to read an embedding cache entry.")
     with _connect() as connection:
         row = connection.execute(
-            "SELECT vector_json FROM embedding_cache WHERE content_hash = ?",
-            (content_hash,),
+            "SELECT vector_json FROM embedding_cache WHERE owner_id = ? AND content_hash = ?",
+            (owner_id, content_hash),
         ).fetchone()
     return json.loads(row["vector_json"]) if row else None
 
 
-def set_cached_embedding(content_hash: str, vector: list[float]) -> None:
+def set_cached_embedding(owner_id: str, content_hash: str, vector: list[float]) -> None:
+    if not owner_id or not owner_id.strip():
+        raise ValueError("An owner ID is required to write an embedding cache entry.")
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as connection:
         connection.execute(
             """
-            INSERT INTO embedding_cache (content_hash, vector_json, updated_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(content_hash) DO UPDATE SET
+            INSERT INTO embedding_cache (owner_id, content_hash, vector_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(owner_id, content_hash) DO UPDATE SET
                 vector_json = excluded.vector_json,
                 updated_at = excluded.updated_at
             """,
-            (content_hash, json.dumps(vector), now),
+            (owner_id, content_hash, json.dumps(vector), now),
         )

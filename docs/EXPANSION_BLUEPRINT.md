@@ -421,3 +421,61 @@ The API now exposes a readiness endpoint that verifies the selected database con
 **Remaining production work:** create and configure the dedicated managed database; perform an explicit SQLite export/import if existing user data is to be retained; enable provider backups and point-in-time recovery; rehearse restoration; decide retention and deletion policy; tune pool size against the actual host/replica count and database connection budget; add PostgreSQL Row Level Security as a defence-in-depth layer; and verify the deployed service using two real user accounts.
 
 This update describes committed code and automated integration tests. It does not claim that a managed database has been provisioned or that a production migration, backup recovery exercise or multi-replica deployment has occurred.
+
+
+## 34. Implementation update — isolated execution and provenance-aware ingestion
+
+The backend-only polyglot foundation now records the full 100-language assignment catalogue
+and separates runner readiness from implementation of the assigned service. The catalogue
+is validated at startup/API capability access and has one unique component identifier per
+language. It does not claim that planned workers or formal proof checkers are running.
+
+### Phase E — isolated Build & Verify
+
+The existing worker remains a separate PostgreSQL-backed process. It claims immutable,
+owner-scoped source snapshots and starts only operator-approved runner images. The
+container command is centralized and enforces no network, read-only root, a read-only
+source mount, non-root UID, dropped Linux capabilities, no-new-privileges, bounded memory,
+CPU, PIDs, file descriptors, bounded tmpfs and no remote image pull at job time. The Docker
+socket and database/model credentials are not passed into the project container.
+
+CI now runs a dedicated adversarial container probe for non-root identity, missing secrets,
+read-only source/root paths, blocked cloud-metadata network access and the PID ceiling.
+The runner rejects ambiguous mixed-toolchain projects rather than selecting the first
+compiler and silently ignoring the rest. Unsupported SQL/YAML project files fail closed.
+A full external penetration test, separate worker-host isolation review, runtime image SBOM
+and production-host restore/incident rehearsal remain release gates.
+
+### Phase F — document extraction and provenance
+
+The bounded in-memory ingestion pipeline supports TXT, Markdown, CSV, JSON, selectable-text
+PDF, DOCX and XLSX. DOCX/XLSX are read directly from ZIP members; the extractor does not
+expand uploaded archives onto disk. It limits upload bytes, archive entries, aggregate
+uncompressed size, individual XML member size, compression ratio, workbook sheets, rows,
+columns and extracted characters. XML is parsed with a hardened parser. Macro-enabled
+workbooks, legacy binary XLS and unknown formats are not treated as supported Office files.
+
+Every extraction returns a SHA-256 digest, filename/type, byte length, truncation status
+and bounded source locators. DOCX locators identify paragraph/table rows; XLSX locators
+identify worksheet rows and cell coordinates; PDF locators identify page numbers; CSV
+locators identify row numbers. The API passes this server-generated evidence to the
+materializer, overrides any model-supplied provenance, and persists it inside the immutable
+AppDocument version. Refinement and restore-as-new-version preserve the original source
+provenance.
+
+**Still outstanding in Phase F:** scanned-PDF OCR is explicitly rejected with a clear
+error until a dedicated, resource-limited OCR worker is provisioned. OCR must not run as an
+unbounded command in the FastAPI process. Safe public-web ingestion is also not enabled;
+it requires a separate egress-controlled fetch service with DNS/IP validation and an SSRF
+test suite. Audio transcription remains outside the current extraction worker scope.
+
+
+## 35. Implementation update — language source materialization boundary
+
+The Code Studio source-path allowlist now accepts file extensions for all 100 language
+families in the polyglot catalogue. This enables code generation, immutable storage,
+version history and export for those formats. It does not enable execution. The isolated
+Build & Verify worker uses a separate, narrower reviewed-toolchain allowlist and rejects
+unsupported formats or mixed toolchain families. Only an image with a pinned compiler,
+security review, offline dependency policy, regression fixture and passing sandbox checks
+can be treated as executable. The FastAPI API remains a non-executing control plane.

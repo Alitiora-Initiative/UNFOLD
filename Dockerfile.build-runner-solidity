@@ -1,7 +1,8 @@
-# Pinned Solidity compiler + Foundry tools; execution remains network-isolated.
-FROM ghcr.io/argotorg/solc:0.8.39 AS solc
-
+# Pinned Solidity compiler and Foundry tools; project execution remains offline.
 FROM ubuntu:24.04
+
+ARG SOLC_VERSION=0.8.39
+ARG SOLC_LINUX_AMD64_SHA256=b8b0642d46838575d3177628b685564b52f51f2aee546cb4dce781951d23c666
 ARG FOUNDRY_VERSION=v1.10.1
 ARG FOUNDRY_LINUX_AMD64_SHA256=577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
 
@@ -14,10 +15,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 ca-certificates curl libssl3 libgcc-s1 \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY --from=solc /usr/bin/solc /usr/local/bin/solc
-RUN chmod 0555 /usr/local/bin/solc \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl --fail --location --proto '=https' --tlsv1.2 \
+       "https://github.com/argotorg/solidity/releases/download/v${SOLC_VERSION}/solc-static-linux" \
+       --output /usr/local/bin/solc \
+    && echo "${SOLC_LINUX_AMD64_SHA256}  /usr/local/bin/solc" | sha256sum --check --status \
+    && chmod 0555 /usr/local/bin/solc \
     && curl --fail --location --proto '=https' --tlsv1.2 \
        "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz" \
        --output /tmp/foundry.tar.gz \

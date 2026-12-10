@@ -4,7 +4,7 @@ import pytest
 from pathlib import Path
 
 from app.build_worker import _stage_snapshot
-from scripts.build_runner import _verify_solidity
+from scripts.build_runner import _reject_unverified_sources, _verify_rust, _verify_solidity, verify
 from app.project_schema import ProjectFile
 
 
@@ -80,7 +80,8 @@ def test_crypto_runner_profiles_are_selected_from_manifests():
     assert detect_runner_profile(["Cargo.toml", "src/lib.rs"]) == "rust"
     assert detect_runner_profile(["tsconfig.json", "src/crypto.ts"]) == "typescript"
     assert detect_runner_profile(["foundry.toml", "src/Counter.sol"]) == "solidity"
-    assert detect_runner_profile(["foundry.toml", "src/Counter.sol", "Cargo.toml"]) == "solidity"
+    with pytest.raises(ValueError, match="multiple language toolchain families"):
+        detect_runner_profile(["foundry.toml", "src/Counter.sol", "Cargo.toml"])
 
 
 def test_crypto_snapshot_files_stage_safely(tmp_path):
@@ -140,3 +141,138 @@ def test_project_schema_rejects_pem_private_keys_inside_text_files():
             path="notes.txt",
             content="-----BEGIN PRIVATE KEY-----\\nnot-a-real-key\\n-----END PRIVATE KEY-----",
         )
+
+
+def test_rust_crypto_profile_rejects_unsafe_optional_feature_flags(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "crypto-fixture"\nversion = "0.1.0"\nedition = "2024"\n'
+        '[dependencies]\ned25519-dalek = { version = "=3.0.0", features = ["hazmat"] }\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="plain exact-version string"):
+        _verify_rust(tmp_path)
+
+
+def test_rust_crypto_profile_rejects_unpinned_or_unknown_crates(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "crypto-fixture"\nversion = "0.1.0"\nedition = "2024"\n'
+        '[dependencies]\nsha2 = "0.11"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="exactly 0.11.3"):
+        _verify_rust(tmp_path)
+
+
+@pytest.mark.parametrize("filename", ["schema.sql", "pipeline.yaml", "pipeline.yml"])
+def test_default_profile_fails_closed_for_unverified_source_formats(tmp_path, filename):
+    (tmp_path / filename).write_text("not validated by a registered analyzer", encoding="utf-8")
+    with pytest.raises(ValueError, match="No reviewed Build & Verify analyzer"):
+        _reject_unverified_sources(tmp_path)
+
+
+def test_unverified_source_is_rejected_before_language_profile_selection(tmp_path, monkeypatch):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\\nname = "mixed"\\nversion = "0.1.0"\\nedition = "2024"\\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "schema.sql").write_text("CREATE TABLE unsafe_input(id int);", encoding="utf-8")
+    monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "rust")
+    with pytest.raises(ValueError, match="No reviewed Build & Verify analyzer"):
+        verify(tmp_path)
+
+
+def test_build_runner_rejects_mixed_language_profiles(tmp_path, monkeypatch):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\\nname = "mixed"\\nversion = "0.1.0"\\nedition = "2024"\\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "foundry.toml").write_text("[profile.default]\\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.rs").write_text("fn main() {}", encoding="utf-8")
+    (tmp_path / "src" / "Vault.sol").write_text("contract Vault {}", encoding="utf-8")
+    monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "auto")
+    from scripts.build_runner import _detect_profile
+    with pytest.raises(ValueError, match="multiple language toolchain families"):
+        _detect_profile(tmp_path)
+
+
+def test_forced_runner_profile_cannot_hide_a_foreign_language(tmp_path, monkeypatch):
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\\nname = "mixed"\\nversion = "0.1.0"\\nedition = "2024"\\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.rs").write_text("fn main() {}", encoding="utf-8")
+    (tmp_path / "Program.cs").write_text("class Program {}", encoding="utf-8")
+    monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "rust")
+    from scripts.build_runner import _detect_profile
+    with pytest.raises(ValueError, match="multiple language toolchain families"):
+        _detect_profile(tmp_path)
+
+@pytest.mark.parametrize("filename", ["Main.java", "main.zig", "Service.swift", "pipeline.rb"])
+def test_default_profile_rejects_unregistered_languages(tmp_path, filename):
+    from scripts.build_runner import _verify_default
+
+    (tmp_path / filename).write_text("source must have a reviewed analyzer", encoding="utf-8")
+    with pytest.raises(ValueError, match="No reviewed Build & Verify analyzer"):
+        _verify_default(tmp_path)
+
+
+def test_api_and_worker_agree_on_manifest_only_toolchain_detection(tmp_path, monkeypatch):
+    from app.capabilities import detect_runner_profile
+    from scripts.build_runner import _detect_profile
+
+    cases = [
+        ("Cargo.lock", "rust"),
+        ("go.sum", "go"),
+        ("Directory.Build.props", "dotnet"),
+        ("Directory.Build.targets", "dotnet"),
+    ]
+    for filename, expected in cases:
+        assert detect_runner_profile([filename]) == expected
+        (tmp_path / filename).write_text("", encoding="utf-8")
+        monkeypatch.setenv("UNFOLD_RUNNER_PROFILE", "auto")
+        assert _detect_profile(tmp_path) == expected
+        (tmp_path / filename).unlink()
+
+
+
+def test_runner_ignores_only_generated_python_and_pytest_caches(tmp_path):
+    from scripts.build_runner import _is_generated_cache_artifact, _safe_source
+
+    (tmp_path / "main.py").write_text("print('safe')", encoding="utf-8")
+    cache = tmp_path / "__pycache__"
+    cache.mkdir()
+    (cache / "main.cpython-311.pyc").write_bytes(b"generated bytecode")
+    pytest_cache = tmp_path / ".pytest_cache"
+    pytest_cache.mkdir()
+    (pytest_cache / "README.md").write_text("generated cache", encoding="utf-8")
+
+    files = _safe_source(tmp_path)
+    assert [path.relative_to(tmp_path).as_posix() for path in files] == ["main.py"]
+    assert _is_generated_cache_artifact(cache / "main.cpython-311.pyc") is True
+    assert _is_generated_cache_artifact(pytest_cache / "README.md") is True
+    assert _is_generated_cache_artifact(tmp_path / "arbitrary.py") is False
+
+
+def test_project_snapshots_accept_source_extensions_for_all_requested_language_families():
+    from app.project_schema import ProjectFile
+
+    suffixes = {
+        ".rs", ".cpp", ".c", ".zig", ".asm", ".adb", ".d", ".nim",
+        ".odin", ".v", ".carbon", ".mojo", ".c3", ".ha", ".fth",
+        ".f90", ".pas", ".dpr", ".mod", ".obn", ".go", ".erl",
+        ".ex", ".gleam", ".pony", ".cr", ".scala", ".java", ".kt",
+        ".clj", ".bal", ".occ", ".chpl", ".x10", ".b", ".cs",
+        ".fs", ".vb", ".groovy", ".rb", ".ceylon", ".fan", ".gs",
+        ".swift", ".m", ".mm", ".vala", ".hx", ".dart", ".hs",
+        ".ml", ".sml", ".re", ".res", ".elm", ".purs", ".idr",
+        ".agda", ".v", ".lean", ".rkt", ".scm", ".lisp", ".el",
+        ".pl", ".int", ".dl", ".py", ".jl", ".r", ".mlx", ".wl",
+        ".sas", ".sps", ".stan", ".ijs", ".apl", ".q", ".sh",
+        ".zsh", ".ps1", ".pm", ".raku", ".php", ".lua", ".luau",
+        ".tcl", ".awk", ".sed", ".sql", ".tsql", ".pls", ".pkb",
+        ".cypher", ".rq", ".sol", ".vy", ".sv",
+    }
+    for suffix in suffixes:
+        ProjectFile(path="src/backend" + suffix, content="source fixture")
