@@ -70,7 +70,7 @@ compatible, and it does not certify sandbox execution on a user's desktop. Deskt
 ## What works today
 
 - **Interactive workspace materialization:** prompt and supported file ingestion into an allow-listed AppDocument schema. No arbitrary model-generated HTML is rendered in the workspace renderer. Each workspace has immutable snapshots, version history, and restore-as-new-version.
-- **Code Studio:** creates bounded source projects with safe file paths, credential-pattern checks, static validation for Python, JSON and TOML, README and test/verification requirements.
+- **Code Studio:** creates bounded source projects with safe file paths, credential-pattern checks, Unicode-normalized and case-insensitive path collision checks, file/directory-prefix collision checks, static validation for Python, JSON and TOML, and README plus test/verification requirements.
 - **AI project refinement:** requests a complete revised project and saves it as a new version.
 - **Version history:** each saved project gets an immutable source snapshot; rollback creates a new version rather than deleting later history. Saved projects can be reopened, searched by metadata, downloaded, refined, and permanently deleted with their snapshots. ZIP downloads include a versioned export manifest and SHA-256 checksums for the source files; checksums are not digital signatures.
 - **Portable source import:** an exported UNFOLD ZIP can be imported as a new owner-scoped project. The importer validates archive paths, entry types, UTF-8, the export manifest and full checksum coverage; actual decompressed entry bytes are bounded while streaming rather than trusting ZIP size metadata. Import does not restore old history or execute the source.
