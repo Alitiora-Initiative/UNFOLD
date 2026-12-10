@@ -700,21 +700,26 @@ async fn forward_events(
                     }
                 };
                 if snapshot.missed_output
-                    && on_event.send(PtyEvent::ReplayGap {
-                        oldest_sequence: snapshot.oldest_sequence,
-                        latest_sequence: snapshot.latest_sequence,
-                        cursor_ahead: snapshot.cursor_ahead,
-                    }).is_err()
+                    && on_event
+                        .send(PtyEvent::ReplayGap {
+                            oldest_sequence: snapshot.oldest_sequence,
+                            latest_sequence: snapshot.latest_sequence,
+                            cursor_ahead: snapshot.cursor_ahead,
+                        })
+                        .is_err()
                 {
                     break;
                 }
                 let latest_sequence = snapshot.latest_sequence;
                 let mut delivery_failed = false;
                 for chunk in snapshot.chunks {
-                    if on_event.send(PtyEvent::Output {
-                        sequence: chunk.sequence,
-                        bytes: chunk.bytes,
-                    }).is_err() {
+                    if on_event
+                        .send(PtyEvent::Output {
+                            sequence: chunk.sequence,
+                            bytes: chunk.bytes,
+                        })
+                        .is_err()
+                    {
                         delivery_failed = true;
                         break;
                     }
