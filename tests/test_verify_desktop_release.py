@@ -147,6 +147,15 @@ def test_release_verifier_rejects_case_colliding_artifact_paths(tmp_path, monkey
         verifier.verify_release_bundle(tmp_path)
 
 
+def test_release_verifier_rejects_malformed_manifest_json(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    manifest_path = tmp_path / verifier.MANIFEST_NAME
+    manifest_path.write_text('{"format":', encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="valid JSON"):
+        verifier.verify_release_bundle(tmp_path)
+
+
 def test_release_verifier_rejects_duplicate_manifest_json_keys(tmp_path, monkeypatch):
     make_release(tmp_path, monkeypatch)
     manifest_path = tmp_path / verifier.MANIFEST_NAME
