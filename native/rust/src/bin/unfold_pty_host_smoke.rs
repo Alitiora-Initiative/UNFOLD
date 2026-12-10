@@ -64,15 +64,39 @@ async fn terminate_and_drain(
 }
 
 #[cfg(windows)]
-fn shell_command() -> (PathBuf, Vec<String>, Vec<u8>) {
-    let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+fn shell_command(workspace: &std::path::Path) -> io::Result<(PathBuf, Vec<String>, Vec<u8>)> {
+    let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\\Windows".into());
     let shell = PathBuf::from(root).join("System32").join("cmd.exe");
-    let script = "echo UNFOLD_PTY_READY & set /p response= & echo UNFOLD_PTY_RESPONSE=[!response!] & if /I \"!response!\"==\"UNFOLD_PTY_INPUT_OK\" (echo UNFOLD_PTY_OK) else (echo UNFOLD_PTY_BAD_INPUT & exit /b 24)";
-    (
+    // Run a real batch file instead of a compound /c command. cmd.exe parses
+    // an entire "&"-joined command line before delayed expansion can observe
+    // the value read by SET /P; line-by-line batch execution avoids that
+    // parse-time expansion trap and tests actual terminal stdin handling.
+    let script_path = workspace.join("unfold-pty-smoke.cmd");
+    let script = concat!(
+        "@echo off\\r\\n",
+        "setlocal EnableDelayedExpansion\\r\\n",
+        "echo UNFOLD_PTY_READY\\r\\n",
+        "set /p \\"response=\\"\\r\\n",
+        "echo UNFOLD_PTY_RESPONSE=[!response!]\\r\\n",
+        "if /I \\"!response!\\"==\\"UNFOLD_PTY_INPUT_OK\\" goto :success\\r\\n",
+        "echo UNFOLD_PTY_BAD_INPUT\\r\\n",
+        "exit /b 24\\r\\n",
+        ":success\\r\\n",
+        "echo UNFOLD_PTY_OK\\r\\n",
+        "exit /b 0\\r\\n"
+    );
+    std::fs::write(&script_path, script)?;
+    Ok((
         shell,
-        vec!["/d".into(), "/v:on".into(), "/q".into(), "/c".into(), script.into()],
-        b"UNFOLD_PTY_INPUT_OK\r\n".to_vec(),
-    )
+        vec![
+            "/d".into(),
+            "/v:on".into(),
+            "/q".into(),
+            "/c".into(),
+            script_path.to_string_lossy().into_owned(),
+        ],
+        b"UNFOLD_PTY_INPUT_OK\\r\\n".to_vec(),
+    ))
 }
 #[cfg(not(windows))]
 fn shell_command() -> (PathBuf, Vec<String>, Vec<u8>) {
@@ -87,7 +111,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launcher = PathBuf::from(args.next().ok_or("missing sandbox launcher")?).canonicalize()?;
     let workspace = PathBuf::from(args.next().ok_or("missing workspace")?).canonicalize()?;
     #[cfg(windows)]
-    let (executable, arguments, input) = shell_command();
+    let (executable, arguments, input) = shell_command(&workspace)?;
     #[cfg(not(windows))]
     let (executable, arguments, input) = shell_command();
     let mut limits = ResourceLimits::default();
