@@ -3051,6 +3051,74 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn linux_wait_reports_user_cancellation_separately_from_timeout() {
+        use std::os::unix::process::CommandExt;
+
+        let mut command = Command::new("/bin/sleep");
+        command.arg("30").process_group(0);
+        let mut child = command.spawn().expect("start cancellable child");
+        let cancellation = AtomicBool::new(true);
+        let (status, timed_out, cancelled) =
+            wait_linux_child(&mut child, None, &cancellation, 10_000)
+                .expect("wait for cancelled child");
+        assert!(cancelled);
+        assert!(!timed_out);
+        assert!(!status.success());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_wait_reports_deadline_without_marking_user_cancellation() {
+        use std::os::unix::process::CommandExt;
+
+        let mut command = Command::new("/bin/sleep");
+        command.arg("30").process_group(0);
+        let mut child = command.spawn().expect("start bounded child");
+        let cancellation = AtomicBool::new(false);
+        let (status, timed_out, cancelled) =
+            wait_linux_child(&mut child, None, &cancellation, 10)
+                .expect("wait for timed-out child");
+        assert!(timed_out);
+        assert!(!cancelled);
+        assert!(!status.success());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_wait_reports_user_cancellation_separately_from_timeout() {
+        use std::os::unix::process::CommandExt;
+
+        let mut command = Command::new("/bin/sleep");
+        command.arg("30").process_group(0);
+        let mut child = command.spawn().expect("start cancellable child");
+        let cancellation = AtomicBool::new(true);
+        let (status, timed_out, cancelled) =
+            wait_unix_child(&mut child, &cancellation, 10_000)
+                .expect("wait for cancelled child");
+        assert!(cancelled);
+        assert!(!timed_out);
+        assert!(!status.success());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_wait_reports_deadline_without_marking_user_cancellation() {
+        use std::os::unix::process::CommandExt;
+
+        let mut command = Command::new("/bin/sleep");
+        command.arg("30").process_group(0);
+        let mut child = command.spawn().expect("start bounded child");
+        let cancellation = AtomicBool::new(false);
+        let (status, timed_out, cancelled) =
+            wait_unix_child(&mut child, &cancellation, 10)
+                .expect("wait for timed-out child");
+        assert!(timed_out);
+        assert!(!cancelled);
+        assert!(!status.success());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn delegated_cgroup_root_must_be_absolute() {
         let result = Cgroup::create(Path::new("relative/cgroup"), &ResourceLimits::default());
         assert!(matches!(
