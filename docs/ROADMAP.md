@@ -229,7 +229,7 @@ release/update metadata.
 - Unit and HTTP middleware tests cover missing/wrong credentials, invalid
   hosts, cross-origin requests and readiness; storage tests cover local file permissions and symlink rejection.
 
-**Remaining:** native OS credential-manager support, encrypted local database (the current SQLite file is permission-restricted but not encrypted), an explicit reviewed Windows DACL, hardened native IPC, hostile local-process testing, CSP review and Windows / macOS / Linux security testing.
+**Remaining:** native OS credential-manager support, encrypted local database (the current SQLite file is permission-restricted but not encrypted), hardened native IPC, hostile local-process testing, CSP review and Windows / macOS / Linux security testing.
 
 **Acceptance:** local API access is unavailable to unrelated local browser
 origins and processes without the launch credential; persistent sensitive data
