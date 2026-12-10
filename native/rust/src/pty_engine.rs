@@ -34,8 +34,19 @@ pub struct PtySession {
 
 impl Drop for PtySession {
     fn drop(&mut self) {
+        // Release the ConPTY endpoints before waiting for the process. On
+        // Windows the child can remain blocked in console I/O until the host
+        // closes the pseudoconsole and its input writer.
+        if let Ok(mut writer) = self.writer.lock() {
+            drop(writer.take());
+        }
+        if let Ok(mut master) = self.master.lock() {
+            drop(master.take());
+        }
         if let Ok(mut child) = self.child.lock() {
-            let _ = child.kill();
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+            }
             let _ = child.wait();
         }
     }
@@ -208,6 +219,22 @@ impl PtySession {
     }
 
     pub fn terminate(&self) -> io::Result<()> {
+        // Close both sides of the native PTY before waiting for the child. A
+        // Windows ConPTY shell can be blocked in ReadConsole/pipe input; if we
+        // wait first, its owner may never release the host-side console handles.
+        let writer_close_result = self.writer.lock()
+            .map_err(|_| io::Error::other("PTY writer lock is poisoned"))
+            .map(|mut writer| {
+                drop(writer.take());
+            });
+        let master_close_result = self.master.lock()
+            .map_err(|_| io::Error::other("PTY master lock is poisoned"))
+            .map(|mut master| {
+                drop(master.take());
+            });
+
+        // Still terminate and reap the child even if an endpoint mutex was
+        // poisoned; report endpoint cleanup errors only after process cleanup.
         let termination_result = (|| -> io::Result<()> {
             let mut child = self.child.lock()
                 .map_err(|_| io::Error::other("PTY child lock is poisoned"))?;
@@ -223,23 +250,9 @@ impl PtySession {
             Ok(())
         })();
 
-        // Close both sides of the native PTY after reaping the child. On
-        // Windows, the input pipe and ConPTY master must be released as part
-        // of cancellation so blocked reader tasks can observe shutdown.
-        let writer_close_result = self.writer.lock()
-            .map_err(|_| io::Error::other("PTY writer lock is poisoned"))
-            .map(|mut writer| {
-                drop(writer.take());
-            });
-        let master_close_result = self.master.lock()
-            .map_err(|_| io::Error::other("PTY master lock is poisoned"))
-            .map(|mut master| {
-                drop(master.take());
-            });
-        termination_result?;
         writer_close_result?;
         master_close_result?;
-        Ok(())
+        termination_result
     }
 }
 
