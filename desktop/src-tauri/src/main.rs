@@ -175,7 +175,8 @@ fn apply_windows_private_data_dacl(path: &Path) -> Result<(), Box<dyn std::error
         return Err(std::io::Error::other(format!(
             "convert UNFOLD Windows data-directory SDDL: {}",
             std::io::Error::last_os_error()
-        )).into());
+        ))
+        .into());
     }
 
     let mut dacl_present = 0;
@@ -190,10 +191,13 @@ fn apply_windows_private_data_dacl(path: &Path) -> Result<(), Box<dyn std::error
         )
     } != 0;
     if !descriptor_valid || dacl_present == 0 || dacl.is_null() {
-        unsafe { LocalFree(descriptor); }
+        unsafe {
+            LocalFree(descriptor);
+        }
         return Err(std::io::Error::other(
             "UNFOLD Windows data-directory security descriptor did not contain an explicit DACL",
-        ).into());
+        )
+        .into());
     }
 
     let status = unsafe {
@@ -207,7 +211,9 @@ fn apply_windows_private_data_dacl(path: &Path) -> Result<(), Box<dyn std::error
             ptr::null_mut(),
         )
     };
-    unsafe { LocalFree(descriptor); }
+    unsafe {
+        LocalFree(descriptor);
+    }
     if status != 0 {
         return Err(std::io::Error::from_raw_os_error(status as i32).into());
     }
@@ -279,12 +285,17 @@ fn windows_data_directory_dacl_sddl(path: &Path) -> std::io::Result<String> {
             &mut length,
         )
     };
-    unsafe { LocalFree(descriptor); }
+    unsafe {
+        LocalFree(descriptor);
+    }
     if converted == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let value = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(sddl, length as usize)) };
-    unsafe { LocalFree(sddl as *mut std::ffi::c_void); }
+    let value =
+        unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(sddl, length as usize)) };
+    unsafe {
+        LocalFree(sddl as *mut std::ffi::c_void);
+    }
     Ok(value)
 }
 
@@ -667,16 +678,34 @@ mod tests {
         super::secure_data_directory(&root).expect("secure Windows data directory");
 
         let sddl = super::windows_data_directory_dacl_sddl(&root).expect("read resulting DACL");
-        assert!(sddl.contains("D:P"), "DACL must be protected from parent inheritance: {sddl}");
-        assert!(sddl.contains("SY"), "DACL must retain Local System access: {sddl}");
-        assert!(sddl.contains("BA"), "DACL must retain built-in Administrators access: {sddl}");
+        assert!(
+            sddl.contains("D:P"),
+            "DACL must be protected from parent inheritance: {sddl}"
+        );
+        assert!(
+            sddl.contains("SY"),
+            "DACL must retain Local System access: {sddl}"
+        );
+        assert!(
+            sddl.contains("BA"),
+            "DACL must retain built-in Administrators access: {sddl}"
+        );
         assert!(
             sddl.contains("OW") || sddl.contains("S-1-3-4"),
             "DACL must grant the current directory owner access: {sddl}"
         );
-        assert!(!sddl.contains(";;;WD"), "DACL must not grant Everyone: {sddl}");
-        assert!(!sddl.contains(";;;BU"), "DACL must not grant all local Users: {sddl}");
-        assert!(!sddl.contains(";;;AU"), "DACL must not grant all Authenticated Users: {sddl}");
+        assert!(
+            !sddl.contains(";;;WD"),
+            "DACL must not grant Everyone: {sddl}"
+        );
+        assert!(
+            !sddl.contains(";;;BU"),
+            "DACL must not grant all local Users: {sddl}"
+        );
+        assert!(
+            !sddl.contains(";;;AU"),
+            "DACL must not grant all Authenticated Users: {sddl}"
+        );
 
         let database = root.join("unfold.sqlite3");
         std::fs::write(&database, b"private desktop database").expect("write as current owner");
