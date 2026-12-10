@@ -96,9 +96,11 @@ and PTY-reader queues, while each desktop session has a separate bounded
 input/resize/close queue. Slow-renderer and disconnect fault injection remains
 required. Desktop Build & Verify jobs are still not routed through the daemon;
 Docker remains the default worker backend. Linux PTY execution requires a
-provisioned rootfs and delegated cgroup v2; macOS Seatbelt and Windows
-AppContainer/Job Object execution must pass real-host tests before sandbox
-readiness can be claimed.
+provisioned rootfs and delegated cgroup v2. In the last completed host matrix
+(commit `544a726`), Linux and macOS sandbox/PTY smoke passed; Windows sandbox
+command execution and workspace copy-back passed, but its PTY handshake timed
+out before the final marker. A corrected Windows PTY handshake is being
+re-tested. These smoke tests do not establish sandbox certification.
 
 ## Installer and release gates
 
