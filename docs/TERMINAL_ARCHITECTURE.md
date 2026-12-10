@@ -83,7 +83,7 @@ A desktop application exit or restart deliberately terminates all PTY sessions. 
 
 The native sandbox execution response distinguishes a wall-clock timeout (`timed_out`) from an explicit cancellation (`cancelled`). The distinction is preserved by the Linux namespace/cgroup, macOS Seatbelt and Windows AppContainer runners and by the optional native Build & Verify worker; a worker-imposed deadline does not get relabelled as a user cancellation.
 
-The PTY command and output queues remain bounded. Output is acknowledged only after the current renderer screen has been serialized to local recovery storage. If local storage cannot accept the new terminal state, the frontend stops acknowledging output, allowing native backpressure to engage rather than silently losing the saved transcript.
+The PTY command and output queues remain bounded. The daemon's PTY output reader and socket writer are both guarded by abort-on-drop ownership in the connection handler, so early protocol errors or disconnects cannot leave detached I/O tasks running after the handler exits. Output is acknowledged only after the current renderer screen has been serialized to local recovery storage. If local storage cannot accept the new terminal state, the frontend stops acknowledging output, allowing native backpressure to engage rather than silently losing the saved transcript.
 
 ## Current limitations and verification gates
 
