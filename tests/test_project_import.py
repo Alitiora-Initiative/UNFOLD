@@ -228,3 +228,43 @@ def test_import_rejects_malformed_source_manifest_types(field, value, error):
 
     with pytest.raises(ProjectImportError, match=error):
         parse_project_archive(write_entries(entries))
+
+
+@pytest.mark.parametrize(
+    "mutate,reason",
+    [
+        (
+            lambda raw: raw.replace(
+                b'"format": "unfold.source-project",',
+                b'"format": "unfold.source-project",\\n  "format": "unfold.source-project",',
+                1,
+            ),
+            "duplicate JSON object key",
+        ),
+        (
+            lambda raw: raw.replace(b'"format_version": 1,', b'"format_version": NaN,', 1),
+            "non-finite JSON constant",
+        ),
+    ],
+)
+def test_import_rejects_ambiguous_manifest_json(mutate, reason):
+    entries = read_entries(build_project_archive(project_record()))
+    manifest_path = "UNFOLD_EXPORT_MANIFEST.json"
+    entries[manifest_path] = mutate(entries[manifest_path])
+
+    with pytest.raises(ProjectImportError, match="unambiguous UTF-8 JSON"):
+        parse_project_archive(write_entries(entries))
+
+
+def test_import_rejects_special_file_modes_in_zip_entries():
+    entries = read_entries(build_project_archive(project_record()))
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, payload in entries.items():
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = ((stat.S_IFIFO | 0o600) << 16)
+            archive.writestr(info, payload)
+
+    with pytest.raises(ProjectImportError, match="special files"):
+        parse_project_archive(output.getvalue())
