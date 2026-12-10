@@ -61,6 +61,18 @@ def _tauri_version() -> str:
     return version
 
 
+def _git_ref(version: str) -> str | None:
+    """Require desktop release tags to identify the same product version as Tauri."""
+    value = os.getenv("GITHUB_REF_NAME", "").strip()
+    if not value:
+        return None
+    if value.startswith("desktop-v") and value != f"desktop-v{version}":
+        raise RuntimeError(
+            f"Desktop release tag {value!r} does not match Tauri version {version!r}."
+        )
+    return value
+
+
 def _json_bytes(value: dict[str, Any]) -> bytes:
     return (
         json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
@@ -80,6 +92,8 @@ def build_release_metadata(directory: Path) -> tuple[bytes, bytes]:
             raise ValueError(f"Release metadata path must not be a symlink: {metadata_path.name}")
         if metadata_path.exists() and not metadata_path.is_file():
             raise ValueError(f"Release metadata path must be a regular file: {metadata_path.name}")
+    version = _tauri_version()
+    git_ref = _git_ref(version)
     artifacts: list[dict[str, Any]] = []
     checksummed: list[tuple[str, str]] = []
 
@@ -105,10 +119,10 @@ def build_release_metadata(directory: Path) -> tuple[bytes, bytes]:
         "format": "unfold.desktop-release",
         "format_version": 1,
         "product": "UNFOLD",
-        "version": _tauri_version(),
+        "version": version,
         "source": {
             "git_commit": _git_commit(),
-            "git_ref": os.getenv("GITHUB_REF_NAME", "").strip() or None,
+            "git_ref": git_ref,
         },
         "build": {
             "operating_system": platform.system().lower(),
