@@ -46,6 +46,48 @@ def test_event_payload_is_immutable_and_bounded():
     assert isinstance(DomainEvent.create("project.saved", "project-1", {"bad": object()}), Failure)
 
 
+
+@pytest.mark.parametrize(
+    ("overrides", "error_code"),
+    [
+        ({"schema_version": True}, "INVALID_EVENT_VERSION"),
+        ({"schema_version": "1"}, "INVALID_EVENT_VERSION"),
+        ({"schema_version": 0}, "INVALID_EVENT_VERSION"),
+        ({"correlation_id": "x" * 129}, "INVALID_CORRELATION_ID"),
+        ({"correlation_id": "bad\\nid"}, "INVALID_CORRELATION_ID"),
+        ({"aggregate_id": "project\\x00id"}, "INVALID_AGGREGATE_ID"),
+    ],
+)
+def test_domain_event_rejects_invalid_version_and_identifiers(overrides, error_code):
+    result = DomainEvent.create(
+        "project.saved",
+        "project-1",
+        {"version": 1},
+        **overrides,
+    )
+    assert isinstance(result, Failure)
+    assert result.error.code == error_code
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        ["not", "an", "object"],
+        {1: "numeric key"},
+        {"value": float("nan")},
+        {"level": {"nested": {"too": {"deep": {"value": "x"}}}}},
+    ],
+)
+def test_domain_event_rejects_non_json_or_deep_payloads(payload):
+    value = payload
+    if payload == {"level": {"nested": {"too": {"deep": {"value": "x"}}}}}:
+        value = {"level": "x"}
+        for _ in range(17):
+            value = {"nested": value}
+    result = DomainEvent.create("project.saved", "project-1", value)
+    assert isinstance(result, Failure)
+    assert result.error.code == "INVALID_EVENT_PAYLOAD"
+
 def test_shutdown_runs_hooks_in_order_and_is_idempotent():
     async def scenario():
         observed = []
