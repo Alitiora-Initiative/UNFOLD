@@ -1,12 +1,14 @@
 # UNFOLD foundation audit
 
-Audit date: 2026-12-06. This is a source, automated-test and configuration review, not an independent penetration test.
+Audit date: 2026-12-10. This is a source, automated-test and configuration review, not an independent penetration test or security certification.
 
 ## Verified implementation
 
 - Hugging Face hosted Qwen4 and local llama.cpp/Unsloth GGUF are separate, explicit routes.
 - Model output is treated as untrusted and schema-validated before workspace storage.
 - Code Studio validates bounded file paths, disallowed folders, secret-like values, duplicate paths and source size.
+- Portable project import validates an unsigned ZIP export's manifest, per-file hashes and complete checksum list before creating a new owner-scoped project. Archive entries are streamed under hard decompression limits; the importer does not trust central-directory file sizes, and rejects mismatched actual byte counts, path traversal, duplicate entries, symlinks, encrypted archives and unsupported compression.
+- Project environment descriptors use a closed TOML schema and require an exact integer format version; the registered runner profile must match source detection. Committed environment locks are reconstructed from the trusted registry and compared before a build can run.
 - Python AST, JSON and TOML static checks; required README and test/verification artifact; obvious placeholder and empty-file detection.
 - Generated code is never executed by FastAPI.
 - Supported static web source projects may be previewed in a restricted iframe with no same-origin privilege and CSP blocking external requests. This is not an OS/container sandbox.
