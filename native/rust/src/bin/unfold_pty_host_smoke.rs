@@ -67,7 +67,7 @@ async fn terminate_and_drain(
 fn shell_command() -> (PathBuf, Vec<String>, Vec<u8>) {
     let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let shell = PathBuf::from(root).join("System32").join("cmd.exe");
-    let script = "echo UNFOLD_PTY_READY & set /p response= & if /I not \"!response!\"==\"UNFOLD_PTY_INPUT_OK\" exit /b 24 & echo UNFOLD_PTY_OK";
+    let script = "echo UNFOLD_PTY_READY & set /p response= & echo UNFOLD_PTY_RESPONSE=[!response!] & if /I \"!response!\"==\"UNFOLD_PTY_INPUT_OK\" (echo UNFOLD_PTY_OK) else (echo UNFOLD_PTY_BAD_INPUT & exit /b 24)";
     (
         shell,
         vec!["/d".into(), "/v:on".into(), "/q".into(), "/c".into(), script.into()],
