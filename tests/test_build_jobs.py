@@ -190,3 +190,31 @@ def test_build_evidence_is_bounded_and_strictly_json_serializable():
         build_jobs._serialize_build_evidence({"duration": float("nan")})
     with pytest.raises(ValueError, match="16 KiB"):
         build_jobs._serialize_build_evidence({"report": "x" * (16 * 1024)})
+
+@pytest.mark.parametrize(
+    ("column", "stored_value", "expected_label"),
+    [
+        ("evidence_json", "{", "execution evidence"),
+        ("evidence_json", "[]", "execution evidence"),
+        ("build_manifest_json", "{", "manifest"),
+        ("build_manifest_json", "[]", "manifest"),
+    ],
+)
+def test_build_job_rejects_corrupted_stored_json_objects(
+    tmp_path, monkeypatch, column, stored_value, expected_label
+):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "build-corrupt-record.sqlite3")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    created = build_jobs.create_job(
+        owner_id="alice",
+        project_id="project-corrupt-record",
+        project=project_fixture(),
+    )
+    with build_jobs._connect() as connection:
+        connection.execute(
+            f"UPDATE build_jobs SET {column} = ? WHERE id = ? AND owner_id = ?",
+            (stored_value, created["id"], "alice"),
+        )
+
+    with pytest.raises(ValueError, match=f"Stored build {expected_label}"):
+        build_jobs.get_job(created["id"], "alice")
