@@ -182,7 +182,13 @@ def validate_build_manifest(job: dict[str, Any]) -> dict[str, Any] | None:
 
     try:
         project_id = job["project_id"]
-        project_version = int(job["project_version"])
+        project_version = job["project_version"]
+        if (
+            isinstance(project_version, bool)
+            or not isinstance(project_version, int)
+            or project_version < 1
+        ):
+            raise ValueError("Build job project version must be a positive integer.")
         source_json = job["source_json"]
         expected, expected_digest = create_build_manifest(
             project_id=project_id,
