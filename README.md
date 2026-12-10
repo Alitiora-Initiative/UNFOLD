@@ -336,3 +336,9 @@ python scripts/run-supervised.py -- uvicorn app.main:app --host 127.0.0.1 --port
 The watchdog is an optional process supervisor, not a replacement for a deployment platform's tested service manager. Configure only one restart supervisor for each process. The in-process event bus is not durable messaging; use a transactional outbox for effects that must survive a crash.
 
 See [Phase 2 foundation](docs/PHASE2_FOUNDATION.md) and [engineering governance](AGENTS.md) for the current boundaries. The domain generator creates packages but does not automatically activate them until a runtime supplies migration, command, event and health registries.
+
+## Deterministic material profiler
+
+`app/domains/material` classifies text the caller already holds: CSV, TSV, JSON, Markdown, or prose. For a table it records column names, integer-or-text type, and the data-row count, plus the SHA-256 of the UTF-8 bytes. It does not call a model and it does not save a workspace. The existing model path still fails closed when inference is unavailable. This domain is not mounted on the FastAPI application. Tests live in `tests/test_material_profile.py`. See [docs/MATERIAL_PROFILER.md](docs/MATERIAL_PROFILER.md).
+
+`ci/language-kernels/` holds one program for each of Python (the profiler above), TypeScript, JavaScript, Rust, C, C++, Go, C#, SQL, and Solidity. `sh ci/language-kernels/check.sh` runs a language only when that compiler is already installed. It prints `SKIP` when the compiler is missing, and a skip is not a pass. In the workspace that added this change, Rust FNV-1a 64, C integer reduction, C++ CSV splitting, JavaScript HTML escaping, TypeScript document assembly, and the SQL species grouping passed. Go, the .NET SDK, and solc were not installed, so those three sources were not executed.
