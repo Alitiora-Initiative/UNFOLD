@@ -651,7 +651,7 @@ def test_project_archive_import_rejects_wrong_extension_and_oversized_file(
     [
         ("src.py", "src.py/main.rs"),
         ("SRC.py", "src.py/main.rs"),
-        ("src/main.rs", "src/main.rs"),
+        ("src.txt", "src.txt/main.rs"),
     ],
 )
 def test_project_path_validation_rejects_file_directory_prefix_collisions(paths):
