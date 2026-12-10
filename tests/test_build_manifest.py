@@ -167,6 +167,31 @@ def test_worker_manifest_validation_reconstructs_source_and_runner_contract(monk
     ).hexdigest()
 
 
+@pytest.mark.parametrize("version", [True, 1.0, "1", 2])
+def test_worker_manifest_validation_rejects_invalid_format_versions(version):
+    job = manifest_job()
+    manifest = json.loads(job["build_manifest_json"])
+    manifest["format_version"] = version
+    job["build_manifest_json"] = canonical_json(manifest)
+
+    with pytest.raises(ValueError, match="format or version"):
+        validate_build_manifest(job)
+
+
+def test_worker_manifest_validation_rejects_duplicate_or_noncanonical_json_keys():
+    job = manifest_job()
+    manifest = json.loads(job["build_manifest_json"])
+    duplicate = canonical_json(manifest).replace(
+        '"format":"unfold.build-manifest",',
+        '"format":"unfold.build-manifest","format":"unfold.build-manifest",',
+        1,
+    )
+    job["build_manifest_json"] = duplicate
+
+    with pytest.raises(ValueError, match="canonical JSON"):
+        validate_build_manifest(job)
+
+
 def test_worker_manifest_validation_rejects_source_changes_after_queue():
     job = manifest_job()
     changed = dict(job)
