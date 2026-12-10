@@ -308,7 +308,12 @@ impl PtySessionManager {
             );
         }
 
-        tauri::async_runtime::spawn(forward_events(event_receiver, on_event, 0, Arc::clone(&replay)));
+        tauri::async_runtime::spawn(forward_events(
+            event_receiver,
+            on_event,
+            0,
+            Arc::clone(&replay),
+        ));
         let sessions = Arc::clone(&self.sessions);
         let task_session_id = session_id.clone();
         tauri::async_runtime::spawn(async move {
@@ -385,7 +390,12 @@ impl PtySessionManager {
                 })
                 .map_err(|error| error.to_string())?;
         }
-        tauri::async_runtime::spawn(forward_events(receiver, on_event, resume_sequence, Arc::clone(&entry.replay)));
+        tauri::async_runtime::spawn(forward_events(
+            receiver,
+            on_event,
+            resume_sequence,
+            Arc::clone(&entry.replay),
+        ));
         Ok(())
     }
 
