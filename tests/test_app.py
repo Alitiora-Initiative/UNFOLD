@@ -3,6 +3,8 @@ import io
 import json
 import zipfile
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app import engine, project_engine, rate_limit, storage
