@@ -295,7 +295,9 @@ def test_public_capabilities_and_extension_catalogue_are_safe(tmp_path, monkeypa
     capabilities_response = client.get("/api/capabilities")
     assert capabilities_response.status_code == 200
     capability_data = capabilities_response.json()
-    assert [item["id"] for item in capability_data["runners"]] == ["default", "native", "go", "dotnet"]
+    assert [item["id"] for item in capability_data["runners"]] == [
+        "default", "native", "go", "dotnet", "rust", "typescript", "solidity"
+    ]
     assert "Docker" not in str(capability_data.get("private_environment", {}))
 
     extension_response = client.get("/api/extensions")
