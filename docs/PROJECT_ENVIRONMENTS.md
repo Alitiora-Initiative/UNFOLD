@@ -60,8 +60,9 @@ worker-resolved rather than inventing a digest.
 
 A project may commit `unfold.environment.lock.json` beside the
 descriptor. At build queue and worker validation time, UNFOLD reconstructs the
-expected lock and requires the committed JSON object to match it. A stale lock,
-unknown profile or policy change is rejected. The file is not required: when
+expected lock and requires the committed JSON object to match it. Duplicate
+JSON object keys, non-finite values, unknown fields, a stale lock, unknown
+profile or policy change are rejected rather than silently normalized. The file is not required: when
 absent, the build manifest stores a deterministic queue-time derived lock and
 labels it `derived_at_queue_time`. When present and exact, it is
 labelled `committed_and_verified`.
