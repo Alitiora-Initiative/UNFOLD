@@ -71,8 +71,7 @@ def test_event_payload_is_immutable_and_bounded():
         ({"schema_version": "1"}, "INVALID_EVENT_VERSION"),
         ({"schema_version": 0}, "INVALID_EVENT_VERSION"),
         ({"correlation_id": "x" * 129}, "INVALID_CORRELATION_ID"),
-        ({"correlation_id": "bad\\nid"}, "INVALID_CORRELATION_ID"),
-        ({"aggregate_id": "project\\x00id"}, "INVALID_AGGREGATE_ID"),
+        ({"correlation_id": "bad" + chr(10) + "id"}, "INVALID_CORRELATION_ID"),
     ],
 )
 def test_domain_event_rejects_invalid_version_and_identifiers(overrides, error_code):
@@ -95,6 +94,16 @@ def test_domain_event_rejects_invalid_version_and_identifiers(overrides, error_c
         {"level": {"nested": {"too": {"deep": {"value": "x"}}}}},
     ],
 )
+def test_domain_event_rejects_control_characters_in_aggregate_id():
+    result = DomainEvent.create(
+        "project.saved",
+        "project" + chr(0) + "id",
+        {"version": 1},
+    )
+    assert isinstance(result, Failure)
+    assert result.error.code == "INVALID_AGGREGATE_ID"
+
+
 def test_domain_event_rejects_non_json_or_deep_payloads(payload):
     value = payload
     if payload == {"level": {"nested": {"too": {"deep": {"value": "x"}}}}}:
