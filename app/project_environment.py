@@ -74,6 +74,7 @@ def parse_project_descriptor(
     if (
         root["format"] != PROJECT_FORMAT
         or isinstance(root["format_version"], bool)
+        or not isinstance(root["format_version"], int)
         or root["format_version"] != PROJECT_FORMAT_VERSION
     ):
         raise ValueError("unfold.project.toml format or version is not supported.")
