@@ -78,6 +78,7 @@ fn secure_data_directory(path: &Path) -> Result<(), Box<dyn std::error::Error>> 
             )
             .into());
         }
+        apply_windows_private_data_dacl(path)?;
     }
     Ok(())
 }
@@ -110,6 +111,182 @@ const MODEL_PROVIDER_ENV: &[&str] = &[
     "QWEN4_CONTEXT_SIZE",
     "QWEN4_REASONING_EFFORT",
 ];
+
+#[cfg(windows)]
+fn apply_windows_private_data_dacl(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    const SE_FILE_OBJECT: u32 = 1;
+    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+    const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
+    const SDDL_REVISION_1: u32 = 1;
+
+    #[link(name = "Advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            string_security_descriptor: *const u16,
+            string_sd_revision: u32,
+            security_descriptor: *mut *mut std::ffi::c_void,
+            security_descriptor_size: *mut u32,
+        ) -> i32;
+        fn GetSecurityDescriptorDacl(
+            security_descriptor: *const std::ffi::c_void,
+            dacl_present: *mut i32,
+            dacl: *mut *mut std::ffi::c_void,
+            dacl_defaulted: *mut i32,
+        ) -> i32;
+        fn SetNamedSecurityInfoW(
+            object_name: *mut u16,
+            object_type: u32,
+            security_info: u32,
+            owner: *mut std::ffi::c_void,
+            group: *mut std::ffi::c_void,
+            dacl: *mut std::ffi::c_void,
+            sacl: *mut std::ffi::c_void,
+        ) -> u32;
+    }
+
+    #[link(name = "Kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+
+    let mut path_wide = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    path_wide.push(0);
+    // D:P protects this directory from inheriting a more permissive parent
+    // DACL. Owner Rights (OW) applies to the current object owner; the process
+    // creates this directory beneath its own per-user AppData profile. OICI
+    // propagates the same narrow grants to database/WAL/SHM files and folders.
+    let sddl = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)";
+    let mut sddl_wide = sddl.encode_utf16().collect::<Vec<_>>();
+    sddl_wide.push(0);
+
+    let mut descriptor = ptr::null_mut();
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl_wide.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(std::io::Error::other(format!(
+            "convert UNFOLD Windows data-directory SDDL: {}",
+            std::io::Error::last_os_error()
+        )).into());
+    }
+
+    let mut dacl_present = 0;
+    let mut dacl_defaulted = 0;
+    let mut dacl = ptr::null_mut();
+    let descriptor_valid = unsafe {
+        GetSecurityDescriptorDacl(
+            descriptor,
+            &mut dacl_present,
+            &mut dacl,
+            &mut dacl_defaulted,
+        )
+    } != 0;
+    if !descriptor_valid || dacl_present == 0 || dacl.is_null() {
+        unsafe { LocalFree(descriptor); }
+        return Err(std::io::Error::other(
+            "UNFOLD Windows data-directory security descriptor did not contain an explicit DACL",
+        ).into());
+    }
+
+    let status = unsafe {
+        SetNamedSecurityInfoW(
+            path_wide.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            dacl,
+            ptr::null_mut(),
+        )
+    };
+    unsafe { LocalFree(descriptor); }
+    if status != 0 {
+        return Err(std::io::Error::from_raw_os_error(status as i32).into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_data_directory_dacl_sddl(path: &Path) -> std::io::Result<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    const SE_FILE_OBJECT: u32 = 1;
+    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+    const SDDL_REVISION_1: u32 = 1;
+
+    #[link(name = "Advapi32")]
+    unsafe extern "system" {
+        fn GetNamedSecurityInfoW(
+            object_name: *mut u16,
+            object_type: u32,
+            security_info: u32,
+            owner: *mut *mut std::ffi::c_void,
+            group: *mut *mut std::ffi::c_void,
+            dacl: *mut *mut std::ffi::c_void,
+            sacl: *mut *mut std::ffi::c_void,
+            security_descriptor: *mut *mut std::ffi::c_void,
+        ) -> u32;
+        fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            security_descriptor: *const std::ffi::c_void,
+            requested_string_sd_revision: u32,
+            security_information: u32,
+            string_security_descriptor: *mut *mut u16,
+            string_security_descriptor_len: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "Kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+
+    let mut path_wide = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    path_wide.push(0);
+    let mut descriptor = ptr::null_mut();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            path_wide.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(std::io::Error::from_raw_os_error(status as i32));
+    }
+
+    let mut sddl = ptr::null_mut();
+    let mut length = 0u32;
+    let converted = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut sddl,
+            &mut length,
+        )
+    };
+    unsafe { LocalFree(descriptor); }
+    if converted == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let value = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(sddl, length as usize)) };
+    unsafe { LocalFree(sddl as *mut std::ffi::c_void); }
+    Ok(value)
+}
 
 #[tauri::command]
 fn core_engine_status(state: tauri::State<'_, CoreDaemonProcess>) -> CoreEngineStatus {
@@ -475,6 +652,37 @@ mod tests {
         symlink(&target, &link).expect("create symlink");
         assert!(super::secure_data_directory(&link).is_err());
 
+        std::fs::remove_dir_all(root).expect("remove test data");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_desktop_data_directory_uses_a_protected_owner_system_admin_dacl() {
+        let unique = format!(
+            "unfold-data-acl-{}-{}",
+            std::process::id(),
+            super::launch_secret().expect("secret")
+        );
+        let root = std::env::temp_dir().join(unique);
+        super::secure_data_directory(&root).expect("secure Windows data directory");
+
+        let sddl = super::windows_data_directory_dacl_sddl(&root).expect("read resulting DACL");
+        assert!(sddl.contains("D:P"), "DACL must be protected from parent inheritance: {sddl}");
+        assert!(sddl.contains("SY"), "DACL must retain Local System access: {sddl}");
+        assert!(sddl.contains("BA"), "DACL must retain built-in Administrators access: {sddl}");
+        assert!(
+            sddl.contains("OW") || sddl.contains("S-1-3-4"),
+            "DACL must grant the current directory owner access: {sddl}"
+        );
+        assert!(!sddl.contains(";;;WD"), "DACL must not grant Everyone: {sddl}");
+        assert!(!sddl.contains(";;;BU"), "DACL must not grant all local Users: {sddl}");
+        assert!(!sddl.contains(";;;AU"), "DACL must not grant all Authenticated Users: {sddl}");
+
+        let database = root.join("unfold.sqlite3");
+        std::fs::write(&database, b"private desktop database").expect("write as current owner");
+        let subdirectory = root.join("sidecars");
+        std::fs::create_dir(&subdirectory).expect("create inherited private directory");
+        std::fs::write(subdirectory.join("wal-probe"), b"sidecar").expect("write inherited child");
         std::fs::remove_dir_all(root).expect("remove test data");
     }
 
