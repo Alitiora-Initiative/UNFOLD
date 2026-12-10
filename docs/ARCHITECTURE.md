@@ -80,13 +80,36 @@ The checked-in migration 002 enables PostgreSQL Row Level Security on every appl
 
 ## Polyglot runner profiles
 
-Build & Verify selects a runner from the validated source paths and uses an operator-configured image name. The user cannot choose an arbitrary image or Docker argument. The current images are:
+Build & Verify selects one of seven operator-approved profiles from validated
+source paths and the optional closed-schema `unfold.project.toml` descriptor.
+A project cannot choose an image, shell command, Docker argument, host mount,
+network policy or arbitrary environment. The API validates and queues source;
+the separate worker runs only the fixed verifier entrypoint. FastAPI never
+executes generated source.
 
-- Default Python/Node profile with JSON/TOML, HTML/CSS and Bash syntax checks.
-- Native Ubuntu 24.04 LTS profile with GCC/G++, CMake, Ninja and Make for C17/C++20.
-- Microsoft .NET 10 LTS SDK profile for package-free offline console builds.
+| Profile | Toolchain | Offline boundary |
+|---|---|---|
+| Default | Python 3.12, Node.js, HTML/CSS and Bash checks | Python AST/unittest, dependency-free Node tests, JSON/TOML, static HTML/CSS and explicit Bash tests under `tests/`; no arbitrary package installs |
+| Native | Ubuntu 24.04, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file or CMake/Make projects; no network packages |
+| Go | Go 1.27 | Standard-library tests/builds; third-party modules and toolchain downloads disabled |
+| .NET | .NET 10 LTS SDK | Package-free console projects; NuGet downloads and unreviewed package references disabled |
+| Rust | Rust 1.100 | Cargo fmt/test/build/Clippy with approved pre-vendored SHA-2, SHA-3/Keccak, Ed25519 and zeroize crates; custom build scripts, workspaces and other dependencies refused |
+| TypeScript | TypeScript 7.0.2 on Node.js 26 | Strict dependency-free `.ts` compilation/tests with Web Crypto; npm installs and JSX disabled |
+| Solidity | Solidity 0.8.39 and Foundry 1.10.1 | Offline compilation and local-EVM tests; no external libraries, RPC, chain forks, deployment or broadcasts |
 
-A C/C++ multi-file project uses CMakeLists.txt or Makefile; CMake projects can define CTest tests. The .NET profile refuses PackageReference/remote NuGet packages and runs one selected console project. The API never executes the source. The worker is privileged and must remain separate from the public API. See BUILD_WORKER.md for limits.
+Docker remains the default. The privileged Docker worker must run on a dedicated
+host separate from FastAPI. It resolves local runner images to immutable IDs
+and uses `--pull=never`; missing images fail closed. A separate optional
+Linux core-daemon worker requires registered rootfs images and delegated
+cgroup-v2 controllers and has not replaced the Docker default.
+
+A C/C++ multi-file project uses CMakeLists.txt or Makefile; CMake projects can
+define CTest tests. The .NET profile runs one selected package-free console
+project. Queue-time build manifests and completion evidence are owner-scoped
+integrity records; they do not establish signed provenance, full dependency
+reproducibility or sandbox certification. See [Build Worker](BUILD_WORKER.md)
+and [Portable project environments](PROJECT_ENVIRONMENTS.md) for the exact
+limits and operational requirements.
 
 ## Capability registry and extensions
 
