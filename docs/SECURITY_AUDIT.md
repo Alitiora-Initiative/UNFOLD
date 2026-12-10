@@ -130,7 +130,7 @@ The browser uses Supabase Auth only. It does not query UNFOLD application tables
 - The current MCP access token is a Supabase user session, not a separately revocable agent credential. Use only trusted clients until per-agent scopes, credentials and revocation are delivered.
 - The supplied `agent_id` is a self-reported label, not cryptographic attribution.
 - No GitHub App is installed; MCP agents cannot edit the UNFOLD core repository.
-- No interactive terminal exists yet. Build & Verify remains a bounded offline runner.
+- The desktop application provides a local PTY-backed terminal; the MCP/agent gateway does not expose an unrestricted interactive terminal. Build & Verify remains a bounded offline runner.
 - MCP, Supabase and external agent-client interoperability must be tested against the deployed hostname before enabling public connections.
 
 
