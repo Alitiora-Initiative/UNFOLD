@@ -102,22 +102,33 @@ def _connect():
     return connection
 
 
+def _decode_optional_json_object(row, column: str, label: str) -> dict:
+    """Decode a stored JSON object, allowing only genuinely absent legacy columns.
+
+    Malformed or non-object JSON is data corruption, not an empty evidence
+    record. Fail closed so result bundles and API responses cannot silently
+    present a damaged manifest/evidence record as if nothing was recorded.
+    """
+    try:
+        value = row[column]
+    except (KeyError, IndexError):
+        return {}
+    if value is None or value == "":
+        return {}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Stored build {label} is not valid JSON.") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"Stored build {label} must be a JSON object.")
+    return value
+
+
 def _row_to_public(row) -> dict:
     source_json = str(row["source_json"])
-    try:
-        evidence_value = row["evidence_json"]
-        evidence = json.loads(evidence_value) if isinstance(evidence_value, str) else evidence_value
-        if not isinstance(evidence, dict):
-            evidence = {}
-    except (KeyError, TypeError, ValueError):
-        evidence = {}
-    try:
-        manifest_value = row["build_manifest_json"]
-        manifest = json.loads(manifest_value) if isinstance(manifest_value, str) else manifest_value
-        if not isinstance(manifest, dict):
-            manifest = {}
-    except (KeyError, TypeError, ValueError):
-        manifest = {}
+    evidence = _decode_optional_json_object(row, "evidence_json", "execution evidence")
+    manifest = _decode_optional_json_object(row, "build_manifest_json", "manifest")
     try:
         manifest_sha256 = row["build_manifest_sha256"]
         runner_profile = row["runner_profile"]
