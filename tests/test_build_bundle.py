@@ -269,3 +269,18 @@ def test_build_result_bundle_contains_verified_environment_lock(tmp_path, monkey
     ).hexdigest()
     checksum_entries = files["SHA256SUMS.txt"].decode("utf-8")
     assert "unfold.environment.lock.json" in checksum_entries
+
+
+def test_result_bundle_log_tail_never_splits_utf8_codepoints(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+    from app.build_bundle import MAX_LOG_BYTES
+
+    # Make the exact byte-tail boundary land on the second byte of a
+    # three-byte UTF-8 character.
+    job["logs"] = "x€" + ("y" * (MAX_LOG_BYTES - 2))
+
+    _, files = read_bundle(build_build_result_bundle(job))
+    tail = files["build.log"]
+
+    assert len(tail) <= MAX_LOG_BYTES
+    assert tail.decode("utf-8") == "y" * (MAX_LOG_BYTES - 2)
