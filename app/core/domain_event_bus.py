@@ -78,7 +78,12 @@ class DomainEventBus:
     def __init__(self, max_listeners_per_event: int = 128) -> None:
         self._lock = RLock(); self._listeners: dict[str, list[EventHandler]] = {}; self._max_listeners = max(1, min(int(max_listeners_per_event), 1024))
     def subscribe(self, event_name: str, handler: EventHandler) -> Callable[[], None]:
-        if not _EVENT_NAME.fullmatch(event_name) or not callable(handler): raise ValueError("A valid event name and callable handler are required.")
+        if (
+            not isinstance(event_name, str)
+            or (event_name != "*" and not _EVENT_NAME.fullmatch(event_name))
+            or not callable(handler)
+        ):
+            raise ValueError("A valid event name and callable handler are required.")
         with self._lock:
             listeners = self._listeners.setdefault(event_name, [])
             if handler in listeners or len(listeners) >= self._max_listeners: raise ValueError("The event handler is duplicated or the listener limit was reached.")
