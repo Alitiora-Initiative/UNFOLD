@@ -192,6 +192,14 @@ def test_worker_manifest_validation_rejects_duplicate_or_noncanonical_json_keys(
         validate_build_manifest(job)
 
 
+@pytest.mark.parametrize("version", [True, 8.0, "8", 0])
+def test_worker_manifest_validation_rejects_coerced_project_versions(version):
+    job = dict(manifest_job(), project_version=version)
+
+    with pytest.raises(ValueError, match="cannot be reconstructed"):
+        validate_build_manifest(job)
+
+
 def test_worker_manifest_validation_rejects_source_changes_after_queue():
     job = manifest_job()
     changed = dict(job)
