@@ -750,6 +750,13 @@ def run_isolated(
 
 
 def run_worker(*, once: bool = False, poll_interval: float = 2.0) -> None:
+    # Both backends use Linux-specific worker mechanics: Docker's pipe reader
+    # is monitored with select(2), and worker identity uses the Unix node name.
+    # Reject unsupported hosts before touching the database or claiming jobs.
+    if sys.platform != "linux":
+        raise RuntimeError(
+            "UNFOLD Build & Verify workers must run on a dedicated Linux execution host."
+        )
     database.validate_configuration()
     if not database.is_postgres_configured():
         raise RuntimeError("Set DATABASE_URL to PostgreSQL before starting a Build & Verify worker.")
