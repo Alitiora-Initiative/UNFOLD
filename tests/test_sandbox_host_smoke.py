@@ -31,7 +31,7 @@ def test_windows_probe_reports_identity_acl_and_uses_relative_workspace_file() -
     assert "TEMP=%TEMP%" in command
     assert "icacls ." in command
     assert "icacls .." in command
-    assert "echo UNFOLD_TEST_MARKER > sandbox-host-proof.txt" in command
+    assert "> sandbox-host-proof.txt echo UNFOLD_TEST_MARKER" in command
     assert "<nul" not in command
     assert "type sandbox-host-proof.txt" in command
     assert ":\\" not in command
