@@ -163,10 +163,23 @@ def test_existing_sqlite_build_queue_gets_evidence_column_without_losing_jobs(tm
         )
     record = build_jobs.get_job("legacy-job", "alice")
     assert record is not None
+    assert record["id"] == "legacy-job"
+    assert record["status"] == "queued"
+    assert record["project_version"] == 1
     assert record["build_evidence"] == {}
+    assert record["build_manifest"] == {}
+    assert record["build_manifest_sha256"] is None
+    assert record["runner_profile"] is None
+    assert record["runner_image_reference"] is None
     with build_jobs._connect() as connection:
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(build_jobs)")}
-    assert "evidence_json" in columns
+    assert {
+        "evidence_json",
+        "build_manifest_json",
+        "build_manifest_sha256",
+        "runner_profile",
+        "runner_image_reference",
+    } <= columns
 
 
 def test_build_evidence_is_bounded_and_strictly_json_serializable():
