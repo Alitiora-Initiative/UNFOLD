@@ -158,7 +158,19 @@ def validate_build_manifest(job: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("Build job manifest is not valid JSON.") from exc
     if not isinstance(manifest, dict):
         raise ValueError("Build job manifest must be a JSON object.")
-    if manifest.get("format") != BUILD_MANIFEST_FORMAT or manifest.get("format_version") != BUILD_MANIFEST_VERSION:
+    try:
+        canonical_manifest = canonical_json(manifest)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Build job manifest contains unsupported JSON values.") from exc
+    if raw_manifest != canonical_manifest:
+        raise ValueError("Build job manifest must use canonical JSON without duplicate keys.")
+    version = manifest.get("format_version")
+    if (
+        manifest.get("format") != BUILD_MANIFEST_FORMAT
+        or isinstance(version, bool)
+        or not isinstance(version, int)
+        or version != BUILD_MANIFEST_VERSION
+    ):
         raise ValueError("Build job manifest format or version is not supported.")
     manifest_runner = manifest.get("runner")
     if not isinstance(manifest_runner, dict):
