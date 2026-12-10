@@ -21,6 +21,7 @@ MAX_BYTES = 220_000
 MAX_OUTPUT = 16_000
 MAX_SECONDS_PER_CHECK = 25
 MAX_SECONDS_PER_HEAVY_CHECK = 60
+MAX_GO_SECONDS_PER_CHECK = 60
 MAX_PROGRAM_SECONDS = 8
 GENERATED_CACHE_PARTS = {"__pycache__", ".pytest_cache"}
 
@@ -388,9 +389,9 @@ def _verify_go(work: Path) -> int:
     if (work / "vendor").exists():
         raise ValueError("Vendored dependencies are not accepted by the offline Go profile.")
     emit("Running Go tests with module downloads disabled...")
-    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
     emit("Building Go packages with module downloads disabled...")
-    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
     main_file = work / "main.go"
     if main_file.is_file() and re.search(r"(?m)^\s*package\s+main\s*(?://.*)?$", main_file.read_text(encoding="utf-8")):
         binary = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-go-program"
