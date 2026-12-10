@@ -3063,7 +3063,7 @@ mod tests {
     fn sandbox_result_preserves_cancellation_and_reads_legacy_payloads() {
         let cancelled = SandboxExecResult {
             exit_code: Some(125),
-            signal: Some(libc::SIGKILL),
+            signal: Some(9),
             timed_out: false,
             cancelled: true,
             duration_ms: 17,
