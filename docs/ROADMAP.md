@@ -177,7 +177,7 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 - Agent terminal tools will create/read/write/close sessions through the same permission model as human users.
 - Terminal filesystem writes will land in a versioned workspace or agent proposal branch.
 
-**Remaining:** obtain clean Linux, macOS and Windows sandbox/PTY smoke passes; run adversarial namespace/Seatbelt/AppContainer escape and resource-limit tests; test VT compatibility and resize behavior on target shells; fault-inject crash/reload/reconnect and output-overflow cases; add operator-facing sandbox readiness diagnostics; then, separately, a hosted Ubuntu terminal broker, WebSocket gateway, per-user containers, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
+**Remaining:** close the Windows PTY handshake failure and re-run the three-host smoke matrix on the latest commit; run adversarial namespace/Seatbelt/AppContainer escape and resource-limit tests; test VT compatibility and resize behavior on target shells; fault-inject crash/reload/reconnect and output-overflow cases; add operator-facing sandbox readiness diagnostics; then, separately, a hosted Ubuntu terminal broker, WebSocket gateway, per-user containers, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
 
 **Acceptance:** a user can open an Ubuntu shell, edit and test only their own workspace, preserve work as a new version, and close/expire the session without leaving a running container or leaking resources.
 
