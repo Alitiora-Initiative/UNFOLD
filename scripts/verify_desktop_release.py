@@ -61,11 +61,23 @@ def _read_bounded_text(path: Path, maximum_bytes: int, label: str) -> str:
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    value = json.loads(
-        _read_bounded_text(path, MAX_MANIFEST_BYTES, "Desktop release manifest"),
-        object_pairs_hook=_unique_json_object,
-        parse_constant=_reject_json_constant,
+    content = _read_bounded_text(
+        path,
+        MAX_MANIFEST_BYTES,
+        "Desktop release manifest",
     )
+    try:
+        value = json.loads(
+            content,
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except ReleaseVerificationError:
+        raise
+    except json.JSONDecodeError as exc:
+        raise ReleaseVerificationError(
+            "Desktop release manifest is not valid JSON."
+        ) from exc
     if not isinstance(value, dict):
         raise ReleaseVerificationError("Desktop release manifest must be a JSON object.")
     return value
