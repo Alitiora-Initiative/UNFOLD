@@ -225,7 +225,7 @@ release/update metadata.
 - Desktop API middleware checks credential, exact loopback Host and Origin.
 - Readiness probe remains available before the native webview starts.
 - Unix desktop AppData directory is restricted to mode 0700; the local SQLite database and WAL/SHM sidecars are restricted to mode 0600, and symlink/non-regular database paths fail closed.
-- Windows rejects reparse-point data-directory components and relies on the inherited per-user AppData DACL; an explicit application-installed DACL is not yet implemented.
+- Windows rejects reparse-point data-directory components and applies a protected explicit DACL retaining access for Local System, built-in Administrators and the current directory owner, without broad Everyone/Users/Authenticated Users grants.
 - Unit and HTTP middleware tests cover missing/wrong credentials, invalid
   hosts, cross-origin requests and readiness; storage tests cover local file permissions and symlink rejection.
 
