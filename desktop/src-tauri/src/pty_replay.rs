@@ -40,9 +40,8 @@ impl PtyReplayBuffer {
         }
         if bytes.len() > MAX_REPLAY_BYTES {
             if let Some(latest_chunk) = self.chunks.back() {
-                self.dropped_output_through = self
-                    .dropped_output_through
-                    .max(latest_chunk.sequence);
+                self.dropped_output_through =
+                    self.dropped_output_through.max(latest_chunk.sequence);
             }
             self.dropped_output_through = self.dropped_output_through.max(sequence);
             self.chunks.clear();
@@ -52,8 +51,7 @@ impl PtyReplayBuffer {
         while self.bytes + bytes.len() > MAX_REPLAY_BYTES {
             if let Some(oldest) = self.chunks.pop_front() {
                 self.bytes = self.bytes.saturating_sub(oldest.bytes.len());
-                self.dropped_output_through =
-                    self.dropped_output_through.max(oldest.sequence);
+                self.dropped_output_through = self.dropped_output_through.max(oldest.sequence);
             } else {
                 break;
             }
