@@ -101,8 +101,9 @@ file=<UNFOLD source ZIP>
 The importer validates the ZIP structure, export format/version, declared
 manifest path, source paths, UTF-8 contents, each source size/hash and the
 complete `SHA256SUMS.txt` coverage before writing anything to storage. It
-rejects traversal paths, duplicate ZIP entries, symlinks, encrypted/unsupported
-compression, unexpected entries and modified source/checksum metadata. ZIP
+rejects traversal paths, duplicate ZIP entries, symlinks and other special-file
+entries, encrypted/unsupported compression, ambiguous manifest JSON (duplicate
+object keys or non-finite constants), unexpected entries and modified source/checksum metadata. ZIP
 central-directory sizes are treated as untrusted: each entry is streamed with
 a hard cap on the bytes actually decompressed, and the actual byte count must
 match the declared size. Archive uploads are limited to 1 MB, source files to
