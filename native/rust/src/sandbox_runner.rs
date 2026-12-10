@@ -1476,7 +1476,7 @@ unsafe fn grant_appcontainer_workspace_acl(
         Security::Authorization::{
             GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
             EXPLICIT_ACCESS_W, TRUSTEE_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
-            TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP,
+            TRUSTEE_IS_SID, TRUSTEE_IS_USER,
         },
     };
 
