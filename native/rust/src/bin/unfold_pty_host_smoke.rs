@@ -35,7 +35,32 @@ async fn receive_until(
             output.extend_from_slice(&chunk);
         }
         Ok(())
-    }).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "PTY smoke marker timed out"))?
+    }).await.map_err(|_| {
+        let transcript = String::from_utf8_lossy(output);
+        let diagnostic = transcript.chars().take(4096).collect::<String>();
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "PTY smoke timed out waiting for marker {:?}; transcript so far: {diagnostic:?}",
+                String::from_utf8_lossy(marker)
+            ),
+        )
+    })?
+}
+
+async fn terminate_and_drain(
+    session: &PtySession,
+    stream_task: tokio::task::JoinHandle<io::Result<()>>,
+) {
+    if let Err(error) = session.terminate() {
+        eprintln!("PTY smoke cleanup: child termination/master close returned: {error}");
+    }
+    match tokio::time::timeout(Duration::from_secs(5), stream_task).await {
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(error))) => eprintln!("PTY smoke cleanup: output stream ended with: {error}"),
+        Ok(Err(error)) => eprintln!("PTY smoke cleanup: output task failed: {error}"),
+        Err(_) => eprintln!("PTY smoke cleanup: output reader did not stop after closing the PTY master"),
+    }
 }
 
 #[cfg(windows)]
@@ -83,18 +108,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut output = Vec::new();
 
     if let Err(error) = receive_until(&mut receiver, &mut output, READY, Duration::from_secs(10)).await {
-        let _ = session.terminate();
-        let _ = stream_task.await;
+        terminate_and_drain(&session, stream_task).await;
         return Err(error.into());
     }
     if let Err(error) = session.write_input(input).await {
-        let _ = session.terminate();
-        let _ = stream_task.await;
+        terminate_and_drain(&session, stream_task).await;
         return Err(error.into());
     }
     if let Err(error) = receive_until(&mut receiver, &mut output, COMPLETE, Duration::from_secs(10)).await {
-        let _ = session.terminate();
-        let _ = stream_task.await;
+        terminate_and_drain(&session, stream_task).await;
         return Err(error.into());
     }
 
