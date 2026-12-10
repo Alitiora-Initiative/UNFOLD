@@ -160,6 +160,16 @@ jobs:
           python scripts/verify_desktop_release.py --directory release-assets/linux
           python scripts/verify_desktop_release.py --directory release-assets/windows
           python scripts/verify_desktop_release.py --directory release-assets/macos
+      - name: Create unique per-platform release ZIPs
+        run: |
+          python scripts/package_desktop_release_assets.py \\
+            --directory release-assets \\
+            --tag "$GITHUB_REF_NAME"
+      - name: Verify release ZIP asset inventory
+        run: |
+          test -f "release-assets/UNFOLD-linux-$GITHUB_REF_NAME.zip"
+          test -f "release-assets/UNFOLD-windows-$GITHUB_REF_NAME.zip"
+          test -f "release-assets/UNFOLD-macos-$GITHUB_REF_NAME.zip"
       - name: Create a draft, unsigned GitHub release
         uses: softprops/action-gh-release@v2
         with:
@@ -178,6 +188,6 @@ jobs:
             macOS notarization, Linux repository signing and clean-machine
             installation tests remain release gates.
           files: |
-            release-assets/linux/**
-            release-assets/windows/**
-            release-assets/macos/**
+            release-assets/UNFOLD-linux-${{ github.ref_name }}.zip
+            release-assets/UNFOLD-windows-${{ github.ref_name }}.zip
+            release-assets/UNFOLD-macos-${{ github.ref_name }}.zip
