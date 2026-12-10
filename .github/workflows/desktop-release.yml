@@ -17,9 +17,9 @@ jobs:
         include:
           - os: ubuntu-24.04
             bundle: deb,appimage
-          - os: windows-latest
+          - os: windows-2022
             bundle: msi,nsis
-          - os: macos-latest
+          - os: macos-15
             bundle: dmg
     runs-on: ${{ matrix.os }}
     steps:
