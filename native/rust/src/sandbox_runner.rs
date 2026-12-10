@@ -64,6 +64,8 @@ pub struct SandboxExecResult {
     pub exit_code: Option<i32>,
     pub signal: Option<i32>,
     pub timed_out: bool,
+    #[serde(default)]
+    pub cancelled: bool,
     pub duration_ms: u64,
     pub stdout: String,
     pub stderr: String,
@@ -297,6 +299,7 @@ fn finish_result(
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     timed_out: bool,
+    cancelled: bool,
     truncated: bool,
 ) -> SandboxExecResult {
     use std::os::unix::process::ExitStatusExt;
@@ -304,6 +307,7 @@ fn finish_result(
         exit_code: status.code(),
         signal: status.signal(),
         timed_out,
+        cancelled,
         duration_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
@@ -475,7 +479,7 @@ fn run_linux(
     }
 
     if matches!(output_mode, OutputMode::Inherit) {
-        let (status, timed_out, _cancelled) = wait_linux_child(
+        let (status, timed_out, cancelled) = wait_linux_child(
             &mut child,
             cgroup.as_ref(),
             &cancellation,
@@ -487,6 +491,7 @@ fn run_linux(
             exit_code: status.code(),
             signal: status.signal(),
             timed_out,
+            cancelled,
             duration_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
             stdout: String::new(),
             stderr: String::new(),
@@ -498,7 +503,7 @@ fn run_linux(
     let stderr = child.stderr.take().ok_or_else(|| sandbox_stage_error("take sandbox stderr pipe", io::Error::other("stderr pipe was not created")))?;
     let out_reader = bounded_reader(stdout, limits.max_output_bytes);
     let err_reader = bounded_reader(stderr, limits.max_output_bytes);
-    let (status, timed_out, _cancelled) = wait_linux_child(
+    let (status, timed_out, cancelled) = wait_linux_child(
         &mut child,
         cgroup.as_ref(),
         &cancellation,
@@ -510,7 +515,7 @@ fn run_linux(
     let (stderr_bytes, stderr_truncated) = join_reader(err_reader)
         .map_err(|error| sandbox_stage_error("collect sandbox stderr", error))?;
     drop(cgroup);
-    Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, stdout_truncated || stderr_truncated))
+    Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, cancelled, stdout_truncated || stderr_truncated))
 }
 
 #[cfg(target_os = "linux")]
@@ -1331,12 +1336,14 @@ fn run_child_with_timeout(
 ) -> io::Result<SandboxExecResult> {
     let mut child = command.spawn()?;
     if matches!(output_mode, OutputMode::Inherit) {
-        let (status, timed_out, _cancelled) = wait_unix_child(&mut child, &cancellation, limits.timeout_ms)?;
+        use std::os::unix::process::ExitStatusExt;
+        let (status, timed_out, cancelled) = wait_unix_child(&mut child, &cancellation, limits.timeout_ms)?;
         unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
         return Ok(SandboxExecResult {
             exit_code: status.code(),
-            signal: None,
+            signal: status.signal(),
             timed_out,
+            cancelled,
             duration_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
             stdout: String::new(),
             stderr: String::new(),
@@ -1347,18 +1354,18 @@ fn run_child_with_timeout(
     let stderr = child.stderr.take().ok_or_else(|| io::Error::other("stderr pipe was not created"))?;
     let out_reader = bounded_reader(stdout, limits.max_output_bytes);
     let err_reader = bounded_reader(stderr, limits.max_output_bytes);
-    let (status, timed_out, _cancelled) = wait_unix_child(&mut child, &cancellation, limits.timeout_ms)?;
+    let (status, timed_out, cancelled) = wait_unix_child(&mut child, &cancellation, limits.timeout_ms)?;
     unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
     let (stdout_bytes, stdout_truncated) = join_reader(out_reader)?;
     let (stderr_bytes, stderr_truncated) = join_reader(err_reader)?;
     #[cfg(unix)]
     {
-        Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, stdout_truncated || stderr_truncated))
+        Ok(finish_result(status, start, stdout_bytes, stderr_bytes, timed_out, cancelled, stdout_truncated || stderr_truncated))
     }
     #[cfg(not(unix))]
     {
         Ok(SandboxExecResult {
-            exit_code: status.code(), signal: None, timed_out,
+            exit_code: status.code(), signal: None, timed_out, cancelled,
             duration_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
             stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
             stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
@@ -2689,6 +2696,7 @@ unsafe fn windows_create_process(
         exit_code: Some(exit_code as i32),
         signal: None,
         timed_out,
+        cancelled,
         duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
         stdout,
         stderr: String::new(),
