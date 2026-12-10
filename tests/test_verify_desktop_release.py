@@ -29,6 +29,37 @@ def test_release_verifier_accepts_complete_unsigned_bundle(tmp_path, monkeypatch
     assert validated["integrity"]["signed"] is False
 
 
+def test_release_verifier_rejects_float_format_version(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    manifest_path = tmp_path / verifier.MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["format_version"] = 1.0
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="version"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_oversized_manifest_metadata(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    (tmp_path / verifier.MANIFEST_NAME).write_bytes(
+        b" " * (verifier.MAX_MANIFEST_BYTES + 1)
+    )
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="size limit"):
+        verifier.verify_release_bundle(tmp_path)
+
+
+def test_release_verifier_rejects_oversized_checksum_metadata(tmp_path, monkeypatch):
+    make_release(tmp_path, monkeypatch)
+    (tmp_path / verifier.CHECKSUMS_NAME).write_bytes(
+        b"0" * (verifier.MAX_CHECKSUMS_BYTES + 1)
+    )
+
+    with pytest.raises(verifier.ReleaseVerificationError, match="size limit"):
+        verifier.verify_release_bundle(tmp_path)
+
+
 def test_release_verifier_rejects_modified_installer_bytes(tmp_path, monkeypatch):
     make_release(tmp_path, monkeypatch)
     artifact = tmp_path / "deb" / "unfold_0.8.0_amd64.deb"
