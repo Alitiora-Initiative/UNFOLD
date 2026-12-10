@@ -35,7 +35,7 @@ permissions:
 jobs:
   build:
     name: Build and test offline xterm.js assets
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout
