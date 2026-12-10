@@ -62,7 +62,7 @@ def windows_appcontainer_workspace_path_matches(path: str, workspace_name: str) 
 
 def marker_file_matches(content: str, marker: str) -> bool:
     """Accept the single line terminator emitted by cmd.exe echo."""
-    return content.rstrip("\r\n") == marker
+    return content.removesuffix("\r\n").removesuffix("\n") == marker
 
 
 def require_file(path: Path, label: str) -> Path:
