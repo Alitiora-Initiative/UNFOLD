@@ -645,3 +645,23 @@ def test_project_archive_import_rejects_wrong_extension_and_oversized_file(
         files={"file": ("project.zip", b"x" * 64, "application/zip")},
     )
     assert oversized.status_code == 413
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("src.py", "src.py/main.rs"),
+        ("SRC.py", "src.py/main.rs"),
+        ("src/main.rs", "src/main.rs"),
+    ],
+)
+def test_project_path_validation_rejects_file_directory_prefix_collisions(paths):
+    with pytest.raises(ValueError, match="directory prefix"):
+        CodeProjectDocument(
+            name="Prefix collision",
+            summary="A file cannot also be a parent directory.",
+            stack="Rust",
+            files=[
+                ProjectFile(path=paths[0], content="file"),
+                ProjectFile(path=paths[1], content="nested file"),
+            ],
+        )
