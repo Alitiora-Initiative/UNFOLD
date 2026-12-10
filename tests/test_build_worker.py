@@ -142,25 +142,51 @@ def test_build_evidence_binds_profile_to_exact_source_snapshot():
 
 
 def test_native_daemon_cancellation_is_preserved_in_worker_result():
-    from app.build_worker import _core_response_cancelled
+    from app.build_worker import _core_execution_outcome
 
     no_worker_cancellation = {
         "cancelled": False,
         "lease_lost": False,
         "database_unavailable": False,
+        "timed_out": False,
     }
-    assert _core_response_cancelled(
+    assert _core_execution_outcome(
         {"exit_code": 125, "cancelled": True},
         no_worker_cancellation,
-    )
-    assert not _core_response_cancelled(
+        output_limit_hit=False,
+        error_code=None,
+        exit_code=125,
+    ) == ("cancelled", "cancelled", False, True)
+
+    assert _core_execution_outcome(
         {"exit_code": 0},
         no_worker_cancellation,
-    )
-    assert _core_response_cancelled(
+        output_limit_hit=False,
+        error_code=None,
+        exit_code=0,
+    ) == ("succeeded", None, False, False)
+
+    assert _core_execution_outcome(
         {"exit_code": 125},
         {**no_worker_cancellation, "lease_lost": True},
+        output_limit_hit=False,
+        error_code="worker_lease_lost",
+        exit_code=125,
+    ) == ("cancelled", "worker_lease_lost", False, True)
+
+
+def test_worker_deadline_wins_over_daemon_acknowledgement_of_cancellation():
+    from app.build_worker import _core_execution_outcome
+
+    status = _core_execution_outcome(
+        {"exit_code": 125, "cancelled": True},
+        {"timed_out": True},
+        output_limit_hit=False,
+        error_code=None,
+        exit_code=125,
     )
+
+    assert status == ("timed_out", "time_limit", True, True)
 
 
 def test_worker_uses_verified_queue_time_manifest_runner_reference(monkeypatch):
