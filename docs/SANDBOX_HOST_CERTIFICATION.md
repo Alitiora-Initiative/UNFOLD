@@ -64,7 +64,7 @@ Build the daemon, control client, sandbox launcher and PTY host-smoke binary nat
 python scripts/sandbox_host_smoke.py native/rust/target/debug
 ```
 
-On Windows, run from PowerShell and use the `.exe` binaries in `native/rust/target/debug`. The smoke helper uses `cmd.exe` batch built-ins for the probe so the test does not depend on PowerShell/.NET initialization inside the AppContainer. The helper chooses the matching executable suffix.
+On Windows, run from PowerShell and use the `.exe` binaries in `native/rust/target/debug`. The smoke helper uses `cmd.exe` batch built-ins for the probe so the test does not depend on PowerShell/.NET initialization inside the AppContainer. It creates `unfold-pty-smoke.cmd` in the source workspace and passes only that relative filename to `cmd.exe`; the AppContainer backend stages the workspace below its package-owned `AC` directory before launch, so an absolute path into the caller's temporary directory would be inaccessible from the child. The helper chooses the matching executable suffix.
 
 ## Release gates that remain
 
