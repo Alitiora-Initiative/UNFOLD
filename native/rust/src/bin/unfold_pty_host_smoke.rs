@@ -93,7 +93,12 @@ fn shell_command(workspace: &std::path::Path) -> io::Result<(PathBuf, Vec<String
             "/v:on".into(),
             "/q".into(),
             "/c".into(),
-            script_path.to_string_lossy().into_owned(),
+            // The Windows AppContainer runner copies the input workspace
+            // into its package-owned AC directory before launching cmd.exe.
+            // A relative batch-file name resolves inside that staged current
+            // directory; the original absolute temp path is not accessible to
+            // the AppContainer child.
+            "unfold-pty-smoke.cmd".into(),
         ],
         b"UNFOLD_PTY_INPUT_OK\r\n".to_vec(),
     ))
