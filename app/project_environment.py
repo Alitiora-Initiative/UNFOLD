@@ -39,6 +39,20 @@ def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate JSON object keys instead of silently keeping the last."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-finite JSON constant is not permitted: {value}")
+
+
 def _exact_keys(value: Any, expected: set[str], label: str) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be a TOML table.")
@@ -195,9 +209,15 @@ def resolve_project_environment(
         if len(lock_content.encode("utf-8")) > 32_768:
             raise ValueError("unfold.environment.lock.json exceeds the 32 KiB size limit.")
         try:
-            supplied_lock = json.loads(lock_content)
+            supplied_lock = json.loads(
+                lock_content,
+                object_pairs_hook=_unique_json_object,
+                parse_constant=_reject_json_constant,
+            )
         except (TypeError, ValueError) as exc:
-            raise ValueError("unfold.environment.lock.json is not valid JSON.") from exc
+            raise ValueError(
+                "unfold.environment.lock.json must be valid JSON without duplicate keys or non-finite values."
+            ) from exc
         if not isinstance(supplied_lock, dict) or canonical_json(supplied_lock) != canonical_json(lock):
             raise ValueError("Committed environment lock does not match the descriptor and trusted runner registry.")
         lock_status = "committed_and_verified"
