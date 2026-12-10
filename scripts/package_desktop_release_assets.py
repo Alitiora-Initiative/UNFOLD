@@ -84,10 +84,18 @@ def build_platform_archives(directory: Path, tag: str) -> list[Path]:
     if not isinstance(tag, str) or not TAG_PATTERN.fullmatch(tag):
         raise ValueError("Release tag must use desktop-vMAJOR.MINOR.PATCH (optionally with prerelease/build metadata).")
 
-    actual_directories = {
-        item.name for item in root.iterdir()
-        if item.is_dir() and not item.is_symlink()
+    expected_archive_names = {
+        f"UNFOLD-{platform_name}-{tag}.zip" for platform_name in PLATFORMS
     }
+    actual_directories: set[str] = set()
+    for item in root.iterdir():
+        if item.is_symlink():
+            raise ValueError(f"Release staging root contains a symbolic link: {item.name}")
+        if item.is_dir():
+            actual_directories.add(item.name)
+        elif item.is_file() and item.name not in expected_archive_names:
+            raise ValueError(f"Release staging root contains an unexpected file: {item.name}")
+
     if actual_directories != set(PLATFORMS):
         raise ValueError("Release staging directory must contain exactly linux, windows and macos bundles.")
 
