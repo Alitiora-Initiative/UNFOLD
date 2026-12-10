@@ -1,6 +1,6 @@
 """Bounded in-memory flight recorder and atomic forensic report writer."""
 from __future__ import annotations
-import json, os, platform, tempfile, threading, traceback
+import copy, json, os, platform, tempfile, threading, traceback
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,7 +19,10 @@ class FlightRecorder:
         entry = {"timestamp": datetime.now(timezone.utc).isoformat(), "kind": redact_text(str(kind)[:48]), "component": redact_text(str(component)[:96]), "message": redact_text(str(message)[:512]), "correlation_id": str(correlation_id or "")[:64], "metadata": safe}
         with self._lock: self._records.append(entry)
     def snapshot(self) -> tuple[dict[str, Any], ...]:
-        with self._lock: return tuple(dict(item) for item in self._records)
+        # The recorder owns nested metadata too. Return an independent tree so
+        # diagnostic consumers cannot rewrite previously captured evidence.
+        with self._lock:
+            return tuple(copy.deepcopy(item) for item in self._records)
     def dump_crash_report(self, fault_kind: str, message: str, *, exc_info=None, directory: str | Path | None = None) -> Result[str]:
         target = Path(directory or os.getenv("UNFOLD_CRASH_DIR", "data/crash-reports")).expanduser(); temporary = None
         try:

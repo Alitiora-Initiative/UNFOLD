@@ -1,8 +1,48 @@
 # UNFOLD
 
-**Turn source material into small, useful software.**
+**A cross-platform systems engineering workbench.**
 
-UNFOLD is an open-source, modular software system designed to become a standalone desktop application for Windows, macOS and Linux. It is an engineering workspace, not a chatbot: bring an idea or source material, create interactive tools and real source projects, inspect and refine files, run isolated checks, manage versions, and export the result. The browser interface is one surface of the system, not the product boundary.
+UNFOLD is desktop-first, open-source systems software for Windows, macOS and Linux. Its downloadable application connects native runtimes, source engineering, polyglot build and verification, operating-system capabilities and a controlled agent ecosystem. The local webview is the interface inside the software, not the product itself. UNFOLD is not a chatbot, generic no-code website builder or social network. Its purpose is to connect source material, project architecture, programming-language toolchains, operating-system capabilities, isolated execution, verification, version history and portable software exports.
+
+## Original product mission
+
+The engineering core is the product: the native host, Rust runtime, Python orchestration engine, sandboxed language toolchains, project history and build evidence are designed as one connected software environment. Online services and browser access are adapters, not dependencies for the identity of UNFOLD.
+
+UNFOLD is a **portable software engineering and systems-development environment**. It brings together the mechanisms needed to create, inspect, build, test, preserve and distribute real software from one connected workspace.
+
+The architecture combines:
+- **Python / FastAPI** for application orchestration, project workflows, API boundaries and service integration.
+- **Rust** for the shared native execution core, IPC, PTY sessions, snapshots, process lifecycle and platform sandbox adapters.
+- **C and C++** for low-level native components, systems utilities and performance-sensitive modules.
+- **Go and C# / .NET** for service and cross-platform application toolchains.
+- **TypeScript and JavaScript** for interfaces, tooling and Web Crypto development.
+- **Solidity** for smart-contract development and local-EVM testing.
+- **Docker and Ubuntu/Linux** for reviewed build environments, execution profiles and Linux system mechanics.
+- **Tauri 2** as the native desktop host for Windows, macOS and Linux.
+
+These languages and components have distinct responsibilities; their presence does not imply that every runtime is directly linked into one process or that every toolchain is enabled on every host today.
+
+UNFOLD serves systems developers, independent engineers, open-source contributors, security and cryptography learners, students, educators and technical makers. Beginner-friendly entry points should lead people into real engineering workflows rather than turn the product into a generic no-code app factory.
+
+The differentiator is the connected engineering lifecycle: **understand → architect → materialize → inspect → build → verify → preserve → export**.
+
+## Engineering Lab: language and systems tracks
+
+Open [Engineering Lab](static/learn.html) from the workspace sidebar. It is the technical entry point for registered project types: C17, C++20, Rust, Go, C# / .NET 10, Python 3.12, TypeScript, Solidity, Ubuntu/Linux Bash and dependency-free web interfaces.
+
+Each track opens Code Studio with a concrete source-project brief. The user reviews and submits the request, then inspects generated files, uses supported build checks when the isolated worker is operational, manages versions and exports a normal project ZIP. The catalogue distinguishes real runner profiles from future toolchain ideas; a starter card is not proof that a build or runtime test has succeeded.
+
+The wider community vision—education, reviewed extensions, game tooling, hackathons and collaborative engineering—extends this systems foundation. It does not replace it. See [the engineering track guide](docs/LEARN_AND_BUILD.md).
+
+For the next engineering milestones, release gates and research-backed improvements, see [Technical Recommendations and Engineering Priorities](docs/TECHNICAL_RECOMMENDATIONS.md). It prioritises native sandbox certification, desktop PTY integration, portable project environments, build provenance and security before optional remote-workspace or AI layers.
+
+## Privacy and community direction
+
+The roadmap includes explicit local/private, invite-only and public sharing choices; a separate protected place for credentials; downloadable project and build evidence; and an opt-in developer community for project discovery, learning, peer review and hackathons. These are product goals, not claims that a public community, encrypted cloud vault or hackathon platform is already live.
+
+Private work must never become public through a default setting. Secrets must not be disguised as ordinary project files, placed in prompts or written to logs. Public sharing and collaboration must be explicit, revocable and subject to moderation. See [the product strategy and growth roadmap](docs/PRODUCT_STRATEGY_AND_GROWTH.md) for priorities, research and acceptance criteria.
+
+The current application enforces owner-scoped access for saved work, but it does not yet provide an encrypted personal vault, per-project visibility controls, invite-based collaboration, public project publishing, direct messages or hackathon hosting. These are roadmap items, not live features. Do not store passwords, API tokens, private keys, recovery phrases or other secrets in prompts, uploaded source or generated files.
 
 ## Standalone desktop application
 
@@ -10,25 +50,39 @@ UNFOLD is being developed as installable Windows, macOS and Linux software.
 The native desktop host and local-engine packaging foundation are in
 [desktop/README.md](desktop/README.md) and
 [docs/DESKTOP_PRODUCT_ARCHITECTURE.md](docs/DESKTOP_PRODUCT_ARCHITECTURE.md).
-The first desktop foundation uses a Rust/Tauri host and a bundled local Python
-engine. Desktop installer artifacts are not yet a verified public release:
-code signing, macOS notarization, secure local IPC, clean-machine installation,
-upgrade/uninstall tests and signed auto-updates remain release gates.
+The Rust/Tauri host now starts the bundled Python engine and supervises the Rust
+core daemon through versioned local IPC, including a nonce-checked health probe
+and acknowledged shutdown. Both child services start with cleared, allowlisted environments; only the
+Python sidecar receives explicitly supported model-provider settings. The daemon
+cancels registered shell/build processes and terminates active PTY children
+during shutdown. The desktop includes an xterm.js VT-compatible terminal backed by
+the native PTY engine. It uses per-session Tauri streaming channels, bounded
+output queues, a 32 MiB cumulative output budget and a 2 MiB replay window.
+A webview reload restores its local transcript and reattaches to the still-
+running shell; a desktop process restart deliberately terminates PTYs while
+preserving the last local transcript. The loopback webview is pinned to port
+43829; only the exact `/static/terminal.html` document receives the seven
+native PTY/health commands through a least-privilege Tauri capability. A
+challenge-response HMAC verifies the local API sidecar before the webview opens. Unix desktop data storage is restricted to an owner-only AppData directory (0700) and SQLite database/WAL/SHM files (0600); symlinked paths fail closed. Windows rejects reparse-point data paths and installs a protected per-user AppData DACL that grants access to Local System, Administrators and the directory owner while blocking inherited broad grants. Local SQLite is not yet encrypted at rest, and OS keyring integration remains a release gate.
+This provides VT emulation, not a guarantee that every terminal application is
+compatible, and it does not certify sandbox execution on a user's desktop. Desktop installer artifacts are not yet a signed public release: the packaging workflow builds per-host packages, generates a source-bound release manifest/checksum set and verifies that inventory before upload. A matching `desktop-v*` tag (for example, `desktop-v0.8.0`) now creates a **draft GitHub prerelease** only after Linux, Windows and macOS packages have been built, re-verified and wrapped as three uniquely named platform ZIPs. Extract a ZIP and verify its platform folder with `python scripts/verify_desktop_release.py --directory extracted/linux` (use `windows` or `macos` for the other packages); manual branch dispatches create CI artifacts only. The packages remain unsigned; code signing, macOS notarization, clean-machine installation, upgrade/uninstall tests, adversarial sandbox certification and signed auto-updates remain release gates. See [Desktop release verification](docs/DESKTOP_RELEASES.md).
 
 ## What works today
 
 - **Interactive workspace materialization:** prompt and supported file ingestion into an allow-listed AppDocument schema. No arbitrary model-generated HTML is rendered in the workspace renderer. Each workspace has immutable snapshots, version history, and restore-as-new-version.
-- **Code Studio:** creates bounded source projects with safe file paths, credential-pattern checks, static validation for Python, JSON and TOML, README and test/verification requirements.
+- **Code Studio:** creates bounded source projects with safe file paths, credential-pattern checks, Unicode-normalized and case-insensitive path collision checks, file/directory-prefix collision checks, static validation for Python, JSON and TOML, and README plus test/verification requirements.
 - **AI project refinement:** requests a complete revised project and saves it as a new version.
-- **Version history:** each saved project gets an immutable source snapshot; rollback creates a new version rather than deleting later history. Saved projects can be reopened, searched by metadata, downloaded, refined, and permanently deleted with their snapshots.
+- **Version history:** each saved project gets an immutable source snapshot; rollback creates a new version rather than deleting later history. Saved projects can be reopened, searched by metadata, downloaded, refined, and permanently deleted with their snapshots. ZIP downloads include a versioned export manifest and SHA-256 checksums for the source files; checksums are not digital signatures.
+- **Portable source import:** an exported UNFOLD ZIP can be imported as a new owner-scoped project. The importer validates archive paths, entry types, UTF-8, the export manifest and full checksum coverage; actual decompressed entry bytes are bounded while streaming rather than trusting ZIP size metadata. Import does not restore old history or execute the source.
 - **Browser preview:** classic-script static HTML projects with an index.html can be opened in a sandboxed iframe with no same-origin access and a restrictive CSP. This is not an OS/container sandbox and it does not support Vite/React module builds, Python servers, package installation, or arbitrary backend services.
 - **Database backends:** SQLite for local single-user use, or pooled PostgreSQL selected with DATABASE_URL for shared deployments. PostgreSQL schema changes use versioned migrations and transaction-scoped advisory locks.
 - **User identity and data ownership:** optional Supabase Auth integration. The backend verifies signed JWTs and scopes workspace, project, version, download and search access to the authenticated user.
 - **Password recovery:** reset-email flow and authenticated password update using Supabase Auth.
 - **Request and AI budgets:** configurable per-minute limits, optional shared Redis sliding windows, and per-owner monthly request/token reservations for all four model generation/refinement routes. The authenticated usage endpoint and sidebar show allowance and whether token totals are provider-reported or include estimates.
 - **Hugging Face model routing:** hosted Qwen4 or an explicitly configured local llama.cpp/Unsloth GGUF route.
-- **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks.
-- **Offline polyglot Build & Verify:** trusted Ubuntu containers support Python/JavaScript, C/C++, Go, .NET, Rust, TypeScript and Solidity profiles. The Rust profile covers approved SHA-2, Keccak/SHA-3, Ed25519 verification and zeroization crates; TypeScript exposes Node Web Crypto; Solidity uses a pinned compiler and Foundry local-EVM tests. Jobs run without network access, wallet secrets, RPC endpoints or transaction broadcasting.
+- **Automated CI:** pytest, dependency vulnerability scanning, Python security lint, Python compilation, JavaScript syntax, Docker image health checks, and local launcher shell syntax checks. General CI and Linux desktop builds use Ubuntu 24.04; the native sandbox/PTY matrix runs on Ubuntu 24.04, macOS 15 and Windows Server 2022. Desktop release builds use the same pinned OS generations so system package changes on a moving `*-latest` image cannot silently invalidate a build. Host smoke tests demonstrate execution on those runner images; they are not adversarial security certification.
+- **Native desktop runtime:** the Tauri host supervises the bundled Rust core daemon and Python sidecar, exposes an xterm.js native PTY terminal with webview-reload recovery, and uses a pinned loopback origin with a challenge-response HMAC check before opening the webview. Remote Tauri IPC is limited to the main window and the seven terminal/core-status commands. This provides VT emulation but does not certify every terminal application or mean host sandbox execution has passed release certification.
+- **Offline polyglot Build & Verify:** trusted Ubuntu containers support Python/JavaScript, C/C++, Go, .NET, Rust, TypeScript and Solidity profiles. The Rust profile covers approved SHA-2, Keccak/SHA-3, Ed25519 verification and zeroization crates; TypeScript exposes Node Web Crypto; Solidity uses a pinned compiler and Foundry local-EVM tests. Docker jobs run without network access, wallet secrets, RPC endpoints or transaction broadcasting. Each queued job exposes the SHA-256 of its exact immutable source snapshot; completed runs can include bounded evidence identifying the selected profile, backend and local Docker image ID. This evidence is not a digital signature or an independent security certification.
   See [the cryptography development guide](docs/CRYPTO_DEVELOPMENT.md) for supported primitives and security boundaries.
 
 Generated code is not executed by the FastAPI service. The application fails closed when a model is unavailable; it does not fabricate a saved result.
@@ -45,7 +99,7 @@ The current migration creates the core workspace, project, version, embedding-ca
 
 ## Run locally
 
-Requirements: Python 3.11 or newer.
+Requirements: Python 3.12.x. Python 3.12 is the verified local, container and hosted baseline. See [Dependency Management](docs/DEPENDENCY_MANAGEMENT.md) for the locked environment and update process.
 
     python -m venv .venv
     # Windows PowerShell:
@@ -146,18 +200,28 @@ See docs/SUPABASE_AUTH.md for the dashboard checklist. CI performs a read-only S
 
 ## Build & Verify
 
-Code Studio includes a **Run isolated checks** action. It queues an immutable project-version snapshot in PostgreSQL; a separate worker claims it and executes a fixed verifier command in a disposable container. The FastAPI API process never executes generated source.
+Code Studio's **Run isolated checks** action creates a durable PostgreSQL job from the exact saved project version. At queue time the API stores a canonical `unfold.build-manifest` (format version 1) with the project/version, exact source-snapshot SHA-256, per-file hashes/sizes, selected trusted runner profile, configured image reference and profile limitations. The API exposes the manifest and its SHA-256 beside the job state. Before running a new-format job, the worker reconstructs the manifest from the immutable source, verifies the canonical digest and runner fields, and requires its configured image reference to match the queue-time value. Any mismatch fails closed. Older unmanifested jobs use a clearly labelled legacy path. The separate worker claims jobs transactionally and runs only a fixed verifier entrypoint. FastAPI never executes generated source. Projects can also include the closed-schema `unfold.project.toml` descriptor for their saved project identity, registered runner, `linux-x86_64` target and offline dependency policy. The build manifest then carries a derived `unfold.environment.lock` document and hashes; an optional committed `unfold.environment.lock.json` must match the trusted descriptor/registry exactly. Download a lock without running a build through `GET /api/projects/{project_id}/environment-lock`. The worker reconstructs and validates the lock before execution. This is a trusted runner-reference lock, not a complete package lock or bit-for-bit reproducibility claim; see [Portable project environments](docs/PROJECT_ENVIRONMENTS.md).
 
-The first offline runner profile checks Python syntax, JSON and TOML, basic HTML parsing, CSS brace balance, JavaScript syntax and standard-library `unittest` suites. It does **not** install external packages, run npm scripts, start arbitrary servers, or build dependency-based React/Vite applications. Unsupported dependency manifests fail with a clear message rather than silently skipping package installation.
+The seven trusted offline profiles cover Python/JavaScript, C17/C++20, Go 1.27, .NET 10, Rust, TypeScript and Solidity/Foundry. They deliberately reject unsupported external packages and remote imports instead of silently skipping dependency installation. React/JSX, arbitrary Python packages, external Cargo crates, external Solidity libraries, service hosting, chain RPC, wallet signing and transaction broadcasting are not enabled by these profiles.
 
-The durable queue and isolated runner are implemented, and the queue schema is provisioned in the dedicated UNFOLD Supabase database. To activate it, set a server-side PostgreSQL `DATABASE_URL` on the API and worker hosts, build `Dockerfile.build-runner`, and run the worker on a separate dedicated Linux VM:
+For the Docker backend, the worker first inspects the configured local runner image and records its immutable Docker image ID. It starts the container by that image ID with `--pull=never`; a missing image fails closed rather than pulling a mutable tag during a customer build. Completed build evidence includes the source snapshot hash, project version, runner profile, backend, image name/ID where available, worker attempt and bounded execution-policy metadata. The queue-time manifest describes the source and configured toolchain reference; it is not a full OS/package dependency lockfile. Evidence and manifests are owner-scoped and integrity-oriented, but they are **not signed**, do not prove the container resisted a malicious escape or that two hosts have identical toolchains, and are not a substitute for independent security testing. The optional native-daemon backend currently cannot report the provisioned rootfs image digest; the evidence record states this limitation rather than inventing one.
+
+The durable queue requires server-side PostgreSQL. To activate the default Docker backend, set the same TLS-protected `DATABASE_URL` on the API and a separate dedicated Linux worker VM, build the seven reviewed images, then run the worker:
 
     docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
+    docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
+    docker build -f Dockerfile.build-runner-go -t unfold-build-runner-go:1 .
+    docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
+    docker build -f Dockerfile.build-runner-rust -t unfold-build-runner-rust:1 .
+    docker build -f Dockerfile.build-runner-typescript -t unfold-build-runner-typescript:1 .
+    docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
     python -m app.build_worker
 
-See [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md) for the full worker environment, limits and threat boundary.
+A finished job can be downloaded with `GET /api/build-jobs/{job_id}/download`. The owner-only ZIP contains the immutable source snapshot, queue-time manifest, execution evidence (64 KiB bundle limit), a UTF-8-safe 24,000-byte log tail, a result summary and SHA-256 checksums. It is a **source-and-evidence bundle**, not a compiled binary package or signed attestation; jobs still running cannot be downloaded.
 
-Before activating a production deployment, run the infrastructure preflight from the API host:
+See [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md) for worker environment, local-image pinning, limits, evidence fields and host-hardening requirements, and [docs/PROJECT_ENVIRONMENTS.md](docs/PROJECT_ENVIRONMENTS.md) for the descriptor schema, lock download and current reproducibility limits.
+
+Before production use, run the API migration preflight:
 
     python -m scripts.production_preflight --role api --apply-migrations
 
@@ -165,8 +229,7 @@ On the isolated worker VM, run:
 
     python -m scripts.production_preflight --role worker
 
-The preflight verifies production Auth settings, PostgreSQL connectivity, the application migration ledger, RLS on all expected tables, configured Redis connectivity and (for the worker) Docker plus the runner image. It never prints secret values or makes a billable model request. Warnings remain visible for services such as shared Redis and unverified model access; use `--strict-warnings` as a public-launch gate.
- The worker has Docker-daemon privileges, so it must not share the public API host. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued builds do not pass until an actual worker runs them.
+The preflight verifies production Auth settings, PostgreSQL connectivity, every checked-in migration, RLS, configured Redis connectivity and the selected worker backend. Docker mode checks that all seven trusted local runner references resolve to immutable image IDs without pulling. Native core-daemon mode checks Linux, the live daemon IPC ping, all seven provisioned rootfs profiles and delegated cgroup-v2 controllers without requiring Docker. It does not run a customer build or perform a security certification. Both worker modes must run on a dedicated execution host separate from the public API. The Docker worker has Docker-daemon privileges; the native worker requires a delegated cgroup hierarchy and trusted rootfs images. The API returns HTTP 503 for build endpoints until PostgreSQL is configured; queued jobs do not pass until a real worker completes them.
 
 ## Request limits
 
@@ -233,11 +296,13 @@ With REDIS_URL configured, UNFOLD uses an atomic Redis sorted-set sliding window
 - DELETE /api/apps/{id} — delete a workspace.
 - GET /api/search?q=... — semantic or keyword search scoped to the owner.
 - POST /api/projects/generate — create a source project.
+- POST /api/projects/import — validate an exported UNFOLD ZIP and create a new owner-scoped project from its source snapshot.
 - POST /api/projects/{id}/refine — refine and create a new project version.
 - GET /api/projects/{id}/versions — list project versions.
 - POST /api/projects/{id}/build — queue isolated checks for the current immutable snapshot (PostgreSQL only).
 - GET /api/projects/{id}/builds — latest build jobs for a project.
 - GET /api/build-jobs/{id} — owner-scoped job status and bounded logs.
+- GET /api/build-jobs/{id}/download — owner-scoped source, manifest, evidence and checksum result bundle after completion.
 - POST /api/build-jobs/{id}/cancel — cancel a queued job or signal a running worker.
 - POST /api/projects/{id}/restore/{version_number} — restore an old snapshot as a new version.
 - GET /api/projects/{id}/download — download current source as ZIP.
@@ -272,25 +337,21 @@ See docs/ARCHITECTURE.md, docs/SECURITY_AUDIT.md, docs/SUPABASE_AUTH.md, docs/BU
 
 ## Polyglot Build & Verify profiles
 
-Code Studio and the isolated worker now include four separate runner profiles:
+Code Studio and the isolated worker use seven registered runner profiles. The profile is selected from validated project paths/manifests; a project cannot choose an image or inject Docker arguments.
 
 | Profile | Toolchain | Current boundary |
 |---|---|---|
-| Default | Python 3.11, Node.js and HTML/CSS checks | Python unittest, dependency-free Node `node --test`, explicit Bash tests under `tests/`, JSON/TOML, HTML/CSS and Bash syntax |
-| Native | Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file programs, or multi-file C/C++ using CMake/Make; configured CTest or Make test targets |
-| Go | Official Go 1.27 image | Standard-library Go projects with offline tests and builds; external module downloads are disabled |
-| .NET | Microsoft .NET 10 LTS SDK image | Package-free .NET console projects restored from the local SDK; NuGet package downloads are disabled |
+| Default | Python 3.12, Node.js and HTML/CSS checks | Python AST/unittest, dependency-free Node tests, JSON/TOML, HTML/CSS, and explicit Bash tests under `tests/` |
+| Native | Ubuntu 24.04 LTS, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file programs or multi-file C/C++ using CMake/Make; configured CTest and Make test targets |
+| Go | Official Go 1.27 image | Standard-library projects with offline tests/builds; third-party modules and toolchain downloads disabled |
+| .NET | Microsoft .NET 10 LTS SDK image | Package-free .NET console projects; NuGet dependencies/downloads disabled |
+| Rust | Rust 1.100 with pre-vendored RustCrypto crates | Offline cargo fmt/test/build/Clippy for the approved SHA-2, SHA-3/Keccak, Ed25519 and zeroize crates |
+| TypeScript | TypeScript 7.0.2 on Node.js 26 | Strict dependency-free .ts compilation and tests with built-in Web Crypto; no npm installs or JSX |
+| Solidity | Solidity 0.8.39 and Foundry 1.10.1 | Offline local compilation and local-EVM tests; no RPC, chain forks, deployment or broadcasts |
 
-Build each image on the dedicated worker host:
+Build each image on the dedicated worker host using the commands in [docs/BUILD_WORKER.md](docs/BUILD_WORKER.md). The worker resolves each configured tag to a local `sha256:` image ID, then runs that ID with `--pull=never`. A missing local image is an error, not permission to download one.
 
-    docker build -f Dockerfile.build-runner -t unfold-build-runner:1 .
-    docker build -f Dockerfile.build-runner-native -t unfold-build-runner-native:1 .
-    docker build -f Dockerfile.build-runner-dotnet -t unfold-build-runner-dotnet:1 .
-    docker build -f Dockerfile.build-runner-go -t unfold-build-runner-go:1 .
-
-The worker selects a runner from validated source extensions and manifests. It does not accept a caller-supplied image name. Each project container has no network, no secrets, a read-only source mount/root filesystem, dropped Linux capabilities, an unprivileged UID, bounded CPU/memory/processes/output/time, a no-execute home tmpfs, and a separate bounded executable build tmpfs. Compiled programs run only within that disposable container.
-
-This is the first native/.NET profile release. It does not install unreviewed dependencies, access the network, build arbitrary Docker-in-Docker images, or promise full ASP.NET service hosting. Those require separate reviewed profiles and test gates.
+Each Docker project container has no network, no application secrets, a read-only source mount/root filesystem, dropped Linux capabilities, an unprivileged UID, bounded CPU/memory/process/output/time, a no-execute home tmpfs, and a separate bounded executable build tmpfs. Compiled programs run only in that disposable container. This does not make the privileged worker host itself sandboxed, and it does not make the recorded evidence a signature or a security certification.
 
 
 ## Developer Extension Lab
@@ -303,17 +364,13 @@ See [docs/EXTENSION_ECOSYSTEM.md](docs/EXTENSION_ECOSYSTEM.md) for package schem
 
 ## Orchestration capabilities
 
-- GET `/api/capabilities` returns the non-secret runner, command and extension capability map.
-- The worker selects only a server-configured runner image from validated project paths.
-- The default runner checks Python/Node/HTML/CSS/Bash; the native runner uses Ubuntu 24.04 with GCC/G++, CMake/Ninja/Make for C17/C++20; the .NET runner uses the official .NET 10 LTS SDK image for offline, package-free console projects.
-- All generated project builds run inside a disposable offline container, never inside FastAPI.
+- `GET /api/capabilities` returns the non-secret, server-owned runner registry, project-stack map, extension kinds and allowed command IDs.
+- The API validates saved project snapshots and queues immutable owner-scoped builds in PostgreSQL. It does not execute generated source.
+- The worker selects one of seven registered profiles from validated paths and, where supplied, the closed-schema project descriptor. A project cannot choose a Docker image, shell command, mount, network policy or host path.
+- Docker is the default isolated execution backend. It requires a dedicated worker host and local reviewed images, resolves each configured reference to a content-addressed image ID, and starts jobs with `--pull=never`. The optional Linux core-daemon backend requires separately provisioned rootfs profiles and delegated cgroup v2; it is not enabled by merely compiling the native binaries.
+- Queue-time manifests bind a saved project version and source digest to the registered profile/reference. Completion evidence and deterministic source/evidence bundles are owner-scoped integrity records, not digital signatures, signed attestations or proof against sandbox escape.
 
-The initial .NET runner intentionally blocks unreviewed NuGet package downloads. Dependency-enabled .NET, Python and React/Vite profiles require pinned lockfiles, approved package mirrors/caches and separate security tests.
-
-
-### Go 1.27 runner
-
-Code Studio supports offline Go 1.27 standard-library projects with a root `go.mod` file. The runner executes tests and builds with module downloads disabled; third-party packages are not downloaded by the first profile.
+The seven profiles and their deliberately restricted dependency models are documented in the [Polyglot Build & Verify table](#polyglot-build--verify-profiles) and [Build Worker guide](docs/BUILD_WORKER.md). Package-based Python, React/Vite, external Go modules, arbitrary Cargo crates, external Solidity libraries, wallet custody, chain RPC and transaction broadcasting are not part of the current offline profiles.
 
 
 ## Developer domain scaffolding

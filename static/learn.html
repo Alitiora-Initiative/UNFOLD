@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a12">
+  <meta name="description" content="UNFOLD is a cross-platform systems engineering workbench for building, testing and exporting real software.">
+  <title>UNFOLD — Engineering Workbench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/learn.css">
+</head>
+<body class="learn-body">
+  <header class="learn-topbar">
+    <a class="brand" href="/" aria-label="UNFOLD home"><span class="brand-mark">U<span>·</span></span><span class="brand-name">UNFOLD</span></a>
+    <nav aria-label="Main navigation">
+      <a href="/">Workspace</a>
+      <a href="/static/extensions.html">Developer Extension Lab</a>
+      <a class="learn-nav-current" href="/static/learn.html" aria-current="page">Engineering Lab</a>
+    </nav>
+  </header>
+
+  <main class="learn-page">
+    <section class="learn-hero">
+      <div class="eyebrow"><span class="eyebrow-line"></span>ONE CONNECTED SYSTEMS ENGINEERING ENVIRONMENT</div>
+      <h1>Build software.<br><span class="gradient-text">All the way down.</span></h1>
+      <p>UNFOLD connects project materialization, source code, language toolchains, isolated execution, verification, version history and portable exports. Build command-line tools, native components, services, cryptographic software and developer utilities from one engineering workspace.</p>
+      <div class="learn-trust-row">
+        <span>Rust · C · C++ · Go · .NET</span>
+        <span>Python · TypeScript · Solidity</span>
+        <span>Linux · Windows · macOS targets</span>
+      </div>
+      <a class="learn-primary-link" href="#engineering-tracks">Explore engineering tracks <span aria-hidden="true">↓</span></a>
+    </section>
+
+    <section class="engineering-thesis" aria-labelledby="engineering-thesis-title">
+      <div>
+        <span class="eyebrow">THE PRODUCT, NOT A CHAT WRAPPER</span>
+        <h2 id="engineering-thesis-title">One engineering lifecycle. Connected layers.</h2>
+        <p>UNFOLD is systems software for people who build software. AI-assisted generation is one component; the product is the engineering environment around it.</p>
+      </div>
+      <div class="engineering-flow">
+        <div><span>01</span><strong>Understand</strong><small>Project intent, source and requirements</small></div>
+        <div><span>02</span><strong>Materialize</strong><small>Real source files and project structure</small></div>
+        <div><span>03</span><strong>Build &amp; verify</strong><small>Registered, isolated toolchains</small></div>
+        <div><span>04</span><strong>Preserve</strong><small>Versions, snapshots and evidence</small></div>
+        <div><span>05</span><strong>Export</strong><small>Portable projects and future installers</small></div>
+      </div>
+    </section>
+
+    <section id="engineering-tracks" class="learn-catalogue" aria-labelledby="catalogue-title">
+      <div class="learn-section-heading">
+        <div><span class="eyebrow">LANGUAGES &amp; SYSTEM COMPONENTS</span><h2 id="catalogue-title">Choose an engineering track.</h2></div>
+        <p>Every starter opens Code Studio with a registered project type and a specific engineering brief. Review the prompt and files before using generated code.</p>
+      </div>
+
+      <div class="learn-grid">
+        <article class="learn-card learn-card-featured">
+          <div class="learn-card-top"><span class="learn-level">SYSTEMS · NATIVE</span><span class="learn-language">C17</span></div>
+          <div class="learn-card-icon" aria-hidden="true">C</div>
+          <h3>Native process utility</h3>
+          <p>Build a small C17 command-line utility with explicit memory ownership, error handling, bounded input and native tests.</p>
+          <ul><li>GCC / Linux toolchain</li><li>Compiler warnings and test cases</li><li>Native runner profile</li></ul>
+          <a class="starter-launch" href="/" data-track="c17-native" data-stack="C (C17) native project" data-prompt="Create a complete C17 native command-line utility for Linux using only the C standard library. The tool should inspect a user-supplied text file and report line, word and byte counts. Use bounded buffers or safe streaming, explicit allocation ownership, checked file operations, clear diagnostics, and non-zero exit codes on invalid arguments or I/O failure. Provide a Makefile or CMakeLists.txt, a README with build/run/test instructions and tests for empty files, long lines, missing paths and invalid arguments. Do not read outside the supplied file path, invoke shell commands, access the network or use external dependencies.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">SYSTEMS · NATIVE</span><span class="learn-language">C++20</span></div>
+          <div class="learn-card-icon" aria-hidden="true">C++</div>
+          <h3>Systems diagnostics library</h3>
+          <p>Create a modular C++20 library with a CLI example, structured errors and repeatable CTest coverage.</p>
+          <ul><li>Modern C++ and RAII</li><li>CMake build structure</li><li>CTest or Make test targets</li></ul>
+          <a class="starter-launch" href="/" data-track="cpp-systems" data-stack="C++ (C++20) native project" data-prompt="Create a complete C++20 systems diagnostics library with a small CLI example. Implement a bounded text log parser that counts severity levels, malformed lines and time ranges without assuming a specific local time zone. Use RAII, const-correct interfaces, explicit error handling and separate headers/source files. Provide CMakeLists.txt, CTest tests for empty input, malformed records, large files and missing files, plus a README with exact build/run/test commands. Use only the C++ standard library, no network or external packages.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">SYSTEMS · RUNTIME</span><span class="learn-language">RUST</span></div>
+          <div class="learn-card-icon" aria-hidden="true">R</div>
+          <h3>Safe systems component</h3>
+          <p>Build a bounded Rust command-line component with explicit error types, predictable resource use and tests.</p>
+          <ul><li>Rust ownership and error handling</li><li>Offline Cargo build and tests</li><li>No host escape or unsafe fallback</li></ul>
+          <a class="starter-launch" href="/" data-track="rust-component" data-stack="Rust crypto project" data-prompt="Create a Rust 1.100 command-line systems component using the standard library only unless an approved vendored dependency is strictly needed. Implement a bounded manifest validator for relative file paths: reject absolute paths, parent traversal, NUL bytes, duplicate normalized paths and reserved platform device names; never open or modify files. Use typed errors, deterministic output and tests for valid paths, traversal attempts, collisions, Unicode edge cases and empty input. Include Cargo.toml, Cargo tests and a README. Keep the code safe and offline; do not invoke shell commands or access the network.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">SERVICES · TOOLING</span><span class="learn-language">GO 1.27</span></div>
+          <div class="learn-card-icon" aria-hidden="true">Go</div>
+          <h3>Concurrent worker service</h3>
+          <p>Design a small Go worker that processes a bounded local job queue with cancellation and clear lifecycle states.</p>
+          <ul><li>Goroutines and channels</li><li>Context cancellation</li><li>Standard-library tests</li></ul>
+          <a class="starter-launch" href="/" data-track="go-worker" data-stack="Go 1.27 CLI application" data-prompt="Create a complete Go 1.27 command-line worker-pool example using only the Go standard library. Accept a bounded list of local jobs, process them with a configurable worker count, propagate context cancellation, report queued/running/succeeded/failed states and shut down cleanly. Include input validation, deterministic tests for cancellation and worker limits, a go.mod file, and a README with exact go test and go run commands. No HTTP server, network access, external modules or background daemon installation.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">DESKTOP · WINDOWS</span><span class="learn-language">C# / .NET 10</span></div>
+          <div class="learn-card-icon" aria-hidden="true">.NET</div>
+          <h3>Desktop support utility</h3>
+          <p>Build a package-free .NET console utility with configuration validation, diagnostics and predictable exit codes.</p>
+          <ul><li>.NET 10 console profile</li><li>Typed options and results</li><li>Local tests without NuGet downloads</li></ul>
+          <a class="starter-launch" href="/" data-track="dotnet-utility" data-stack="C# / .NET 10 console application" data-prompt="Create a complete C# .NET 10 package-free console support utility. It validates a local JSON configuration file for required fields and safe relative paths, prints a redacted diagnostic summary, and returns documented exit codes for success, validation error and I/O error. Do not expose secrets if a field contains key-like material. Include a .csproj without external PackageReference entries, unit or self-test coverage using only the available framework, and a README with exact dotnet build/run commands. No network calls or service installation.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">AUTOMATION · ORCHESTRATION</span><span class="learn-language">PYTHON 3.12</span></div>
+          <div class="learn-card-icon" aria-hidden="true">Py</div>
+          <h3>Developer automation CLI</h3>
+          <p>Create a tested Python tool that validates a project manifest and emits a human-readable build plan.</p>
+          <ul><li>Python standard library</li><li>Deterministic JSON and reports</li><li>unittest coverage</li></ul>
+          <a class="starter-launch" href="/" data-track="python-tool" data-stack="Python CLI tool" data-prompt="Create a complete Python 3.12 developer automation CLI using only the standard library. Read a JSON project manifest, validate language/profile names against a hard-coded safe allow-list, verify normalized relative source paths without following symlinks, and print a deterministic build plan in text or JSON. The tool must never execute the plan or invoke a shell. Include argparse help, typed functions, clear error messages, unittest coverage for traversal, unknown profiles, malformed JSON and duplicate paths, plus a README.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">CRYPTOGRAPHY · WEB CRYPTO</span><span class="learn-language">TYPESCRIPT</span></div>
+          <div class="learn-card-icon" aria-hidden="true">TS</div>
+          <h3>Cryptographic verification tool</h3>
+          <p>Explore SHA-256 and signature verification using Node's built-in Web Crypto support and known test vectors.</p>
+          <ul><li>Strict TypeScript compilation</li><li>Node.js Web Crypto API</li><li>Offline test execution</li></ul>
+          <a class="starter-launch" href="/" data-track="typescript-crypto" data-stack="TypeScript cryptography project" data-prompt="Create a TypeScript 7 command-line learning tool using Node.js 26 built-in Web Crypto APIs only. Support SHA-256 hashing of UTF-8 input and verification of an Ed25519 signature against a supplied public key and signature in hexadecimal. Do not generate, persist or request private keys. Include strict TypeScript compilation, deterministic known-answer tests, safe hex parsing, clear invalid-input errors and README instructions. No npm packages, network access or transaction signing.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">BLOCKCHAIN · LOCAL EVM</span><span class="learn-language">SOLIDITY</span></div>
+          <div class="learn-card-icon" aria-hidden="true">Sol</div>
+          <h3>Smart-contract test project</h3>
+          <p>Build a Solidity contract and test its invariants in a local EVM without RPC access or deployment.</p>
+          <ul><li>Solidity 0.8.39</li><li>Foundry build and tests</li><li>No wallet or chain interaction</li></ul>
+          <a class="starter-launch" href="/" data-track="solidity-contract" data-stack="Solidity smart contract project" data-prompt="Create a Solidity 0.8.39 educational contract that implements a bounded counter with increment, decrement and read operations. Define invariants, use custom errors, and add Foundry 1.10.1 tests for state transitions, bounds, repeated calls and failure cases. Include foundry.toml, src/, test/ and a README with offline forge build and forge test commands. Local imports only. No RPC, deployment, broadcasting, FFI, wallet integration or financial functionality.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">OPERATING SYSTEMS</span><span class="learn-language">UBUNTU · BASH</span></div>
+          <div class="learn-card-icon" aria-hidden="true">$_</div>
+          <h3>Linux environment diagnostics</h3>
+          <p>Write a defensive Bash CLI that checks paths, tool availability and environment configuration without changing the host.</p>
+          <ul><li>Ubuntu/Linux shell basics</li><li>Safe quoting and exit codes</li><li>Explicit shell tests</li></ul>
+          <a class="starter-launch" href="/" data-track="ubuntu-diagnostics" data-stack="Ubuntu / Linux Bash CLI tool" data-prompt="Create a safe Ubuntu/Linux Bash diagnostics CLI that checks the presence and version of a short allow-list of developer tools (python3, cargo, gcc, cmake and go), verifies a user-supplied project directory exists, and prints a text report with exit codes. It must be read-only: do not install packages, change permissions, delete files, use sudo, contact the network or execute project scripts. Quote variables safely, handle missing tools and paths, add tests under tests/*.sh and a README with run/test instructions.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card">
+          <div class="learn-card-top"><span class="learn-level">WEB INTERFACE</span><span class="learn-language">HTML · CSS · JS</span></div>
+          <div class="learn-card-icon" aria-hidden="true">UI</div>
+          <h3>Engineering dashboard interface</h3>
+          <p>Build an accessible static interface for displaying project metadata, build status and verification evidence.</p>
+          <ul><li>Dependency-free frontend</li><li>Accessible controls and states</li><li>Sandboxed browser preview for classic scripts</li></ul>
+          <a class="starter-launch" href="/" data-track="web-dashboard" data-stack="Vanilla HTML, CSS and JavaScript" data-prompt="Create a responsive, accessible engineering dashboard frontend using semantic HTML, CSS and dependency-free classic JavaScript. Include a project overview, language/toolchain metadata, a build history with clearly labelled synthetic sample records, verification evidence placeholders clearly marked as examples, filters, empty/error/loading states and keyboard-accessible controls. Do not imply any sample status is a live build. Include a README and a simple JavaScript verification test. No modules, remote APIs, external packages or fake live data.">Open in Code Studio <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card learn-card-community">
+          <div class="learn-card-top"><span class="learn-level">EXTENSIBILITY · OPEN SOURCE</span><span class="learn-language">COMMUNITY</span></div>
+          <div class="learn-card-icon" aria-hidden="true">⌘</div>
+          <h3>Extend the engineering environment</h3>
+          <p>Propose a reviewed command, formula, template or declarative mechanic that fits UNFOLD's capability model.</p>
+          <ul><li>Reviewed declarative extensions</li><li>No arbitrary shell or image privileges</li><li>Clear contribution and review path</li></ul>
+          <a class="starter-launch" href="/static/extensions.html">Open Developer Extension Lab <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="learn-card learn-card-planned">
+          <div class="learn-card-top"><span class="learn-level">FUTURE TOOLCHAIN</span><span class="learn-language">GAME DEVELOPMENT</span></div>
+          <div class="learn-card-icon" aria-hidden="true">✳</div>
+          <h3>Game-engine development track</h3>
+          <p>Godot integration, game project templates and licence-cleared assets are a future engineering track, not a current runner capability.</p>
+          <ul><li>Engine version and import/export validation</li><li>Asset source and licence manifests</li><li>Portable project archives and checksums</li></ul>
+          <span class="learn-unavailable">Planned — no game-engine runner or asset pack is distributed yet.</span>
+        </article>
+      </div>
+    </section>
+
+    <section class="engineering-platforms">
+      <div><span class="eyebrow">CROSS-PLATFORM BY DESIGN</span><h2>One codebase direction. Three desktop families.</h2></div>
+      <div class="platform-grid">
+        <div><strong>Linux</strong><span>Ubuntu toolchains, native runner and Rust execution core</span></div>
+        <div><strong>Windows</strong><span>Tauri desktop target, Windows shared-core compilation and AppContainer work</span></div>
+        <div><strong>macOS</strong><span>Tauri desktop target, shared-core compilation and Seatbelt work</span></div>
+      </div>
+      <p class="platform-note">The desktop installers and full native-daemon integration are still release gates. CI compilation is not the same as certified sandbox execution on a real machine. See the <a href="https://github.com/Alitiora-Initiative/UNFOLD/blob/feature/polyglot-batch1/desktop/README.md">desktop release guide</a> and <a href="https://github.com/Alitiora-Initiative/UNFOLD/blob/feature/polyglot-batch1/native/README.md">native runtime guide</a>.</p>
+    </section>
+
+    <section class="learn-safety">
+      <div><span class="eyebrow">ENGINEERING TRUST</span><h2>Evidence before confidence.</h2></div>
+      <p>UNFOLD separates generated source, syntax validation, isolated builds, runtime tests and host-level security certification. Build &amp; Verify uses registered profiles; Docker remains the default execution backend while the shared Rust core is being validated. Do not put secrets into prompts or project files. The encrypted vault, public publishing, collaboration and hackathon systems remain separate future phases.</p>
+    </section>
+
+    <footer class="learn-footer">
+      <a href="/">Back to workspace</a>
+      <a href="https://github.com/Alitiora-Initiative/UNFOLD">Read the source and roadmap</a>
+      <a href="/static/extensions.html">Developer Extension Lab</a>
+      <a href="https://github.com/Alitiora-Initiative/UNFOLD/blob/feature/polyglot-batch1/docs/ROADMAP.md">Engineering roadmap</a>
+    </footer>
+  </main>
+  <script src="/static/learn.js" defer></script>
+</body>
+</html>

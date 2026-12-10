@@ -20,6 +20,10 @@ MAX_FILES = 24
 MAX_BYTES = 220_000
 MAX_OUTPUT = 16_000
 MAX_SECONDS_PER_CHECK = 25
+MAX_GO_SECONDS_PER_CHECK = 60
+MAX_RUST_SECONDS_PER_CHECK = 90
+MAX_SOLIDITY_SECONDS_PER_CHECK = 90
+MAX_DOTNET_SECONDS_PER_CHECK = 60
 MAX_PROGRAM_SECONDS = 8
 
 
@@ -77,6 +81,8 @@ def _run(args: list[str], cwd: Path, *, timeout: int = MAX_SECONDS_PER_CHECK) ->
             "GOCACHE": "/build-tmp/go-cache",
             "GOMODCACHE": "/build-tmp/go-mod",
             "CARGO_HOME": os.environ.get("CARGO_HOME", "/build-tmp/cargo-home"),
+            "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", "/usr/local/rustup"),
+            "RUSTUP_TOOLCHAIN": os.environ.get("RUSTUP_TOOLCHAIN", "1.100.1"),
             "CARGO_NET_OFFLINE": "true",
             "CARGO_INCREMENTAL": "0",
             "CARGO_TARGET_DIR": "/build-tmp/cargo-target",
@@ -309,13 +315,13 @@ def _verify_go(work: Path) -> int:
     if (work / "vendor").exists():
         raise ValueError("Vendored dependencies are not accepted by the offline Go profile.")
     emit("Running Go tests with module downloads disabled...")
-    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
     emit("Building Go packages with module downloads disabled...")
-    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
     main_file = work / "main.go"
     if main_file.is_file() and re.search(r"(?m)^\s*package\s+main\s*(?://.*)?$", main_file.read_text(encoding="utf-8")):
         binary = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-go-program"
-        _run(["go", "build", "-mod=readonly", "-o", str(binary), "."], work)
+        _run(["go", "build", "-mod=readonly", "-o", str(binary), "."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
         _run([str(binary)], work, timeout=MAX_PROGRAM_SECONDS)
     emit("PASS: Go build and test checks completed offline. No packages were downloaded.")
     return 0
@@ -364,12 +370,12 @@ def _verify_dotnet(work: Path) -> int:
     _run([
         "dotnet", "restore", str(target), "--source", str(feed),
         "--ignore-failed-sources", "-p:NuGetAudit=false",
-    ], work, timeout=MAX_SECONDS_PER_CHECK)
+    ], work, timeout=MAX_DOTNET_SECONDS_PER_CHECK)
     emit("Building the .NET project with the .NET 10 SDK...")
     _run([
         "dotnet", "build", str(target), "--no-restore",
         "--configuration", "Release", "-p:NuGetAudit=false",
-    ], work, timeout=MAX_SECONDS_PER_CHECK)
+    ], work, timeout=MAX_DOTNET_SECONDS_PER_CHECK)
 
     executable_projects = []
     for project in projects:
@@ -413,10 +419,10 @@ def _verify_typescript(work: Path) -> int:
 
     output = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-typescript-output"
     output.mkdir(parents=True, exist_ok=True)
-    emit("Type-checking TypeScript with strict mode and the ES2022/Web Crypto libraries...")
+    emit("Type-checking TypeScript with runner-owned strict settings, Node 18 module semantics and the ES2022/Web Crypto libraries...")
     _run([
-        "tsc", "--strict", "--noEmitOnError", "--target", "ES2022",
-        "--module", "commonjs", "--moduleResolution", "node",
+        "tsc", "--ignoreConfig", "--strict", "--noEmitOnError", "--target", "ES2022",
+        "--module", "Node18",
         "--lib", "ES2022,DOM", "--skipLibCheck",
         "--rootDir", str(work), "--outDir", str(output),
         *[str(path) for path in sources],
@@ -510,11 +516,11 @@ def _verify_rust(work: Path) -> int:
     emit("Checking Rust formatting...")
     _run(["cargo", "fmt", "--all", "--", "--check"], work)
     emit("Running Rust tests with the pinned crypto crate vendor set...")
-    _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_RUST_SECONDS_PER_CHECK)
     emit("Building the Rust release target...")
-    _run(["cargo", "build", "--locked", "--offline", "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "build", "--locked", "--offline", "--release"], work, timeout=MAX_RUST_SECONDS_PER_CHECK)
     emit("Running Rust Clippy...")
-    _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_RUST_SECONDS_PER_CHECK)
     emit("PASS: Rust formatting, offline tests, release build and Clippy completed.")
     return 0
 
@@ -589,14 +595,14 @@ def _verify_solidity(work: Path) -> int:
     _run([
         "forge", "build", "--offline", "--use", compiler,
         "--root", str(root), "--out", str(out), "--cache-path", str(cache),
-    ], work, timeout=MAX_SECONDS_PER_CHECK)
+    ], work, timeout=MAX_SOLIDITY_SECONDS_PER_CHECK)
     test_sources = list((root / str(profile.get("test", "test"))).rglob("*.t.sol")) if (root / str(profile.get("test", "test"))).is_dir() else []
     if test_sources:
         emit("Running Foundry Solidity tests in the local EVM (no RPC or broadcasts)...")
         _run([
             "forge", "test", "--offline", "--use", compiler,
             "--root", str(root), "--out", str(out), "--cache-path", str(cache),
-        ], work, timeout=MAX_SECONDS_PER_CHECK)
+        ], work, timeout=MAX_SOLIDITY_SECONDS_PER_CHECK)
     emit(f"PASS: {len(contracts)} Solidity source file(s) compiled; {len(test_sources)} local test file(s) checked.")
     return 0
 

@@ -1,10 +1,10 @@
 """FastAPI application and HTTP API for UNFOLD."""
 import asyncio
 import base64
-import io
+import hashlib
+import json
 import os
 import re
-import zipfile
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import agent_gateway, agent_proposals, auth, build_jobs, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, rate_limit, storage, usage
+from app import agent_gateway, agent_proposals, auth, build_bundle, build_jobs, build_manifest, capabilities, database, db_migrations, desktop_security, embedding_engine, engine, extensions as extension_catalog, llm_client, project_engine, project_import, rate_limit, storage, usage
 from app.bootstrap.fault_traps import install_global_fault_handlers
 from app.bootstrap.graceful_shutdown import GracefulShutdownManager, ShutdownStage
 from app.bootstrap.preflight import run_startup_preflight
@@ -23,6 +23,7 @@ from app.core.result import Failure
 from app.observability.telemetry_logger import configure_logging, flush_handlers
 from app.extract import MAX_UPLOAD_BYTES, extract_source
 from app.project_schema import CodeProjectDocument, CodeProjectRefineRequest, CodeProjectRequest
+from app.project_export import build_project_archive
 from app.extensions import ExtensionCommandRequest, ExtensionCreateRequest, ExtensionFormulaRequest, ExtensionReviewRequest
 from app.schema import AppDocument, RefineRequest
 
@@ -78,8 +79,35 @@ AGENT_MCP_ASGI = _AGENT_MCP[1] if _AGENT_MCP else None
 async def desktop_local_api_guard(request: Request, call_next):
     """Require the native host's launch-scoped secret for local desktop API calls."""
     if desktop_security.desktop_mode_enabled() and request.url.path.startswith("/api/"):
-        # The native host uses this unauthenticated, read-only probe before it
-        # opens the webview. Every product API endpoint remains authenticated.
+        if request.url.path == "/api/desktop/handshake":
+            # The host proves that it reached its own backend without sending
+            # the launch secret to a process that may have hijacked the port.
+            try:
+                expected_port, _expected_token = desktop_security.validate_desktop_configuration()
+            except RuntimeError:
+                from fastapi.responses import JSONResponse
+                return JSONResponse(
+                    {"detail": "The local desktop security boundary is not configured."},
+                    status_code=503,
+                    headers={"Cache-Control": "no-store"},
+                )
+            expected_host = f"127.0.0.1:{expected_port}"
+            expected_origin = f"http://{expected_host}"
+            origin = request.headers.get("origin")
+            if request.headers.get("host", "").lower() != expected_host or (
+                origin is not None and origin.rstrip("/") != expected_origin
+            ):
+                from fastapi.responses import JSONResponse
+                return JSONResponse(
+                    {"detail": "The desktop handshake must use the configured loopback origin."},
+                    status_code=403,
+                    headers={"Cache-Control": "no-store"},
+                )
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        # /api/ready remains a generic read-only health endpoint. The native
+        # host uses the HMAC handshake above to establish backend identity.
         if request.url.path != "/api/ready":
             try:
                 expected_port, expected_token = desktop_security.validate_desktop_configuration()
@@ -154,6 +182,17 @@ def readiness() -> dict:
     except Exception as exc:
         raise HTTPException(status_code=503, detail="The configured database is not ready.") from exc
     return {"status": "ready", "database_backend": database.backend_name()}
+
+@app.get("/api/desktop/handshake", include_in_schema=False)
+def desktop_handshake(request: Request) -> dict:
+    challenge = request.headers.get("x-unfold-desktop-challenge", "")
+    try:
+        proof = desktop_security.desktop_readiness_proof(challenge)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Desktop handshake is unavailable.") from exc
+    return {"proof": proof}
 
 
 @app.get("/api/config")
@@ -386,6 +425,91 @@ async def generate_code_project(
     return await asyncio.to_thread(storage.store_code_project, document, owner_id)
 
 
+@app.post("/api/projects/import")
+async def import_code_project_archive(
+    request: Request,
+    file: UploadFile = File(...),
+    owner_id: str = Depends(auth.current_owner_id),
+) -> dict:
+    await enforce_request_limit(owner_id, "project_import", request)
+    source_name = Path((file.filename or "").replace("\\", "/")).name
+    if Path(source_name).suffix.lower() != ".zip":
+        await file.close()
+        raise HTTPException(status_code=400, detail="Import a UNFOLD source-project .zip archive.")
+    try:
+        content = await file.read(project_import.MAX_ARCHIVE_BYTES + 1)
+    finally:
+        await file.close()
+    if len(content) > project_import.MAX_ARCHIVE_BYTES:
+        raise HTTPException(status_code=413, detail="Project archive exceeds the 1 MB import limit.")
+    try:
+        document = project_import.parse_project_archive(content)
+    except project_import.ProjectImportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return await asyncio.to_thread(storage.store_code_project, document, owner_id)
+
+
+@app.get("/api/projects/{project_id}/environment-lock")
+async def download_project_environment_lock(
+    project_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> StreamingResponse:
+    record = await asyncio.to_thread(storage.get_code_project, project_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Code project not found.")
+    try:
+        document = CodeProjectDocument(
+            name=record["name"],
+            summary=record["summary"],
+            stack=record["stack"],
+            files=record["files"],
+        )
+        source = json.dumps(
+            {
+                "name": document.name,
+                "summary": document.summary,
+                "stack": document.stack,
+                "files": [file.model_dump(mode="json") for file in document.files],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        manifest, _ = build_manifest.create_build_manifest(
+            project_id=project_id,
+            project_version=int(record["version_number"]),
+            source_json=source,
+        )
+    except (KeyError, TypeError, ValueError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="The saved project or its environment descriptor is invalid.",
+        ) from exc
+
+    environment = manifest.get("environment")
+    if not isinstance(environment, dict) or not isinstance(environment.get("lock"), dict):
+        raise HTTPException(
+            status_code=409,
+            detail="Add a valid unfold.project.toml descriptor before requesting an environment lock.",
+        )
+    lock = environment["lock"].get("document")
+    if not isinstance(lock, dict):
+        raise HTTPException(status_code=500, detail="The trusted environment lock could not be generated.")
+    payload = (
+        json.dumps(lock, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    ).encode("utf-8")
+    semantic_digest = environment["lock"]["sha256"]
+    archive_digest = hashlib.sha256(payload).hexdigest()
+    return StreamingResponse(
+        iter([payload]),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="unfold.environment.lock.json"',
+            "X-UNFOLD-Environment-Lock-SHA256": semantic_digest,
+            "X-UNFOLD-Environment-Lock-File-SHA256": archive_digest,
+        },
+    )
+
+
 @app.post("/api/projects/{project_id}/build")
 async def queue_build_job(
     project_id: str,
@@ -452,6 +576,42 @@ async def get_build_job(
     if record is None:
         raise HTTPException(status_code=404, detail="Build job not found.")
     return record
+
+
+@app.get("/api/build-jobs/{job_id}/download")
+async def download_build_result_bundle(
+    job_id: str,
+    owner_id: str = Depends(auth.current_owner_id),
+) -> StreamingResponse:
+    if not database.is_postgres_configured():
+        raise HTTPException(status_code=503, detail="Build result downloads require PostgreSQL.")
+    record = await asyncio.to_thread(build_jobs.get_job_bundle_record, job_id, owner_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Build job not found.")
+    if record["status"] in {"queued", "running"}:
+        raise HTTPException(
+            status_code=409,
+            detail="The build result bundle is available only after the job finishes.",
+        )
+    try:
+        archive = await asyncio.to_thread(build_bundle.build_build_result_bundle, record)
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="The saved build record failed export validation; no result bundle was created.",
+        ) from exc
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(record["project_name"])).strip("-").lower() or "unfold-build"
+    safe_job_id = re.sub(r"[^a-zA-Z0-9_-]+", "", str(record["id"]))[:36] or "result"
+    archive_sha256 = hashlib.sha256(archive).hexdigest()
+    return StreamingResponse(
+        iter([archive]),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}-{safe_job_id}-build.zip"',
+            "X-UNFOLD-Bundle-Format": "unfold.build-result.v1",
+            "X-UNFOLD-Bundle-SHA256": archive_sha256,
+        },
+    )
 
 
 @app.post("/api/build-jobs/{job_id}/cancel")
@@ -636,13 +796,19 @@ def download_code_project(
     record = storage.get_code_project(project_id, owner_id=owner_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Code project not found.")
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for file in record["files"]:
-            archive.writestr(file["path"], file["content"])
-    buffer.seek(0)
+    try:
+        archive = build_project_archive(record)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="The saved project no longer passes source validation, so no export was created.",
+        ) from exc
     safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", record["name"]).strip("-").lower() or "unfold-project"
-    return StreamingResponse(buffer, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{safe_name}.zip"'})
+    return StreamingResponse(
+        iter([archive]),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.zip"'},
+    )
 
 
 @app.post("/api/projects/{project_id}/refine")

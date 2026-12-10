@@ -1,4 +1,8 @@
 from fastapi.testclient import TestClient
+from io import BytesIO
+import hashlib
+import json
+import zipfile
 
 from app import project_engine, storage
 from app.main import app
@@ -129,6 +133,17 @@ def test_project_refinement_api_saves_new_version_and_keeps_download(tmp_path, m
     download = client.get(f"/api/projects/{initial['id']}/download")
     assert download.status_code == 200
     assert download.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(BytesIO(download.content)) as archive:
+        files = set(archive.namelist())
+        manifest = json.loads(archive.read("UNFOLD_EXPORT_MANIFEST.json"))
+        assert manifest["format"] == "unfold.source-project"
+        assert manifest["format_version"] == 1
+        assert manifest["project"]["version_number"] == 3
+        source_entry = next(item for item in manifest["files"] if item["path"] == "app.py")
+        assert source_entry["sha256"] == hashlib.sha256(archive.read("app.py")).hexdigest()
+        checksum_lines = archive.read("UNFOLD_EXPORT_SHA256SUMS.txt").decode().splitlines()
+        assert any(line.endswith("  UNFOLD_EXPORT_MANIFEST.json") for line in checksum_lines)
+        assert "README.md" in files and "app.py" in files
 
 
 def test_refine_api_does_not_expose_another_owners_project(tmp_path, monkeypatch):

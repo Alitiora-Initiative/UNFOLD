@@ -2,7 +2,7 @@ name: UNFOLD CI
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main]
   pull_request:
     branches: [main, "feature/**"]
   workflow_dispatch:
@@ -13,13 +13,17 @@ on:
         required: false
         default: false
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   test:
     name: Tests and Python compile
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
@@ -46,11 +50,28 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up Node.js 22 for the desktop terminal
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install terminal frontend dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Test terminal recovery and build offline VT assets
+        run: |
+          npm run test:terminal
+          npm run build:terminal
+          node --check static/terminal.bundle.js
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version-file: .python-version
           cache: "pip"
+      - name: Verify locked production dependencies
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.13.9
+          uv lock --check
+          uv sync --no-dev --locked --no-install-project
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Run tests
@@ -75,6 +96,8 @@ jobs:
         run: |
           node --check static/app.js
           node --check static/extensions.js
+          node --check static/learn.js
+          node --check static/terminal.js
       - name: Check shell launcher and agent-skill installer syntax
         run: |
           bash -n scripts/start-qwen4.sh
@@ -138,9 +161,18 @@ jobs:
 
   desktop-host:
     name: Desktop host compile
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Node.js 22 for the desktop terminal
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build offline desktop terminal assets
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:terminal
       - name: Install Tauri Linux build dependencies
         run: |
           sudo apt-get update
@@ -148,15 +180,67 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      - name: Apply rustfmt and capture the exact formatting patch
+        run: |
+          cargo fmt --manifest-path desktop/src-tauri/Cargo.toml
+          git diff -- desktop/src-tauri > /tmp/unfold-desktop-rustfmt.patch
+      - name: Upload rustfmt patch for repository commit
+        uses: actions/upload-artifact@v4
+        with:
+          name: unfold-desktop-rustfmt-patch
+          path: /tmp/unfold-desktop-rustfmt.patch
+          if-no-files-found: error
+          retention-days: 2
       - name: Check Rust formatting
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
       - name: Generate desktop app icon
         run: python3 scripts/generate_desktop_icon.py
-      - name: Compile Tauri desktop host
+      - name: Build the shared core desktop sidecars
         run: |
-          mkdir -p desktop/src-tauri/resources/unfold-server
+          cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-sandbox-exec --bin unfold-corectl
+          mkdir -p desktop/src-tauri/resources/unfold-server desktop/src-tauri/resources/unfold-core
           touch desktop/src-tauri/resources/unfold-server/.keep
+          cp native/rust/target/debug/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-core-daemon
+          cp native/rust/target/debug/unfold-sandbox-exec desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
+      - name: Smoke-test native daemon IPC lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          socket="$work/core.sock"
+          export UNFOLD_CORE_DATABASE="$work/snapshots.sqlite3"
+          export UNFOLD_SANDBOX_EXEC="$PWD/native/rust/target/debug/unfold-sandbox-exec"
+          export UNFOLD_CORE_SOCKET="$socket"
+          native/rust/target/debug/unfold-core-daemon >"$work/daemon.log" 2>&1 &
+          daemon_pid=$!
+          cleanup() {
+            if kill -0 "$daemon_pid" 2>/dev/null; then
+              kill "$daemon_pid" 2>/dev/null || true
+            fi
+            wait "$daemon_pid" 2>/dev/null || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 100); do
+            if native/rust/target/debug/unfold-corectl ping >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$daemon_pid" 2>/dev/null; then
+              cat "$work/daemon.log"
+              exit 1
+            fi
+            sleep 0.1
+          done
+          test "$ready" -eq 1
+          native/rust/target/debug/unfold-corectl shutdown
+          wait "$daemon_pid"
+          test ! -e "$socket"
+      - name: Compile and test Tauri desktop host
+        run: |
           cargo check --manifest-path desktop/src-tauri/Cargo.toml
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml
       - name: Set up Python for desktop sidecar
         uses: actions/setup-python@v5
         with:

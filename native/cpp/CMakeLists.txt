@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(unfold_gguf_loader LANGUAGES CXX)
+add_executable(gguf-mmap-loader gguf_mmap_loader.cpp)
+target_compile_features(gguf-mmap-loader PRIVATE cxx_std_20)
+target_compile_options(gguf-mmap-loader PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)

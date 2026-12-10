@@ -76,7 +76,7 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "TRUNCATE agent_proposals, event_outbox, domain_events, extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6, 7]
+    assert db_migrations.apply_migrations() == list(range(1, 10))
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",
@@ -124,10 +124,15 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         project=source_record,
     )
     assert queued["status"] == "queued"
+    assert queued["build_manifest"]["format"] == "unfold.build-manifest"
+    assert queued["runner_profile"] == "default"
+    assert len(queued["build_manifest_sha256"]) == 64
     assert build_jobs.get_job(queued["id"], "bob") is None
     claimed = build_jobs.claim_next_job("postgres-ci-worker")
     assert claimed["id"] == queued["id"]
     assert claimed["status"] == "running"
+    assert claimed["build_manifest_json"]
+    assert claimed["build_manifest_sha256"] == queued["build_manifest_sha256"]
     assert build_jobs.heartbeat_job(queued["id"], "postgres-ci-worker") is True
     assert build_jobs.finish_job(
         queued["id"],
@@ -136,11 +141,18 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         exit_code=0,
         duration_ms=12,
         logs="PASS: source checks",
+        evidence={
+            "schema_version": 1,
+            "build_manifest_status": "verified",
+            "runner_image_id": "sha256:" + ("a" * 64),
+        },
     ) is True
     completed = build_jobs.get_job(queued["id"], "alice")
     assert completed["status"] == "succeeded"
     assert completed["logs"] == "PASS: source checks"
     assert completed["exit_code"] == 0
+    assert completed["build_evidence"]["build_manifest_status"] == "verified"
+    assert completed["build_manifest_sha256"] == queued["build_manifest_sha256"]
     assert build_jobs.get_job(queued["id"], "bob") is None
     assert storage.delete_code_project(saved_project["id"], owner_id="alice") is True
     assert build_jobs.get_job(queued["id"], "alice") is None

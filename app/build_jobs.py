@@ -10,9 +10,11 @@ import os
 from uuid import uuid4
 
 from app import database, storage
+from app.build_manifest import canonical_json, create_build_manifest
 from app.project_schema import CodeProjectDocument
 
 MAX_LOG_CHARS = 24_000
+MAX_EVIDENCE_BYTES = 16 * 1024
 MAX_ACTIVE_PER_OWNER = 5
 MAX_ATTEMPTS = 2
 
@@ -23,6 +25,21 @@ class BuildQueueLimitExceeded(ValueError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _serialize_build_evidence(evidence: dict | None) -> str:
+    if evidence is not None and not isinstance(evidence, dict):
+        raise ValueError("Build evidence must be a JSON object.")
+    try:
+        serialized = json.dumps(
+            evidence or {}, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Build evidence must contain finite, JSON-serializable values.") from exc
+    if len(serialized.encode("utf-8")) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Build evidence exceeds the 16 KiB record limit.")
+    return serialized
 
 
 def _connect():
@@ -50,10 +67,31 @@ def _connect():
             duration_ms INTEGER,
             logs TEXT NOT NULL DEFAULT '',
             error_code TEXT,
-            cancel_requested INTEGER NOT NULL DEFAULT 0
+            cancel_requested INTEGER NOT NULL DEFAULT 0,
+            evidence_json TEXT NOT NULL DEFAULT '{}',
+            build_manifest_json TEXT NOT NULL DEFAULT '{}',
+            build_manifest_sha256 TEXT,
+            runner_profile TEXT,
+            runner_image_reference TEXT
         )
         """
     )
+    # Existing local SQLite installations are upgraded without deleting
+    # queued jobs or their immutable source snapshots.
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(build_jobs)")}
+    if "evidence_json" not in columns:
+        connection.execute(
+            "ALTER TABLE build_jobs ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '{}'"
+        )
+    manifest_columns = {
+        "build_manifest_json": "TEXT NOT NULL DEFAULT '{}'",
+        "build_manifest_sha256": "TEXT",
+        "runner_profile": "TEXT",
+        "runner_image_reference": "TEXT",
+    }
+    for name, definition in manifest_columns.items():
+        if name not in columns:
+            connection.execute(f"ALTER TABLE build_jobs ADD COLUMN {name} {definition}")
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_build_jobs_owner_queued ON build_jobs(owner_id, queued_at DESC)"
     )
@@ -64,9 +102,47 @@ def _connect():
     return connection
 
 
+def _decode_optional_json_object(row, column: str, label: str) -> dict:
+    """Decode a stored JSON object, allowing only genuinely absent legacy columns.
+
+    Malformed or non-object JSON is data corruption, not an empty evidence
+    record. Fail closed so result bundles and API responses cannot silently
+    present a damaged manifest/evidence record as if nothing was recorded.
+    """
+    try:
+        value = row[column]
+    except (KeyError, IndexError):
+        return {}
+    if value is None or value == "":
+        return {}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Stored build {label} is not valid JSON.") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"Stored build {label} must be a JSON object.")
+    return value
+
+
 def _row_to_public(row) -> dict:
+    source_json = str(row["source_json"])
+    evidence = _decode_optional_json_object(row, "evidence_json", "execution evidence")
+    manifest = _decode_optional_json_object(row, "build_manifest_json", "manifest")
+    try:
+        manifest_sha256 = row["build_manifest_sha256"]
+        runner_profile = row["runner_profile"]
+        runner_image_reference = row["runner_image_reference"]
+    except (KeyError, IndexError):
+        manifest_sha256 = runner_profile = runner_image_reference = None
     return {
         "id": row["id"],
+        "source_sha256": hashlib.sha256(source_json.encode("utf-8")).hexdigest(),
+        "build_manifest": manifest,
+        "build_manifest_sha256": manifest_sha256,
+        "runner_profile": runner_profile,
+        "runner_image_reference": runner_image_reference,
+        "build_evidence": evidence,
         "project_id": row["project_id"],
         "project_version": int(row["project_version"]),
         "project_name": row["project_name"],
@@ -103,6 +179,14 @@ def create_job(
         ensure_ascii=False,
         separators=(",", ":"),
     )
+    manifest, manifest_sha256 = create_build_manifest(
+        project_id=project_id,
+        project_version=int(project["version_number"]),
+        source_json=source,
+    )
+    manifest_json = canonical_json(manifest)
+    runner_profile = manifest["runner"]["profile"]
+    runner_image_reference = manifest["runner"]["image_reference"]
     now = _now()
     job_id = str(uuid4())
     with _connect() as connection:
@@ -124,12 +208,14 @@ def create_job(
             """
             INSERT INTO build_jobs
             (id, owner_id, project_id, project_version, project_name, stack,
-             source_json, status, queued_at, logs)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '')
+             source_json, status, queued_at, logs, build_manifest_json,
+             build_manifest_sha256, runner_profile, runner_image_reference)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', ?, ?, ?, ?)
             """,
             (
                 job_id, owner_id, project_id, int(project["version_number"]),
-                document.name, document.stack, source, now,
+                document.name, document.stack, source, now, manifest_json,
+                manifest_sha256, runner_profile, runner_image_reference,
             ),
         )
         row = connection.execute(
@@ -146,6 +232,30 @@ def get_job(job_id: str, owner_id: str) -> dict | None:
             (job_id, owner_id),
         ).fetchone()
     return _row_to_public(row) if row else None
+
+
+def get_job_bundle_record(job_id: str, owner_id: str) -> dict | None:
+    """Return an owner-scoped internal export record including the source snapshot.
+
+    The API must pass this only to the deterministic bundle builder. The raw
+    source_json field is intentionally not included in ordinary job responses.
+    """
+    with _connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM build_jobs WHERE id = ? AND owner_id = ?",
+            (job_id, owner_id),
+        ).fetchone()
+    if row is None:
+        return None
+    record = _row_to_public(row)
+    # Raw queue-time manifest and source are included only in this private
+    # owner-scoped export record, never in normal API job responses.
+    record["source_json"] = str(row["source_json"])
+    try:
+        record["build_manifest_json"] = str(row["build_manifest_json"])
+    except (KeyError, IndexError):
+        record["build_manifest_json"] = "{}"
+    return record
 
 
 def list_project_jobs(project_id: str, owner_id: str, limit: int = 10) -> list[dict]:
@@ -280,9 +390,11 @@ def finish_job(
     duration_ms: int,
     logs: str,
     error_code: str | None = None,
+    evidence: dict | None = None,
 ) -> bool:
     if status not in {"succeeded", "failed", "timed_out", "cancelled"}:
         raise ValueError("Invalid terminal build status.")
+    evidence_json = _serialize_build_evidence(evidence)
     now = _now()
     safe_logs = (logs or "")[-MAX_LOG_CHARS:]
     with database.connect_postgres() as connection:
@@ -291,10 +403,11 @@ def finish_job(
             UPDATE build_jobs
             SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE ? END,
                 exit_code = ?, duration_ms = ?, logs = ?, error_code = ?,
-                finished_at = ?, heartbeat_at = ?
+                evidence_json = ?, finished_at = ?, heartbeat_at = ?
             WHERE id = ? AND worker_id = ? AND status = 'running'
             """,
             (status, exit_code, max(0, min(int(duration_ms), 3_600_000)),
-             safe_logs, (error_code or "")[:80] or None, now, now, job_id, worker_id),
+             safe_logs, (error_code or "")[:80] or None, evidence_json,
+             now, now, job_id, worker_id),
         )
     return cursor.rowcount == 1

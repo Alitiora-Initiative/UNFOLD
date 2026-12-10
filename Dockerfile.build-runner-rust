@@ -7,10 +7,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CARGO_NET_OFFLINE=false \
     CARGO_INCREMENTAL=0 \
     CARGO_TARGET_DIR=/build-tmp/cargo-target \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    RUSTUP_TOOLCHAIN=1.100.1 \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/sandbox-tmp \
     TMPDIR=/build-tmp
 
-RUN apt-get update \
+RUN mkdir -p /build-tmp /sandbox-tmp \
+    && chmod 1777 /build-tmp /sandbox-tmp \
+    && apt-get update \
     && apt-get install -y --no-install-recommends python3 ca-certificates \
     && rustup component add rustfmt clippy \
     && rm -rf /var/lib/apt/lists/*
@@ -23,6 +29,8 @@ RUN cargo generate-lockfile \
     && cp /tmp/unfold-cargo-config.toml /opt/unfold-cargo-home/config.toml \
     && mkdir -p /opt/unfold-cargo-home/registry \
     && cp -a /usr/local/cargo/registry/index /opt/unfold-cargo-home/registry/ \
+    && mkdir -p /build-tmp /etc/cargo \
+    && cp /tmp/unfold-cargo-config.toml /etc/cargo/config.toml \
     && CARGO_HOME=/opt/unfold-cargo-home CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=/tmp/rust-template-target cargo test --locked --offline
 
 ENV CARGO_NET_OFFLINE=true

@@ -285,3 +285,8 @@ textarea::placeholder { color: #656579; }
 .project-stack-support { margin: -3px 0 8px; color: var(--muted, #8f8ca4); font-size: 10px; line-height: 1.55; }
 .project-stack-support[data-support="ready"] { color: #a8d5c0; }
 .project-stack-support[data-support="limited"] { color: #e5c58b; }
+
+
+/* Guided starter entry point */
+.learn-quick-link { display: inline-flex; margin-top: 18px; color: #b9a9f2; font-size: 11px; font-weight: 700; }
+.learn-quick-link:hover { color: #e4ddff; }

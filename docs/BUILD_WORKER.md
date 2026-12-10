@@ -2,23 +2,27 @@
 
 ## What is implemented
 
-Build & Verify uses a durable PostgreSQL queue. The API creates a job from the exact source snapshot and version visible to that owner. It stores bounded output and status, and the worker claims jobs transactionally with `FOR UPDATE SKIP LOCKED`. A stale worker lease may be reclaimed once; a final stale attempt is failed. Users can inspect their own job and request cancellation.
+Build & Verify uses a durable PostgreSQL queue. The API creates a job from the exact validated source snapshot and project version visible to that owner. At queue time it also stores a canonical, versioned build manifest and its SHA-256 digest. The manifest records the project/version, exact source-snapshot digest, per-file hashes and sizes, selected trusted runner profile, configured runner image reference and declared offline limitations. When a project includes `unfold.project.toml`, the manifest also embeds the validated descriptor digest and a derived `unfold.environment.lock` document; a committed `unfold.environment.lock.json` must match the same trusted declaration and registry exactly. The job also stores bounded logs, terminal status and a bounded JSON execution-evidence record. The worker claims jobs transactionally with `FOR UPDATE SKIP LOCKED`. A stale worker lease may be reclaimed once; a final stale attempt is failed. Users can inspect only their own jobs and request cancellation. A user cancellation, worker lease loss or worker database outage is reported as `cancelled`; a worker deadline is reported as `timed_out` even though the worker sends a native cancellation request to terminate the running process. The daemon result carries separate `cancelled` and `timed_out` flags, so a cancelled child is not misreported as an ordinary non-zero exit.
 
-The FastAPI server never executes project source. The worker invokes a fixed Docker command on a separate host, and the disposable project container is deliberately much less privileged than the worker host.
+Every job response exposes a SHA-256 digest of the exact stored `source_json` snapshot. On completion, the worker records the selected profile, execution backend, project version, worker attempt, start time and relevant execution limits. For Docker, it first resolves the configured local image tag to a `sha256:` image ID and runs that ID with `--pull=never`. If the configured image is missing, the job fails closed; it never downloads an image during a customer build.
+
+Before executing a new-format job, the worker parses the stored manifest, reconstructs it from the immutable source JSON and project/version fields, recomputes the canonical SHA-256, and checks the persisted runner profile and image reference. It also requires the worker's configured runner reference to match the queue-time value. Any partial manifest, digest mismatch, source change or configuration mismatch fails closed before user code runs. Rows created before manifests were introduced have an empty manifest; they may continue through the legacy source-driven registry path, and their evidence is labelled `legacy_unmanifested` rather than being retroactively presented as locked.
+
+The environment lock binds the declared project target and offline dependency policy to a trusted runner profile/reference. The worker resolves and records the local image ID at execution time. It is not a complete OS/package lockfile and does not prove that two hosts have identical installed toolchains. The execution-evidence record is an integrity/provenance aid, not a digital signature, trusted timestamp, SBOM or security certification. The native core-daemon backend currently does not return its provisioned rootfs image digest, and its evidence explicitly records that identity as unavailable. The FastAPI server never executes project source. The worker invokes a fixed command on a separate host, and the disposable project container is deliberately much less privileged than the worker host.
 
 ## Current verification profile
 
-The runner is intentionally offline. It uses separately pinned toolchain images and does not install packages inside project jobs. It currently supports:
+The runner is intentionally offline. It uses seven operator-built toolchain images and does not install packages inside project jobs. It currently supports:
 
-- Python syntax using the AST parser
-- JSON and TOML validity
-- JavaScript syntax with Node
-- Basic HTML parsing and CSS brace balance
-- Standard-library Python `unittest` tests in `tests/`
-- Dependency-free Node.js `node --test` suites in `tests/*.test.js` or `tests/*.spec.js`
-- Explicit Bash test scripts under `tests/**/*.sh`, run in the disposable Linux container with a bounded timeout
+- Python AST syntax, standard-library `unittest`, JSON/TOML, basic HTML/CSS and dependency-free JavaScript/Node tests
+- C17/C++20 with GCC/G++, CMake, Ninja and Make
+- Go 1.27 standard-library projects with module downloads disabled
+- Package-free .NET 10 console projects
+- Rust 1.100 with a fixed offline vendor set for SHA-2, SHA-3/Keccak, Ed25519 verification and zeroize
+- TypeScript 7.0.2 / Node.js 26 with strict compilation and built-in Web Crypto tests
+- Solidity 0.8.39 / Foundry 1.10.1 with local-EVM tests
 
-A non-empty Python requirements file, Python package dependencies in pyproject.toml and external dependencies in package.json are rejected. TypeScript, Rust and Solidity have separate prebuilt offline profiles. React/JSX, arbitrary npm packages, arbitrary Cargo crates, external Solidity libraries and remote imports remain disabled. Unsupported dependencies fail explicitly; they are never silently skipped.
+A non-empty Python requirements file, external dependencies in package.json, third-party Go modules, unapproved Cargo crates, NuGet packages and external Solidity libraries are rejected. React/JSX, arbitrary packages, remote imports, server hosting, RPC endpoints and transaction operations remain disabled. Unsupported dependencies fail explicitly; they are never silently skipped.
 
 ## Required infrastructure
 
@@ -42,7 +46,7 @@ docker build -f Dockerfile.build-runner-typescript -t unfold-build-runner-typesc
 docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
 ```
 
-The CI pipeline runs a harmless fixture through the same image with the same core isolation flags.
+The CI pipeline runs harmless fixtures against the reviewed runner images and checks the language-specific test paths. Customer jobs do not pull from a registry. The worker requires all configured runner images to exist on the worker host before accepting jobs.
 
 ## Start the worker process
 
@@ -88,20 +92,41 @@ The worker uses a fixed argument array; it does not interpolate user strings int
 
 The source is re-validated against the same Pydantic project schema before it is staged. The host's temporary snapshot folder is unique per run and deleted afterwards. Old containers sharing a job name are removed before a retry so a crashed worker does not leave an orphaned container behind.
 
+## Build evidence and image identity
+
+The PostgreSQL migrations `008_build_evidence.sql` and `009_build_manifest.sql` add the bounded execution-evidence field and the queue-time manifest fields. Existing SQLite installations receive the same columns additively when the queue is opened; existing queued jobs and immutable source snapshots are preserved. Legacy jobs have an empty manifest and are not retroactively described as if a manifest had been recorded.
+
+The public job record exposes:
+
+- `source_sha256`: SHA-256 of the exact immutable `source_json` text stored when the job was queued.
+- `build_manifest`: versioned `unfold.build-manifest` object containing project ID/version, source snapshot SHA-256, per-file SHA-256/size records, runner profile, configured image reference and offline limitations.
+- `build_manifest_sha256`: SHA-256 of canonical JSON serialization of `build_manifest` (format version 1).
+- `runner_profile` and `runner_image_reference`: the values selected from the trusted capability registry at queue time.
+- `build_evidence.schema_version`: execution-evidence JSON schema version (currently 1).
+- `project_version`, `runner_profile`, `execution_backend`, `started_at` and `worker_attempt`.
+- Docker-specific `runner_image` and `runner_image_id`, when the worker successfully inspects the local image.
+- Bounded `execution_limits` and `security_boundary` fields for the Docker backend.
+
+Evidence serialization is capped at 16 KiB, rejects non-JSON values and non-finite numbers, and is updated only by the worker that currently owns the job lease. Job reads remain owner-scoped through the existing API queries. The source and manifest digests make accidental or post-queue changes detectable and bind the recorded runner choice to the queued snapshot. The worker recomputes this contract and rejects new-format jobs if the configured image reference has drifted since queue time. They do not prove source authorship, compiler correctness, sandbox escape resistance, exact dependency reproducibility or release signing. The Docker image ID identifies the local image config used by that run; it is not a signature or a registry publisher attestation.
+
+The native core-daemon backend records its profile, backend, source digest and requested limits, but the daemon does not yet return a content digest for the provisioned rootfs. Do not represent a native-daemon evidence record as having an image digest until the daemon exposes and verifies one.
+
 ## API endpoints
 
 All endpoints require the authenticated owner identity when production auth is enabled:
 
 - `POST /api/projects/{project_id}/build` — queue the current immutable version
+- `GET /api/projects/{project_id}/environment-lock` — download the generated lock for a project with a valid `unfold.project.toml`
 - `GET /api/projects/{project_id}/builds` — list the latest ten jobs for that project
-- `GET /api/build-jobs/{job_id}` — read one job
+- `GET /api/build-jobs/{job_id}` — read one job, manifest digest and owner-scoped execution evidence
+- `GET /api/build-jobs/{job_id}/download` — download a deterministic ZIP result bundle after the job reaches a terminal status
 - `POST /api/build-jobs/{job_id}/cancel` — cancel a queued job or signal a running worker
 
-The queue is disabled in SQLite mode and returns HTTP 503. A queued build remains queued until a worker is online. The application must not pretend that a queued job has passed.
+The result bundle contains the exact queued source under `source/`, the queue-time build manifest, execution evidence, bounded build logs, a result summary and `SHA256SUMS.txt`. The bundle caps its total source payload at 220,000 bytes, the canonical evidence JSON at 64 KiB, and the UTF-8 log tail at 24,000 bytes; truncation is byte-based and never cuts a multibyte UTF-8 sequence. The checksum file covers every archive entry except itself, while `X-UNFOLD-Bundle-SHA256` covers the complete ZIP response. These are integrity checks, not publisher signatures. The response also includes `X-UNFOLD-Bundle-Format: unfold.build-result.v1` and `X-UNFOLD-Bundle-SHA256`, which is the SHA-256 digest of the complete ZIP response bytes. It is source-and-evidence packaging, **not compiled binary output** and not a signed attestation. A running/queued job returns HTTP 409 for bundle download; another owner receives HTTP 404. The queue and result downloads are disabled in SQLite mode and return HTTP 503. A queued build remains queued until a worker is online. The application must not pretend that a queued job has passed.
 
 ## Operational release gate
 
-The code and CI tests do not provision the Supabase database password, hosting environment, worker VM, Docker daemon, backups, or SMTP delivery. End-to-end production status remains pending until the operator configures the database connection, deploys the separate worker, and runs a real job through the deployed API. Package-based Python, React/Vite, and server runtimes require reviewed, pinned prebuilt runner profiles before they can be enabled.
+The code and CI tests do not provision the Supabase database password, hosting environment, worker VM, local runner images, backups or SMTP delivery. End-to-end production status remains pending until the operator configures the database connection, deploys the separate worker, builds and preloads all required runner images, and runs real jobs through the deployed API. Package-based Python, React/Vite and server runtimes require reviewed, pinned prebuilt runner profiles before they can be enabled. Hostile sandbox escape tests, independent security review, signed provenance and clean-machine release tests remain separate release gates.
 
 
 ## systemd example for a dedicated worker VM
@@ -163,7 +188,30 @@ docker build -f Dockerfile.build-runner-typescript -t unfold-build-runner-typesc
 docker build -f Dockerfile.build-runner-solidity -t unfold-build-runner-solidity:1 .
 ```
 
-Set all seven image variables in the worker's private environment file. The worker example lists the exact names. Run `python -m scripts.production_preflight --role worker` after the API has applied database migrations; this checks Docker and the configured runner images. Preflight does not run an actual customer build.
+Set all seven image variables in the worker's private environment file. Run `python -m scripts.production_preflight --role worker` after the API has applied database migrations; in Docker mode this checks the Docker daemon and verifies every configured runner reference resolves locally to an immutable image ID without pulling. Preflight does not run an actual customer build.
+
+## Optional native core-daemon backend
+
+Docker remains the default. The native backend is an opt-in Linux deployment path and must run on a dedicated host with the core daemon and worker under the same service account (the IPC socket is owner-only). It does not require Docker once the trusted rootfs trees are provisioned. Start with the default cgroup root and set the variables in both the daemon and worker service environments:
+
+```bash
+UNFOLD_BUILD_EXECUTION_BACKEND=core-daemon
+UNFOLD_CORE_SOCKET=/run/unfold/unfold.sock
+UNFOLD_CGROUP_ROOT=/sys/fs/cgroup/unfold-core
+UNFOLD_SANDBOX_ROOTFS_DEFAULT=/var/lib/unfold-core/rootfs/default
+UNFOLD_SANDBOX_ROOTFS_NATIVE=/var/lib/unfold-core/rootfs/native
+UNFOLD_SANDBOX_ROOTFS_GO=/var/lib/unfold-core/rootfs/go
+UNFOLD_SANDBOX_ROOTFS_DOTNET=/var/lib/unfold-core/rootfs/dotnet
+UNFOLD_SANDBOX_ROOTFS_RUST=/var/lib/unfold-core/rootfs/rust
+UNFOLD_SANDBOX_ROOTFS_TYPESCRIPT=/var/lib/unfold-core/rootfs/typescript
+UNFOLD_SANDBOX_ROOTFS_SOLIDITY=/var/lib/unfold-core/rootfs/solidity
+UNFOLD_SANDBOX_UID=65534
+UNFOLD_SANDBOX_GID=65534
+```
+
+Provision the rootfs trees from the reviewed images with `sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs bash scripts/provision_core_rootfs.sh`. Ensure the cgroup-v2 subtree is delegated to the daemon service account and exposes `cpu`, `memory` and `pids`; do not point the setting at the host root cgroup. `UNFOLD_CGROUP_ROOT` must be absolute and must resolve to the same delegated directory used by the daemon. The daemon also requires `UNFOLD_SANDBOX_EXEC` to point to its matching `unfold-sandbox-exec` binary and `UNFOLD_CORE_DATABASE` to a writable owner-only local database path.
+
+After the daemon has started and the worker account can access its IPC socket, run `python -m scripts.production_preflight --role worker`. In native mode the preflight verifies the live daemon ping, every registered rootfs interpreter/runner entrypoint and required mountpoints/devices, and the delegated cgroup-v2 controllers. It does not perform hostile escape testing, certify the sandbox or verify a rootfs image digest. Keep Docker as the default until the native host has passed the separate real-host sandbox, PTY, cancellation and resource-exhaustion release gates.
 
 
 Runnable shell and JavaScript tests must live under the project `tests/` directory. The default profile runs up to eight dependency-free Node test files (`*.test.js`, `*.spec.js`) and up to eight Bash scripts under `tests/`; it does not run arbitrary root-level shell scripts. These commands execute inside the disposable no-network container, not on the worker host.

@@ -30,24 +30,28 @@ This roadmap distinguishes shipped code from work that still depends on external
 
 ## M2 — Code Studio iteration
 
-**Status: source generation, versioning, static preview, durable queue and seven offline runner profiles implemented; production worker activation pending**
+**Status: source generation, versioning, static preview, durable queue, seven offline runner profiles and first portable project/environment lock schema implemented; production worker activation pending**
 
 - Source generation with path, size and secret checks.
 - Non-executing Python AST, JSON and TOML checks.
 - Required README and test/verification file.
 - AI refinement and immutable project versions.
 - Owner-scoped version listing and restore-as-new-version.
+- Deterministic ZIP export with a versioned manifest and per-file SHA-256, plus a matching safe import endpoint that validates archive structure, paths, source hashes and checksum coverage before creating a new owner-scoped project version.
 - Restricted browser preview for static HTML projects with classic local JS/CSS.
 - Separate default, native C/C++, Go 1.27, .NET 10, Rust, TypeScript and Solidity runner images with source-driven profile selection.
 - Rust offline tests/build/format/Clippy using a pinned, vendored cryptography allowlist (SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize).
 - Strict TypeScript compilation and Web Crypto hashing/signature tests on Node.js.
 - Solidity 0.8.39 compilation and Foundry local-EVM tests with RPC, FFI, deployment and broadcasts disabled.
 - Bash syntax validation and isolated execution of small C/C++ and package-free .NET console programs.
+- Code Studio automatically attaches a backend-generated `unfold.project.toml` to build-ready tracks after static source validation; model output cannot set runner policy. Refinements hide server-owned metadata from the model and restore it after validation.
 - Offline CMake/Ninja/Make and .NET build paths, including CTest/Make test targets where declared.
+- Optional `unfold.project.toml` v1 descriptor with a closed schema for saved project identity, registered runner profile, Linux x86-64 target and fixed offline dependency policy; arbitrary commands, images, mounts and network settings are rejected.
+- Derived `unfold.environment.lock` embedded in queue-time build manifests, optional committed `unfold.environment.lock.json` validation, owner-scoped lock download and inclusion in completed result bundles.
 
-**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, general npm/React and NuGet packages; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
+**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, general npm/React and NuGet packages; preserve/import full version-history bundles through a separately reviewed migration path; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
 
-**Acceptance:** a real deployed API queues a saved project, a dedicated worker claims it, checks execute under the isolation profile, logs/status return to the owning user, and cancelled or failed jobs stop safely.
+**Acceptance:** a real deployed API queues a saved project, a dedicated worker claims it, checks execute under the isolation profile, logs/status return to the owning user, and cancelled or failed jobs stop safely. Exported source projects can be imported as new owner-scoped projects only after all manifest and checksum checks pass; import never executes source or claims to restore historical jobs.
 
 ## M3 — Abuse and cost controls
 
@@ -166,21 +170,21 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
 
 ## M11 — First-party Ubuntu terminal
 
-**Status: architecture specified; interactive terminal implementation pending**
+**Status: native desktop PTY, xterm.js renderer and webview-reload recovery implemented; macOS Seatbelt-policy placement and Windows profile-owned AppContainer workspace staging are implemented. Last completed host matrix on commit `544a726`: Linux and macOS sandbox/PTY smoke passed; Windows sandbox command/write-copyback passed but the PTY handshake timed out before its final marker. A retry after the PTY and formatting fixes is running; adversarial sandbox testing and security certification remain pending.**
 
-- The existing isolated Build & Verify worker is the first execution boundary, not a general-purpose terminal.
-- Target design is a disposable Ubuntu LTS container per user session with PTY/WebSocket I/O, resource limits, non-root identity, network isolation, no host mounts or production secrets, and owner-scoped session controls.
+- The delivered terminal is a desktop-local PTY launched by the Rust daemon through the registered sandbox adapter; the renderer uses xterm.js with bounded output, a 32 MiB session output budget, a 2 MiB reconnect replay window and webview-reload recovery.
+- A separate future hosted terminal remains a disposable Ubuntu LTS container per user session with PTY/WebSocket I/O, resource limits, non-root identity, network isolation, no host mounts or production secrets, and owner-scoped session controls.
 - Agent terminal tools will create/read/write/close sessions through the same permission model as human users.
 - Terminal filesystem writes will land in a versioned workspace or agent proposal branch.
 
-**Remaining:** terminal session queue/broker, Ubuntu runtime image, WebSocket gateway, PTY lifecycle, resource quotas, session audit, cancellation/expiry, browser terminal UI, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
+**Remaining:** close the Windows PTY handshake failure and re-run the three-host smoke matrix on the latest commit; run adversarial namespace/Seatbelt/AppContainer escape and resource-limit tests; test VT compatibility and resize behavior on target shells; fault-inject crash/reload/reconnect and output-overflow cases; add operator-facing sandbox readiness diagnostics; then, separately, a hosted Ubuntu terminal broker, WebSocket gateway, per-user containers, agent MCP terminal tools, cross-tenant/escape tests and independent security review.
 
 **Acceptance:** a user can open an Ubuntu shell, edit and test only their own workspace, preserve work as a new version, and close/expire the session without leaving a running container or leaking resources.
 
 
 ## M12 — Standalone cross-platform desktop product
 
-**Status: desktop foundation scaffolded; native package verification pending**
+**Status: desktop packaging workflow, per-platform release manifest and standalone SHA-256 verifier implemented; unsigned artifact validation runs before upload; native package verification and signed public release remain pending**
 
 - Tauri 2/Rust native host source for Windows, macOS and Linux.
 - Packaged local FastAPI engine entrypoint and PyInstaller specification.
@@ -188,13 +192,20 @@ See [EXPANSION_BLUEPRINT.md](EXPANSION_BLUEPRINT.md) for the 10,000+ word future
   gate and child-process shutdown handling.
 - Cross-platform desktop package workflow for Windows MSI/NSIS, macOS DMG and
   Linux deb/AppImage artifacts.
+- Per-platform `UNFOLD_DESKTOP_RELEASE.json` manifests and `SHA256SUMS.txt`
+  covering installer files and the manifest, including source commit, Tauri
+  version, OS/architecture, file sizes and SHA-256 digests. These are unsigned
+  integrity checks, not publisher signatures.
+- A consumer-side verifier validates the release schema, source Git commit, complete installer inventory, safe paths, sizes and SHA-256 digests; the desktop packaging workflow runs it before uploading artifacts. The verifier does not execute installers or claim a publisher signature.
 
 **Remaining release blockers:** verify PyInstaller collection on all target
 platforms; compile and bundle each native target; test resource lookup and
 local data path; add authenticated local IPC against other processes; run
 clean-machine install/upgrade/uninstall tests; sign Windows/macOS/Linux
-artifacts; notarize macOS; produce SBOM and checksums; implement signed,
-rollback-capable updates. No installer is considered released until these pass.
+artifacts; notarize macOS; produce SBOM and signed provenance; implement
+signed, rollback-capable updates. The current SHA-256 verifier establishes
+integrity only and cannot authenticate the publisher. No installer is
+considered a signed public release until these pass.
 
 **Acceptance:** a clean machine can install, launch, use the local workspace
 without a cloud account, preserve local data through an upgrade, uninstall
@@ -204,7 +215,7 @@ release/update metadata.
 
 ## M13 — Desktop local runtime security boundary
 
-**Status: implementation added; CI and platform validation pending**
+**Status: launch-scoped loopback API authentication implemented; POSIX desktop data directory and SQLite/WAL/SHM permissions hardened; Windows reparse-point checks and a protected owner/SYSTEM/Administrators data-directory DACL implemented; encryption and OS keyring integration remain pending**
 
 - Cryptographically random 256-bit per-launch API credential generated by the
   native desktop host.
@@ -213,12 +224,12 @@ release/update metadata.
 - First-party webview API clients attach the credential to local API requests.
 - Desktop API middleware checks credential, exact loopback Host and Origin.
 - Readiness probe remains available before the native webview starts.
+- Unix desktop AppData directory is restricted to mode 0700; the local SQLite database and WAL/SHM sidecars are restricted to mode 0600, and symlink/non-regular database paths fail closed.
+- Windows rejects reparse-point data-directory components and applies a protected explicit DACL retaining access for Local System, built-in Administrators and the current directory owner, without broad Everyone/Users/Authenticated Users grants.
 - Unit and HTTP middleware tests cover missing/wrong credentials, invalid
-  hosts, cross-origin requests and readiness.
+  hosts, cross-origin requests and readiness; storage tests cover local file permissions and symlink rejection.
 
-**Remaining:** native OS credential-manager support, encrypted local database,
-hardened native IPC, hostile local-process testing, CSP review and Windows /
-macOS / Linux security testing.
+**Remaining:** native OS credential-manager support, encrypted local database (the current SQLite file is permission-restricted but not encrypted), hardened native IPC, hostile local-process testing, CSP review and Windows / macOS / Linux security testing.
 
 **Acceptance:** local API access is unavailable to unrelated local browser
 origins and processes without the launch credential; persistent sensitive data
@@ -227,15 +238,75 @@ is protected at rest; all supported OS builds pass security tests.
 
 ## M14 — Cryptography and smart-contract development workspace
 
-**Status: offline Rust, TypeScript and Solidity runner implementation and CI fixtures added; image builds and profile tests pending**
+**Status: seven registered offline runner profiles and worker image definitions implemented; source-hash and bounded build-evidence records added; production worker operation and signed release provenance remain pending**
 
+- Default Python/JavaScript, native C17/C++20, Go 1.27 and package-free .NET 10 profiles.
 - Rust 1.100 offline Cargo profile with exact allowlisted, vendored RustCrypto crates: SHA-2, Keccak/SHA-3, Ed25519 verification and zeroize.
 - TypeScript 7 on Node.js 26 with strict compilation, built-in Web Crypto and offline test execution.
 - Solidity 0.8.39 and Foundry 1.10.1 with local compilation and local-EVM tests.
-- Source-driven profiles registered in the trusted capability catalogue; users cannot select arbitrary container images.
-- Per-profile CPU, memory, process, file-descriptor and temporary-build storage ceilings.
-- Project build containers retain network isolation, read-only source mounts, non-root identity, dropped capabilities and no access to application credentials.
+- Source-driven profiles registered in the trusted capability catalogue; users cannot select arbitrary Docker arguments or images.
+- Queue-time `unfold.build-manifest` format version 1 records the project/version, exact source-snapshot digest, per-file hashes and sizes, trusted runner profile, configured image reference and declared offline limitations. The canonical JSON manifest has its own SHA-256 digest.
+- Projects may include a validated `unfold.project.toml`; the build manifest embeds the descriptor digest and deterministic `unfold.environment.lock` document for the registered Linux x86-64 runner profile. A committed lock must exactly match the descriptor and trusted registry, and owners can download the lock without running a build.
+- Immutable job snapshots expose a SHA-256 source digest. The worker verifies new-format manifests against the source snapshot and trusted runner configuration before execution; older jobs are explicitly marked legacy.
+- Docker builds resolve the configured local runner tag to a content-addressed image ID and execute that ID with `--pull=never`; unavailable images fail closed rather than being pulled during a customer job.
+- Completion stores bounded owner-scoped evidence with project version, profile, backend, attempt and available runner identity/limits. Finished jobs can be downloaded as deterministic owner-only ZIP bundles containing source, manifest, evidence, bounded logs, result summary and SHA-256 checksums; compiled binaries and signed attestations are not claimed.
+- Per-profile CPU, memory, process, file-descriptor and temporary-build storage ceilings; project Docker containers retain network isolation, read-only source mounts, non-root identity, dropped capabilities and no application credentials.
 
-**Remaining:** complete CI build/known-answer tests on all three images; add vetted and signed dependency manifests/SBOMs; support reviewed third-party packages and safe dependency updates; add Windows/macOS desktop toolchain parity; implement a separate OS-backed key-management/signing permission layer before any real wallet or chain interaction.
+**Remaining:** run all seven actual images through a clean dedicated worker VM, add known-answer and adversarial verifier fixtures across the full profiles, publish SBOMs and signed dependency manifests, extend environment locks to resolved OCI digests, full OS/package dependency graphs and approved package mirrors beyond the current registered-profile lock, support reviewed package caches and safe dependency updates, and add clean-host operational rehearsals. Build evidence and the queue-time manifest are not signed; the native-daemon path does not yet expose a rootfs content digest. Keep these limitations visible. Windows/macOS desktop toolchain parity and any wallet/key-signing workflow remain separate engineering/security projects.
 
 **Security boundary:** this phase supports source development, cryptographic primitives, contract compilation and local tests only. It does not create or custody wallet keys, connect to RPC endpoints, deploy contracts, sign transactions or broadcast to a blockchain. Those operations need explicit owner approval, OS credential-manager storage, a separately reviewed signing process and network-enabled policy distinct from this offline runner.
+
+
+## M15 — Systems Engineering Lab and guided technical learning
+
+**Status: registered engineering tracks available through Code Studio; full curriculum and native desktop packaging remain in progress**
+
+- Engineering Lab exposes real project starters for C17, C++20, Rust, Go, C#/.NET 10, Python 3.12, TypeScript, Solidity, Ubuntu/Linux Bash and static web interfaces.
+- Each card maps to a registered project type and a concrete, reviewable engineering brief.
+- The catalogue explains the division between application orchestration, native runtime, language runners and desktop packaging.
+- Beginner-friendly instructions lead into genuine programming and systems-engineering workflows; they do not turn UNFOLD into a no-code application builder.
+- Build-ready starters receive trusted project/environment descriptors and an owner-downloadable registered-profile lock; generation-only tracks do not receive a false build-ready declaration.
+- Reviewed community extensions remain the first contribution path.
+
+**Remaining:** add project architecture manifests, language-specific starter repositories, clean-environment reproducibility checks, cross-OS toolchain matrices, progressive lessons, code review exercises and guided debugging labs.
+
+**Acceptance:** a learner or experienced developer can select a supported profile, inspect the toolchain constraints, create a real source project, run the available verification steps and export a portable project without confusing generation with a successful build.
+
+
+
+The proposed next-step ordering, native execution release gates, reproducible environment work and acceptance criteria are maintained in [Technical Recommendations and Engineering Priorities](TECHNICAL_RECOMMENDATIONS.md).
+## M16 — Private Space and confidential work
+
+**Status: product design only; no encrypted vault or hide-secret feature shipped**
+
+- Preserve current owner-scoped project and workspace access.
+- Design local-private, account-private, invite-only and public visibility as distinct server-enforced states.
+- Keep credentials out of prompts, source files, ordinary logs and build containers.
+
+**Remaining:** OS credential-manager integration, encrypted local data-at-rest strategy, managed cloud key lifecycle, explicit visibility permissions, share-link expiry/revocation, lock-on-idle, access audit history, retention/deletion policy and independent security review.
+
+**Acceptance:** access tests cover read, search, preview, build, export, restore and delete paths; a hidden UI panel is never treated as access control.
+
+## M17 — Community, collaboration and hackathons
+
+**Status: product research and policy design only; no public social network or hackathon host shipped**
+
+- Centre participation on useful projects, documentation, reproducible issues and peer review.
+- Publish project pages only after explicit owner action.
+- Plan supervised, moderated group activities before mixed-age public interaction.
+
+**Remaining:** role-based collaboration, report/block/mute, moderation queue, appeals, age-appropriate defaults, mentor controls, event rules, judging rubric, conflict-of-interest handling, submission consent, anti-spam controls and region-specific safeguarding/privacy review.
+
+**Acceptance:** no unrestricted direct messages or public location sharing for minors; reports reach a staffed moderation process; project visibility and event consent are explicit and reversible.
+
+## M18 — Game-development and downloadable starter catalogue
+
+**Status: planned; no game assets or game-engine runner is distributed from Learn & Build**
+
+- Start with one small Godot starter project after its engine version and export workflow are reproducible.
+- Record each asset's source, creator, licence, attribution, modification and redistribution rights, and checksum.
+- Make downloadable bundles include a manifest, licence notices and file checksums.
+
+**Remaining:** verify asset permissions, import/export on supported desktops, archive scanning, source provenance, project-size handling and a safe update/deprecation process. Unity and Unreal should wait until licensing and toolchain costs are understood.
+
+**Acceptance:** every downloadable asset has a traceable redistribution grant; no third-party asset is included merely because it is publicly viewable.

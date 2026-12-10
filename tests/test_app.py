@@ -1,5 +1,9 @@
+import hashlib
 import io
+import json
 import zipfile
+
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -216,8 +220,22 @@ def test_code_project_fails_closed_without_model(tmp_path, monkeypatch):
 
 
 def test_project_path_validation_rejects_traversal_windows_and_secrets():
-    unsafe_paths = ("../escape.py", "/absolute.py", "C:/absolute.py", "nested/C:/absolute.py",
-                    ".env", "keys/private.pem", "node_modules/pkg/index.js")
+    unsafe_paths = (
+        "../escape.py",
+        "/absolute.py",
+        "C:/absolute.py",
+        "nested/C:/absolute.py",
+        ".env",
+        "keys/private.pem",
+        "node_modules/pkg/index.js",
+        "folder/name:stream.py",
+        "bad?.py",
+        "bad*.py",
+        "trailing./main.py",
+        "trailing /main.py",
+        "CONIN$.txt",
+        "cafe\u0301.py",
+    )
     for path in unsafe_paths:
         try:
             ProjectFile(path=path, content="safe fixture")
@@ -229,6 +247,21 @@ def test_project_path_validation_rejects_traversal_windows_and_secrets():
         assert False, "credential-shaped data should be rejected"
     except ValueError:
         pass
+
+    try:
+        CodeProjectDocument(
+            name="Case collision",
+            summary="Portable files must not collide on Windows.",
+            stack="Python",
+            files=[
+                ProjectFile(path="README.md", content="# test"),
+                ProjectFile(path="main.py", content="print(1)"),
+                ProjectFile(path="Main.py", content="print(2)"),
+            ],
+        )
+        assert False, "case-insensitive file collisions should be rejected"
+    except ValueError as exc:
+        assert "case-insensitive" in str(exc)
 
 
 def test_generated_code_project_zip_download(tmp_path, monkeypatch):
@@ -255,7 +288,12 @@ def test_generated_code_project_zip_download(tmp_path, monkeypatch):
     downloaded = client.get("/api/projects/" + record["id"] + "/download")
     assert downloaded.status_code == 200
     with zipfile.ZipFile(io.BytesIO(downloaded.content)) as archive:
-        assert set(archive.namelist()) == {"index.html", "app.js"}
+        names = set(archive.namelist())
+        assert {"index.html", "app.js"} <= names
+        assert {
+            "UNFOLD_EXPORT_MANIFEST.json",
+            "UNFOLD_EXPORT_SHA256SUMS.txt",
+        } <= names
 
 
 def test_security_headers_and_static_assets(tmp_path, monkeypatch):
@@ -289,13 +327,113 @@ def test_build_endpoints_require_postgres_and_do_not_run_in_sqlite(tmp_path, mon
 
 
 
+def test_build_result_download_rejects_missing_or_active_jobs(tmp_path, monkeypatch):
+    from app import build_jobs, database
+
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(database, "is_postgres_configured", lambda: True)
+    monkeypatch.setattr(build_jobs, "get_job_bundle_record", lambda job_id, owner_id: None)
+
+    missing = client.get("/api/build-jobs/missing/download")
+    assert missing.status_code == 404
+
+    monkeypatch.setattr(
+        build_jobs,
+        "get_job_bundle_record",
+        lambda job_id, owner_id: {
+            "id": job_id,
+            "project_name": "Active fixture",
+            "status": "running",
+        },
+    )
+    active = client.get("/api/build-jobs/active/download")
+    assert active.status_code == 409
+    assert "only after the job finishes" in active.json()["detail"]
+
+
+def test_build_result_download_returns_owner_scoped_deterministic_bundle(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    from app import build_jobs, database
+
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(database, "is_postgres_configured", lambda: True)
+    source = json.dumps(
+        {
+            "name": "Tiny Calculator",
+            "summary": "Build bundle route fixture.",
+            "stack": "Python",
+            "files": [
+                {"path": "app.py", "content": "print('verified')\\n"},
+                {"path": "README.md", "content": "# Tiny Calculator\\n"},
+            ],
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    record = {
+        "id": "build-1234567890",
+        "project_id": "project-bundle",
+        "project_version": 2,
+        "project_name": "Tiny Calculator",
+        "stack": "Python",
+        "status": "succeeded",
+        "source_json": source,
+        "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "build_manifest": {},
+        "build_manifest_sha256": None,
+        "runner_profile": None,
+        "runner_image_reference": None,
+        "build_evidence": {"schema_version": 1, "build_manifest_status": "legacy_unmanifested"},
+        "queued_at": "2026-12-09T00:00:00+00:00",
+        "started_at": "2026-12-09T00:00:01+00:00",
+        "finished_at": "2026-12-09T00:00:02+00:00",
+        "attempts": 1,
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "error_code": None,
+        "logs": "PASS: source checks\\n",
+    }
+    calls = {}
+
+    def get_record(job_id, owner_id):
+        calls["job_id"] = job_id
+        calls["owner_id"] = owner_id
+        return record
+
+    monkeypatch.setattr(build_jobs, "get_job_bundle_record", get_record)
+
+    response = client.get("/api/build-jobs/build-1234567890/download")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["X-UNFOLD-Bundle-Format"] == "unfold.build-result.v1"
+    assert response.headers["X-UNFOLD-Bundle-SHA256"] == hashlib.sha256(response.content).hexdigest()
+    assert 'filename="tiny-calculator-build-1234567890-build.zip"' in response.headers["content-disposition"]
+    assert calls["job_id"] == "build-1234567890"
+    assert isinstance(calls["owner_id"], str) and calls["owner_id"]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = set(archive.namelist())
+        assert {"source/app.py", "source/README.md"} <= names
+        assert {
+            "UNFOLD_BUILD_RESULT.json",
+            "build-manifest.json",
+            "build-evidence.json",
+            "build.log",
+            "SHA256SUMS.txt",
+        } <= names
+        result = json.loads(archive.read("UNFOLD_BUILD_RESULT.json"))
+        assert result["source"]["snapshot_sha256"] == record["source_sha256"]
+        assert result["build_manifest"]["status"] == "legacy_unmanifested"
+
+
 def test_public_capabilities_and_extension_catalogue_are_safe(tmp_path, monkeypatch):
     monkeypatch.delenv("UNFOLD_EXTENSION_REVIEWER_IDS", raising=False)
     client = make_client(tmp_path, monkeypatch)
     capabilities_response = client.get("/api/capabilities")
     assert capabilities_response.status_code == 200
     capability_data = capabilities_response.json()
-    assert [item["id"] for item in capability_data["runners"]] == ["default", "native", "go", "dotnet"]
+    assert [item["id"] for item in capability_data["runners"]] == ["default", "native", "go", "dotnet", "rust", "typescript", "solidity"]
     assert "Docker" not in str(capability_data.get("private_environment", {}))
 
     extension_response = client.get("/api/extensions")
@@ -323,3 +461,209 @@ def test_agent_proposal_api_fails_closed_without_postgres(tmp_path, monkeypatch)
     response = client.get("/api/agent-proposals")
     assert response.status_code == 503
     assert "PostgreSQL" in response.json()["detail"]
+
+
+def test_project_environment_lock_download_is_owner_scoped_and_deterministic(
+    tmp_path, monkeypatch
+):
+    from app import storage
+
+    client = make_client(tmp_path, monkeypatch)
+    record = {
+        "id": "project-environment",
+        "version_number": 4,
+        "name": "Portable Rust project",
+        "summary": "Owner-scoped environment lock fixture.",
+        "stack": "Rust",
+        "files": [
+            {
+                "path": "Cargo.toml",
+                "content": '[package]\nname = "portable"\nversion = "0.1.0"\nedition = "2021"\n',
+            },
+            {"path": "src/lib.rs", "content": "pub fn ready() -> bool { true }\n"},
+            {
+                "path": "unfold.project.toml",
+                "content": (
+                    'format = "unfold.project"\n'
+                    'format_version = 1\n'
+                    '[project]\n'
+                    'name = "Portable Rust project"\n'
+                    'stack = "Rust"\n'
+                    '[environment]\n'
+                    'runner_profile = "rust"\n'
+                    'target = "linux-x86_64"\n'
+                    'dependency_policy = "registered-profile"\n'
+                ),
+            },
+        ],
+    }
+    monkeypatch.setattr(storage, "get_code_project", lambda project_id, owner_id: record)
+
+    response = client.get("/api/projects/project-environment/environment-lock")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["content-disposition"] == 'attachment; filename="unfold.environment.lock.json"'
+    lock = json.loads(response.content)
+    assert lock["format"] == "unfold.environment-lock"
+    assert lock["toolchain"]["runner_profile"] == "rust"
+    assert lock["dependencies"]["network_access"] is False
+    assert response.headers["X-UNFOLD-Environment-Lock-File-SHA256"] == hashlib.sha256(
+        response.content
+    ).hexdigest()
+    assert len(response.headers["X-UNFOLD-Environment-Lock-SHA256"]) == 64
+
+
+def test_project_environment_lock_download_requires_valid_descriptor(
+    tmp_path, monkeypatch
+):
+    from app import storage
+
+    client = make_client(tmp_path, monkeypatch)
+    record = {
+        "id": "project-no-environment",
+        "version_number": 1,
+        "name": "Default project",
+        "summary": "No environment declaration.",
+        "stack": "Python",
+        "files": [{"path": "main.py", "content": "print('hello')\n"}],
+    }
+    monkeypatch.setattr(storage, "get_code_project", lambda project_id, owner_id: record)
+
+    missing = client.get("/api/projects/project-no-environment/environment-lock")
+    assert missing.status_code == 409
+
+    invalid = dict(record)
+    invalid["files"] = [
+        *record["files"],
+        {"path": "unfold.project.toml", "content": "format = invalid"},
+    ]
+    monkeypatch.setattr(storage, "get_code_project", lambda project_id, owner_id: invalid)
+    rejected = client.get("/api/projects/project-no-environment/environment-lock")
+    assert rejected.status_code == 422
+
+
+def test_project_archive_import_creates_new_owner_scoped_saved_project(
+    tmp_path, monkeypatch
+):
+    from app import auth, storage
+    from app.project_export import build_project_archive
+
+    client = make_client(tmp_path, monkeypatch)
+    document = CodeProjectDocument(
+        name="Imported Rust project",
+        summary="A verified source archive fixture.",
+        stack="Rust crypto project",
+        files=[
+            ProjectFile(path="README.md", content="# Imported project\\n"),
+            ProjectFile(
+                path="Cargo.toml",
+                content='[package]\\nname = "imported"\\nversion = "0.1.0"\\nedition = "2021"\\n',
+            ),
+            ProjectFile(path="src/lib.rs", content="pub fn answer() -> u8 { 42 }\\n"),
+        ],
+    )
+    archive = build_project_archive({
+        "name": document.name,
+        "summary": document.summary,
+        "stack": document.stack,
+        "version_number": 4,
+        "files": [item.model_dump(mode="json") for item in document.files],
+    })
+    previous_override = app.dependency_overrides.get(auth.current_owner_id)
+    app.dependency_overrides[auth.current_owner_id] = lambda: "import-owner"
+    try:
+        response = client.post(
+            "/api/projects/import",
+            files={"file": ("portable-project.zip", archive, "application/zip")},
+        )
+    finally:
+        if previous_override is None:
+            app.dependency_overrides.pop(auth.current_owner_id, None)
+        else:
+            app.dependency_overrides[auth.current_owner_id] = previous_override
+
+    assert response.status_code == 200
+    created = response.json()
+    assert created["name"] == document.name
+    assert created["version_number"] == 1
+    saved = storage.get_code_project(created["id"], owner_id="import-owner")
+    assert saved is not None
+    assert {item["path"] for item in saved["files"]} == {item.path for item in document.files}
+    assert storage.get_code_project(created["id"], owner_id="different-owner") is None
+
+
+def test_project_archive_import_rejects_invalid_format_and_tampering(tmp_path, monkeypatch):
+    from app.project_export import build_project_archive
+
+    client = make_client(tmp_path, monkeypatch)
+    invalid = client.post(
+        "/api/projects/import",
+        files={"file": ("invalid.zip", b"not a zip", "application/zip")},
+    )
+    assert invalid.status_code == 422
+
+    project = {
+        "name": "Import fixture",
+        "summary": "Tamper test",
+        "stack": "Python CLI tool",
+        "files": [
+            {"path": "README.md", "content": "# Import fixture\\n"},
+            {"path": "main.py", "content": "print('verified')\\n"},
+        ],
+    }
+    archive = build_project_archive(project)
+    with zipfile.ZipFile(io.BytesIO(archive)) as original:
+        entries = {name: original.read(name) for name in original.namelist()}
+    entries["main.py"] = b"print('tampered')\\n"
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as changed:
+        for name, content in entries.items():
+            changed.writestr(name, content)
+
+    tampered = client.post(
+        "/api/projects/import",
+        files={"file": ("tampered.zip", output.getvalue(), "application/zip")},
+    )
+    assert tampered.status_code == 422
+    assert "digest" in tampered.json()["detail"].lower()
+
+
+def test_project_archive_import_rejects_wrong_extension_and_oversized_file(
+    tmp_path, monkeypatch
+):
+    from app import project_import
+
+    client = make_client(tmp_path, monkeypatch)
+    wrong_extension = client.post(
+        "/api/projects/import",
+        files={"file": ("project.tar", b"content", "application/octet-stream")},
+    )
+    assert wrong_extension.status_code == 400
+
+    monkeypatch.setattr(project_import, "MAX_ARCHIVE_BYTES", 32)
+    oversized = client.post(
+        "/api/projects/import",
+        files={"file": ("project.zip", b"x" * 64, "application/zip")},
+    )
+    assert oversized.status_code == 413
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("src.py", "src.py/main.rs"),
+        ("SRC.py", "src.py/main.rs"),
+        ("src.txt", "src.txt/main.rs"),
+    ],
+)
+def test_project_path_validation_rejects_file_directory_prefix_collisions(paths):
+    with pytest.raises(ValueError, match="directory prefix"):
+        CodeProjectDocument(
+            name="Prefix collision",
+            summary="A file cannot also be a parent directory.",
+            stack="Rust",
+            files=[
+                ProjectFile(path=paths[0], content="file"),
+                ProjectFile(path=paths[1], content="nested file"),
+            ],
+        )

@@ -14,7 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     GOCACHE=/build-tmp/go-cache \
     GOMODCACHE=/build-tmp/go-mod
 
-RUN apt-get update \
+RUN mkdir -p /build-tmp /sandbox-tmp \
+    && chmod 1777 /build-tmp /sandbox-tmp \
+    && apt-get update \
     && apt-get install -y --no-install-recommends python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

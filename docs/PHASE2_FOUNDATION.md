@@ -4,7 +4,7 @@ This phase adds shared Python primitives before product-domain decomposition.
 
 ## Result and events
 
-Expected domain failures use \`Success[T]\` and \`Failure\` from \`app.core.result\`. Failures carry an error code, safe message, severity, correlation ID and bounded details. \`DomainEventBus\` validates JSON payloads, limits listeners and isolates listener errors. It is an in-process bus; crash-critical side effects require a transactional outbox in a later phase.
+Expected domain failures use \`Success[T]\` and \`Failure\` from \`app.core.result\`. Failures carry an error code, safe message, severity, correlation ID and bounded details. \`DomainEventBus\` validates positive integer schema versions, bounded correlation IDs and string-keyed JSON payloads with a 16-level nesting ceiling and 64 KiB encoded-size ceiling. Exact-name and wildcard listeners are bounded, unsubscribeable and isolated from handler failures. Recorder snapshots deep-copy nested metadata so diagnostic consumers cannot mutate stored history. The bus is in-process; crash-critical side effects use the PostgreSQL transactional outbox and remain review-gated rather than being executed directly from an event handler.
 
 ## Bootstrap and shutdown
 
