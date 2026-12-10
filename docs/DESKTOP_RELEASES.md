@@ -56,6 +56,28 @@ python scripts/verify_desktop_release.py --directory path/to/bundle
 The verifier returns a non-zero exit code if an artifact or manifest differs
 from the checksum contract.
 
+## Draft prerelease downloads
+
+After the three OS bundles pass their local checks and are downloaded again by
+the publisher job, the workflow creates three uniquely named ZIPs:
+
+- `UNFOLD-linux-desktop-vX.Y.Z.zip`
+- `UNFOLD-windows-desktop-vX.Y.Z.zip`
+- `UNFOLD-macos-desktop-vX.Y.Z.zip`
+
+Each archive keeps its platform directory at the root, including the installer,
+`UNFOLD_DESKTOP_RELEASE.json` and `SHA256SUMS.txt`. After extracting one ZIP,
+run the verifier against that extracted platform folder, for example:
+
+```sh
+python scripts/verify_desktop_release.py --directory extracted/linux
+```
+
+The workflow creates the GitHub prerelease as a **draft**. A maintainer must
+review the build and explicitly publish it; branch/manual builds do not publish
+a Release. The ZIP packaging step re-verifies each platform folder and checks
+that every manifest version matches the release tag before it creates any ZIP.
+
 ## Current trust limitations
 
 The workflow uploads **unsigned** packages and, on matching release
