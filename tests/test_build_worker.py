@@ -5,6 +5,24 @@ import pytest
 from app.build_worker import _stage_snapshot
 
 
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_worker_refuses_unsupported_hosts_before_database_access(monkeypatch, platform):
+    from app import build_worker
+
+    def unexpected_database_access():
+        raise AssertionError("worker must reject the host before database startup")
+
+    monkeypatch.setattr(build_worker.sys, "platform", platform)
+    monkeypatch.setattr(
+        build_worker.database,
+        "validate_configuration",
+        unexpected_database_access,
+    )
+
+    with pytest.raises(RuntimeError, match="dedicated Linux execution host"):
+        build_worker.run_worker(once=True)
+
+
 def snapshot():
     return {
         "name": "Fixture",
