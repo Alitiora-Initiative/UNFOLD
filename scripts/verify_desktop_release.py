@@ -17,6 +17,8 @@ FORMAT_VERSION = 1
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 CHUNK_SIZE = 1024 * 1024
+MAX_MANIFEST_BYTES = 1024 * 1024
+MAX_CHECKSUMS_BYTES = 4 * 1024 * 1024
 
 
 class ReleaseVerificationError(ValueError):
@@ -44,15 +46,26 @@ def _reject_json_constant(value: str) -> None:
     raise ReleaseVerificationError(f"Desktop release JSON contains unsupported numeric constant {value}.")
 
 
-def _read_json(path: Path) -> dict[str, Any]:
+def _read_bounded_text(path: Path, maximum_bytes: int, label: str) -> str:
     try:
-        value = json.loads(
-            path.read_text(encoding="utf-8"),
-            object_pairs_hook=_unique_json_object,
-            parse_constant=_reject_json_constant,
-        )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ReleaseVerificationError("Desktop release manifest is not readable UTF-8 JSON.") from exc
+        with path.open("rb") as stream:
+            content = stream.read(maximum_bytes + 1)
+    except OSError as exc:
+        raise ReleaseVerificationError(f"{label} is not readable.") from exc
+    if len(content) > maximum_bytes:
+        raise ReleaseVerificationError(f"{label} exceeds its {maximum_bytes}-byte size limit.")
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ReleaseVerificationError(f"{label} is not valid UTF-8.") from exc
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    value = json.loads(
+        _read_bounded_text(path, MAX_MANIFEST_BYTES, "Desktop release manifest"),
+        object_pairs_hook=_unique_json_object,
+        parse_constant=_reject_json_constant,
+    )
     if not isinstance(value, dict):
         raise ReleaseVerificationError("Desktop release manifest must be a JSON object.")
     return value
@@ -90,10 +103,11 @@ def _relative_artifact_path(value: Any) -> str:
 
 
 def _checksum_entries(path: Path) -> dict[str, str]:
-    try:
-        content = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ReleaseVerificationError("Desktop release checksum file is not readable UTF-8 text.") from exc
+    content = _read_bounded_text(
+        path,
+        MAX_CHECKSUMS_BYTES,
+        "Desktop release checksum file",
+    )
     values: dict[str, str] = {}
     for line in content.splitlines():
         if not line or "  " not in line:
@@ -128,7 +142,11 @@ def verify_release_bundle(directory: Path) -> dict[str, Any]:
     if manifest.get("format") != FORMAT:
         raise ReleaseVerificationError("Desktop release manifest format is not recognized.")
     version = manifest.get("format_version")
-    if isinstance(version, bool) or version != FORMAT_VERSION:
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version != FORMAT_VERSION
+    ):
         raise ReleaseVerificationError("Desktop release manifest version is not supported.")
     if manifest.get("product") != "UNFOLD":
         raise ReleaseVerificationError("Desktop release manifest product identity is invalid.")
