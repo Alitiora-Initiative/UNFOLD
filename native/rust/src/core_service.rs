@@ -449,7 +449,7 @@ where
     let (outbound_tx, mut outbound_rx) =
         mpsc::channel::<(Frame, Option<tokio::sync::oneshot::Sender<bool>>)>(64);
     let (writer_space_tx, mut writer_space_rx) = watch::channel(0u64);
-    let mut writer_task = tokio::spawn(async move {
+    let mut writer_task = AbortOnDrop(tokio::spawn(async move {
         let mut writer = writer;
         let mut space_epoch = 0u64;
         while let Some((frame, completion)) = outbound_rx.recv().await {
@@ -462,7 +462,7 @@ where
             result?;
         }
         Ok::<(), io::Error>(())
-    });
+    }));
 
     let (output_sender, mut output_receiver) = mpsc::channel::<Vec<u8>>(64);
     let output_session = Arc::clone(&session);
@@ -488,7 +488,7 @@ where
                     let session_to_wait = Arc::clone(&session);
                     let _ = tokio::task::spawn_blocking(move || session_to_wait.wait()).await;
                     output_task.0.abort();
-                    writer_task.abort();
+                    writer_task.0.abort();
                     return Ok(());
                 }
             }
@@ -501,7 +501,7 @@ where
                             let session = Arc::clone(&session);
                             move || session.wait()
                         }).await;
-                        writer_task.abort();
+                        writer_task.0.abort();
                         return if error.kind() == io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(error) };
                     }
                 };
@@ -549,22 +549,22 @@ where
                         if flush_succeeded {
                             if tokio::time::timeout(
                                 std::time::Duration::from_millis(250),
-                                &mut writer_task,
+                                &mut writer_task.0,
                             )
                             .await
                             .is_err()
                             {
-                                writer_task.abort();
+                                writer_task.0.abort();
                             }
                         } else {
-                            writer_task.abort();
+                            writer_task.0.abort();
                         }
                         output_task.0.abort();
                         return Ok(());
                     }
                     _ => {
                         let _ = session.terminate();
-                        writer_task.abort();
+                        writer_task.0.abort();
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid message on PTY session channel"));
                     }
                 }
@@ -605,7 +605,7 @@ where
                             }
                         }).await;
                         if !matches!(flushed, Ok(Ok(()))) {
-                            writer_task.abort();
+                            writer_task.0.abort();
                         }
                         output_task.0.abort();
                         return Ok(());
