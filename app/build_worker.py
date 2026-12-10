@@ -263,6 +263,40 @@ def _core_response_cancelled(response: dict, cancellation_state: dict) -> bool:
     )
 
 
+def _core_execution_outcome(
+    response: dict,
+    cancellation_state: dict,
+    *,
+    output_limit_hit: bool,
+    error_code: str | None,
+    exit_code: object,
+) -> tuple[str, str | None, bool, bool]:
+    """Resolve timeout/cancellation precedence for a native daemon result."""
+    timed_out = bool(response.get("timed_out", False)) or bool(
+        cancellation_state.get("timed_out")
+    )
+    cancelled = _core_response_cancelled(response, cancellation_state)
+    if timed_out:
+        # A worker-side deadline sends a daemon cancellation to stop execution.
+        # Keep the externally visible outcome as a timeout, not a user cancel.
+        status = "timed_out"
+        error_code = "time_limit"
+    elif cancelled:
+        status = "cancelled"
+        error_code = error_code or "cancelled"
+    elif output_limit_hit or cancellation_state.get("cancel_failed"):
+        status = "failed"
+        if cancellation_state.get("cancel_failed") and error_code is None:
+            error_code = "core_cancel_failed"
+    elif exit_code == 0:
+        status = "succeeded"
+    else:
+        status = "failed"
+    if response.get("signal") is not None and error_code is None:
+        error_code = "sandbox_signal"
+    return status, error_code, timed_out, cancelled
+
+
 def _core_runner_executable(profile: str) -> str:
     if profile == "default":
         return "/usr/local/bin/python"
@@ -484,26 +518,13 @@ def run_core_daemon_isolated(
         error_code = "output_limit"
     logs.extend(combined[:MAX_STORED_LOG_CHARS])
     exit_code = response.get("exit_code")
-    timed_out = bool(response.get("timed_out", False)) or bool(cancellation_state.get("timed_out"))
-    cancelled = _core_response_cancelled(response, cancellation_state)
-    if timed_out:
-        # A worker-side deadline is the stronger outcome even though the
-        # daemon correctly reports that its process was cancelled to enforce it.
-        status = "timed_out"
-        error_code = "time_limit"
-    elif cancelled:
-        status = "cancelled"
-        error_code = error_code or "cancelled"
-    elif output_limit_hit or cancellation_state.get("cancel_failed"):
-        status = "failed"
-        if cancellation_state.get("cancel_failed") and error_code is None:
-            error_code = "core_cancel_failed"
-    elif exit_code == 0:
-        status = "succeeded"
-    else:
-        status = "failed"
-    if response.get("signal") is not None and error_code is None:
-        error_code = "sandbox_signal"
+    status, error_code, timed_out, cancelled = _core_execution_outcome(
+        response,
+        cancellation_state,
+        output_limit_hit=output_limit_hit,
+        error_code=error_code,
+        exit_code=exit_code,
+    )
     if response.get("output_truncated"):
         logs.extend(b"\nSandbox output was truncated at the configured capture limit.")
     return {
