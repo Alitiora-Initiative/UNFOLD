@@ -31,12 +31,14 @@ fn secure_data_directory(path: &Path) -> Result<(), Box<dyn std::error::Error>> 
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(std::io::Error::other(
             "UNFOLD desktop data directory must be a real, non-symlink directory",
-        ).into());
+        )
+        .into());
     }
     if !path.is_absolute() {
         return Err(std::io::Error::other(
             "UNFOLD desktop data directory must be an absolute path",
-        ).into());
+        )
+        .into());
     }
 
     // The directory lives beneath Tauri's per-user AppData location. Unix
@@ -66,13 +68,15 @@ fn secure_data_directory(path: &Path) -> Result<(), Box<dyn std::error::Error>> 
             {
                 return Err(std::io::Error::other(
                     "UNFOLD desktop data directory cannot traverse Windows reparse points",
-                ).into());
+                )
+                .into());
             }
         }
         if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(std::io::Error::other(
                 "UNFOLD desktop data directory cannot be a Windows reparse point",
-            ).into());
+            )
+            .into());
         }
     }
     Ok(())
@@ -442,16 +446,26 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn desktop_data_directory_is_owner_only_and_rejects_symlinks() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-        
-        let unique = format!("unfold-data-permissions-{}-{}", std::process::id(), super::launch_secret().expect("secret"));
-        let temp_root = std::env::temp_dir().canonicalize().expect("canonical temp root");
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let unique = format!(
+            "unfold-data-permissions-{}-{}",
+            std::process::id(),
+            super::launch_secret().expect("secret")
+        );
+        let temp_root = std::env::temp_dir()
+            .canonicalize()
+            .expect("canonical temp root");
         let root = temp_root.join(unique);
         let directory = root.join("private");
         std::fs::create_dir_all(&root).expect("create test root");
         super::secure_data_directory(&directory).expect("secure data directory");
         assert_eq!(
-            std::fs::metadata(&directory).expect("directory metadata").permissions().mode() & 0o777,
+            std::fs::metadata(&directory)
+                .expect("directory metadata")
+                .permissions()
+                .mode()
+                & 0o777,
             0o700,
         );
 
