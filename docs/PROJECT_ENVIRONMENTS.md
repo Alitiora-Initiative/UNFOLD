@@ -101,9 +101,15 @@ The importer validates the ZIP structure, export format/version, declared
 manifest path, source paths, UTF-8 contents, each source size/hash and the
 complete `SHA256SUMS.txt` coverage before writing anything to storage. It
 rejects traversal paths, duplicate ZIP entries, symlinks, encrypted/unsupported
-compression, unexpected entries and modified source/checksum metadata. The
-imported descriptor and committed environment lock remain ordinary project
-source files and are validated again when a build is queued.
+compression, unexpected entries and modified source/checksum metadata. ZIP
+central-directory sizes are treated as untrusted: each entry is streamed with
+a hard cap on the bytes actually decompressed, and the actual byte count must
+match the declared size. Archive uploads are limited to 1 MB, source files to
+50 KB each and 220 KB total, and metadata entries to 32 KB. The importer
+requires integer format versions and validates the final source document
+against the same cross-platform file-path rules as Code Studio. The imported
+descriptor and committed environment lock remain ordinary project source
+files and are validated again when a build is queued.
 
 An import creates a **new project at version 1** for the requesting owner. It
 does not import the source project's earlier version history, build queue,
