@@ -15,7 +15,7 @@ from scripts.verify_desktop_release import verify_release_bundle
 
 PLATFORMS = ("linux", "windows", "macos")
 TAG_PATTERN = re.compile(
-    r"^desktop-v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    r"^desktop-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 )
 
 
@@ -91,11 +91,22 @@ def build_platform_archives(directory: Path, tag: str) -> list[Path]:
     if actual_directories != set(PLATFORMS):
         raise ValueError("Release staging directory must contain exactly linux, windows and macos bundles.")
 
-    archives = [
+    # Validate every source bundle and version before writing any output ZIP.
+    expected_version = tag.removeprefix("desktop-v")
+    for platform_name in PLATFORMS:
+        source = root / platform_name
+        if source.is_symlink() or not source.is_dir():
+            raise ValueError(f"Verified {platform_name} bundle directory is missing or unsafe.")
+        manifest = verify_release_bundle(source)
+        if manifest.get("version") != expected_version:
+            raise ValueError(
+                f"{platform_name} bundle version {manifest.get('version')!r} does not match release tag {tag!r}."
+            )
+
+    return [
         _archive_platform_bundle(root, platform_name, tag)
         for platform_name in PLATFORMS
     ]
-    return archives
 
 
 def main() -> int:
