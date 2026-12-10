@@ -98,7 +98,7 @@ fn shell_command(workspace: &std::path::Path) -> io::Result<(PathBuf, Vec<String
             // A relative batch-file name resolves inside that staged current
             // directory; the original absolute temp path is not accessible to
             // the AppContainer child.
-            "unfold-pty-smoke.cmd".into(),
+            r".\unfold-pty-smoke.cmd".into(),
         ],
         b"UNFOLD_PTY_INPUT_OK\r\n".to_vec(),
     ))
