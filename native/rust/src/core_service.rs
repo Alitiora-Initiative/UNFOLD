@@ -738,6 +738,20 @@ pub async fn run_daemon() -> io::Result<()> {
 mod pty_writer_tests {
     use tokio::sync::mpsc;
 
+    #[tokio::test]
+    async fn dropping_the_pty_writer_guard_aborts_the_detached_task() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        let abort = task.abort_handle();
+        drop(super::AbortOnDrop(task));
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while !abort.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("writer task should be cancelled when its connection handler is dropped");
+    }
+
     #[test]
     fn daemon_pty_socket_writer_queue_has_a_fixed_capacity() {
         let (sender, _receiver) = mpsc::channel::<u8>(64);
