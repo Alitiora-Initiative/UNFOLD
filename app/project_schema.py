@@ -91,6 +91,11 @@ class CodeProjectDocument(BaseModel):
         portable_paths = [unicodedata.normalize("NFC", path).casefold() for path in paths]
         if len(portable_paths) != len(set(portable_paths)):
             raise ValueError("Generated file paths must not collide on case-insensitive filesystems.")
+        portable_path_set = set(portable_paths)
+        for portable_path in portable_paths:
+            parts = portable_path.split("/")
+            if any("/".join(parts[:index]) in portable_path_set for index in range(1, len(parts))):
+                raise ValueError("A project file path cannot also be a directory prefix of another file.")
         total_bytes = sum(len(file.content.encode("utf-8")) for file in self.files)
         if total_bytes > 220000:
             raise ValueError("Generated project exceeds the 220 KB source limit.")
