@@ -11,7 +11,10 @@ import stat
 import sys
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from scripts.verify_desktop_release import verify_release_bundle
+if __package__:
+    from .verify_desktop_release import verify_release_bundle
+else:
+    from verify_desktop_release import verify_release_bundle
 
 PLATFORMS = ("linux", "windows", "macos")
 TAG_PATTERN = re.compile(
