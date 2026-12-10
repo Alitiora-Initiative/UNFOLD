@@ -710,8 +710,7 @@ async fn forward_events(
                 {
                     break;
                 }
-                let next_live_cursor =
-                    snapshot.live_cursor_after_replay(last_output_sequence);
+                let next_live_cursor = snapshot.live_cursor_after_replay(last_output_sequence);
                 let mut delivery_failed = false;
                 for chunk in snapshot.chunks {
                     if on_event
