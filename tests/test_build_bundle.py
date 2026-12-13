@@ -284,3 +284,68 @@ def test_result_bundle_log_tail_never_splits_utf8_codepoints(tmp_path, monkeypat
 
     assert len(tail) <= MAX_LOG_BYTES
     assert tail.decode("utf-8") == "y" * (MAX_LOG_BYTES - 2)
+
+
+
+def test_build_result_bundle_includes_nested_verified_compiled_artifacts(tmp_path, monkeypatch):
+    from app.build_artifacts import package_artifacts
+
+    job = create_finished_job(tmp_path, monkeypatch)
+    output = tmp_path / "compiled-output"
+    (output / "bin").mkdir(parents=True)
+    (output / "bin" / "fixture").write_bytes(b"compiled fixture")
+    packed = package_artifacts(output)
+    assert packed is not None
+
+    job.update({
+        "artifact_archive": packed["archive"],
+        "artifact_sha256": packed["sha256"],
+        "artifact_file_count": packed["file_count"],
+        "artifact_size_bytes": packed["size_bytes"],
+        "artifact_expanded_size_bytes": packed["total_bytes"],
+    })
+
+    names, files = read_bundle(build_build_result_bundle(job))
+    result = json.loads(files["UNFOLD_BUILD_RESULT.json"])
+    nested = files["artifacts/build-artifacts.zip"]
+    assert result["artifacts"]["compiled_outputs_included"] is True
+    assert result["artifacts"]["archive_path"] == "artifacts/build-artifacts.zip"
+    assert result["artifacts"]["archive_sha256"] == packed["sha256"]
+    assert "artifacts/build-artifacts.zip" in names
+    assert hashlib.sha256(nested).hexdigest() == packed["sha256"]
+    observed = {
+        filename: digest
+        for digest, filename in (
+            line.split("  ", 1)
+            for line in files["SHA256SUMS.txt"].decode("utf-8").splitlines()
+        )
+    }
+    assert observed["artifacts/build-artifacts.zip"] == packed["sha256"]
+
+
+def test_build_result_bundle_rejects_artifact_archive_without_owner_metadata(tmp_path, monkeypatch):
+    from app.build_artifacts import package_artifacts
+
+    job = create_finished_job(tmp_path, monkeypatch)
+    output = tmp_path / "compiled-output"
+    output.mkdir()
+    (output / "program").write_bytes(b"binary")
+    packed = package_artifacts(output)
+    assert packed is not None
+    job["artifact_archive"] = packed["archive"]
+    job["artifact_sha256"] = packed["sha256"]
+    job["artifact_file_count"] = packed["file_count"]
+    job["artifact_size_bytes"] = packed["size_bytes"]
+    job["artifact_expanded_size_bytes"] = packed["total_bytes"] + 1
+
+    with pytest.raises(ValueError, match="size metadata"):
+        build_build_result_bundle(job)
+
+
+def test_build_result_bundle_rejects_artifact_metadata_without_archive(tmp_path, monkeypatch):
+    job = create_finished_job(tmp_path, monkeypatch)
+    job["artifact_sha256"] = "a" * 64
+    job["artifact_file_count"] = 1
+
+    with pytest.raises(ValueError, match="metadata exists without"):
+        build_build_result_bundle(job)
