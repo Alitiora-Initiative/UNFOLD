@@ -9,7 +9,7 @@ import json
 import os
 from uuid import uuid4
 
-from app import database, storage
+from app import build_artifacts, database, storage
 from app.build_manifest import canonical_json, create_build_manifest
 from app.project_schema import CodeProjectDocument
 
@@ -97,6 +97,23 @@ def _connect():
     )
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_build_jobs_status_heartbeat ON build_jobs(status, heartbeat_at)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS build_artifacts (
+            job_id TEXT PRIMARY KEY REFERENCES build_jobs(id) ON DELETE CASCADE,
+            owner_id TEXT NOT NULL,
+            archive BLOB NOT NULL,
+            archive_sha256 TEXT NOT NULL,
+            file_count INTEGER NOT NULL,
+            archive_size_bytes INTEGER NOT NULL,
+            expanded_size_bytes INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_build_artifacts_owner_created ON build_artifacts(owner_id, created_at DESC)"
     )
     connection.commit()
     return connection
@@ -259,16 +276,37 @@ def get_job_bundle_record(job_id: str, owner_id: str) -> dict | None:
             "SELECT * FROM build_jobs WHERE id = ? AND owner_id = ?",
             (job_id, owner_id),
         ).fetchone()
-    if row is None:
-        return None
+        if row is None:
+            return None
+        artifact = connection.execute(
+            """
+            SELECT archive, archive_sha256, file_count,
+                   archive_size_bytes, expanded_size_bytes
+            FROM build_artifacts
+            WHERE job_id = ? AND owner_id = ?
+            """,
+            (job_id, owner_id),
+        ).fetchone()
     record = _row_to_public(row)
-    # Raw queue-time manifest and source are included only in this private
-    # owner-scoped export record, never in normal API job responses.
+    # Raw source, artifact bytes and manifest text are included only in this
+    # private owner-scoped export record, never in ordinary job responses.
     record["source_json"] = str(row["source_json"])
     try:
         record["build_manifest_json"] = str(row["build_manifest_json"])
     except (KeyError, IndexError):
         record["build_manifest_json"] = "{}"
+    if artifact is None:
+        record["artifact_archive"] = None
+        record["artifact_sha256"] = None
+        record["artifact_file_count"] = 0
+        record["artifact_size_bytes"] = 0
+        record["artifact_expanded_size_bytes"] = 0
+    else:
+        record["artifact_archive"] = bytes(artifact["archive"])
+        record["artifact_sha256"] = artifact["archive_sha256"]
+        record["artifact_file_count"] = int(artifact["file_count"])
+        record["artifact_size_bytes"] = int(artifact["archive_size_bytes"])
+        record["artifact_expanded_size_bytes"] = int(artifact["expanded_size_bytes"])
     return record
 
 
@@ -405,23 +443,94 @@ def finish_job(
     logs: str,
     error_code: str | None = None,
     evidence: dict | None = None,
+    artifact_archive: bytes | None = None,
+    artifact_sha256: str | None = None,
+    artifact_file_count: int | None = None,
 ) -> bool:
+    """Atomically settle a job and, only on success, persist verified outputs."""
     if status not in {"succeeded", "failed", "timed_out", "cancelled"}:
         raise ValueError("Invalid terminal build status.")
-    evidence_json = _serialize_build_evidence(evidence)
+    supplied_artifact_metadata = any(
+        value is not None for value in (artifact_archive, artifact_sha256, artifact_file_count)
+    )
+    artifact_metadata = None
+    if supplied_artifact_metadata:
+        if not isinstance(artifact_archive, bytes):
+            raise ValueError("Build artifact archive must be bytes.")
+        if not isinstance(artifact_sha256, str):
+            raise ValueError("Build artifact archive digest is required.")
+        if (
+            isinstance(artifact_file_count, bool)
+            or not isinstance(artifact_file_count, int)
+            or artifact_file_count < 1
+        ):
+            raise ValueError("Build artifact file count is invalid.")
+        artifact_metadata = build_artifacts.validate_artifact_archive(
+            artifact_archive,
+            expected_sha256=artifact_sha256,
+            expected_file_count=artifact_file_count,
+        )
+        if status != "succeeded":
+            raise ValueError("Only successful builds may persist compiled output artifacts.")
+
     now = _now()
     safe_logs = (logs or "")[-MAX_LOG_CHARS:]
+    evidence_record = dict(evidence or {})
     with database.connect_postgres() as connection:
+        connection.execute("BEGIN")
+        row = connection.execute(
+            """
+            SELECT owner_id, cancel_requested
+            FROM build_jobs
+            WHERE id = ? AND worker_id = ? AND status = 'running'
+            FOR UPDATE
+            """,
+            (job_id, worker_id),
+        ).fetchone()
+        if row is None:
+            return False
+        effective_status = "cancelled" if bool(row["cancel_requested"]) else status
+        if effective_status != "succeeded" and artifact_metadata is not None:
+            # Cancellation can race the final worker update. Never retain
+            # output from a job that was settled as cancelled.
+            artifact_metadata = None
+            artifact_archive = None
+            evidence_record["artifacts"] = {
+                "status": "discarded_non_successful_job",
+                "file_count": 0,
+            }
+        evidence_json = _serialize_build_evidence(evidence_record)
         cursor = connection.execute(
             """
             UPDATE build_jobs
-            SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE ? END,
-                exit_code = ?, duration_ms = ?, logs = ?, error_code = ?,
+            SET status = ?, exit_code = ?, duration_ms = ?, logs = ?, error_code = ?,
                 evidence_json = ?, finished_at = ?, heartbeat_at = ?
             WHERE id = ? AND worker_id = ? AND status = 'running'
             """,
-            (status, exit_code, max(0, min(int(duration_ms), 3_600_000)),
+            (effective_status, exit_code, max(0, min(int(duration_ms), 3_600_000)),
              safe_logs, (error_code or "")[:80] or None, evidence_json,
              now, now, job_id, worker_id),
         )
-    return cursor.rowcount == 1
+        if cursor.rowcount != 1:
+            return False
+        connection.execute("DELETE FROM build_artifacts WHERE job_id = ?", (job_id,))
+        if artifact_metadata is not None and artifact_archive is not None:
+            connection.execute(
+                """
+                INSERT INTO build_artifacts
+                    (job_id, owner_id, archive, archive_sha256, file_count,
+                     archive_size_bytes, expanded_size_bytes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job_id,
+                    row["owner_id"],
+                    artifact_archive,
+                    artifact_metadata["sha256"],
+                    artifact_metadata["file_count"],
+                    artifact_metadata["size_bytes"],
+                    artifact_metadata["total_bytes"],
+                    now,
+                ),
+            )
+    return True
