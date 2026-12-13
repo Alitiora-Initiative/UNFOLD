@@ -37,6 +37,23 @@ _COMPILED_SUFFIXES = {
 }
 
 
+def _is_compiled_binary(path: Path) -> bool:
+    """Recognize native executable/object formats instead of executable scripts."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(8)
+    except OSError:
+        return False
+    return (
+        header.startswith(b"\\x7fELF")
+        or header.startswith(b"MZ")
+        or header.startswith(b"!<arch>\\n")
+        or header.startswith((b"\\xfe\\xed\\xfa\\xce", b"\\xce\\xfa\\xed\\xfe"))
+        or header.startswith((b"\\xfe\\xed\\xfa\\xcf", b"\\xcf\\xfa\\xed\\xfe"))
+        or header.startswith(b"\\xca\\xfe\\xba\\xbe")
+    )
+
+
 def _artifact_root() -> Path | None:
     configured = os.environ.get("UNFOLD_ARTIFACT_DIR", "").strip()
     if not configured:
@@ -114,7 +131,7 @@ def _publish_compiled_files(
         suffix = path.suffix.lower()
         selected = (
             suffix in _COMPILED_SUFFIXES
-            or os.access(path, os.X_OK)
+            or _is_compiled_binary(path)
             or (include_json and suffix == ".json")
             or (include_js and suffix == ".js")
         )
