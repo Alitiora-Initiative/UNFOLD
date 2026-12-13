@@ -631,9 +631,9 @@ def run_isolated(
         artifact_root = temp_root / "artifacts"
         source_root.mkdir(mode=0o700)
         artifact_root.mkdir(mode=0o700)
-        # The container can traverse/write this isolated mount but cannot list
-        # it. The host packages outputs only after the runner container exits.
-        artifact_root.chmod(0o733)
+        # This private directory belongs only to the worker. The container
+        # writes to its capped internal tmpfs; docker cp fills this directory
+        # only after the container has stopped.
         try:
             _stage_snapshot(job["source_json"], source_root)
             # The runner uses a different unprivileged UID; expose only readable
