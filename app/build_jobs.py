@@ -167,6 +167,20 @@ def create_job(
     project: dict,
 ) -> dict:
     """Queue a validated, immutable project snapshot for isolated checks."""
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
+        raise ValueError("Build job owner identifier is invalid.")
+    if not isinstance(project_id, str) or not project_id.strip() or len(project_id) > 256:
+        raise ValueError("Build job project identifier is invalid.")
+    if not isinstance(project, dict):
+        raise ValueError("Build job project record must be an object.")
+    project_version = project.get("version_number")
+    if (
+        isinstance(project_version, bool)
+        or not isinstance(project_version, int)
+        or project_version < 1
+    ):
+        raise ValueError("Build job project version must be a positive integer.")
+
     document = CodeProjectDocument(
         name=project["name"],
         summary=project["summary"],
@@ -181,7 +195,7 @@ def create_job(
     )
     manifest, manifest_sha256 = create_build_manifest(
         project_id=project_id,
-        project_version=int(project["version_number"]),
+        project_version=project_version,
         source_json=source,
     )
     manifest_json = canonical_json(manifest)
@@ -213,7 +227,7 @@ def create_job(
             VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', ?, ?, ?, ?)
             """,
             (
-                job_id, owner_id, project_id, int(project["version_number"]),
+                job_id, owner_id, project_id, project_version,
                 document.name, document.stack, source, now, manifest_json,
                 manifest_sha256, runner_profile, runner_image_reference,
             ),
