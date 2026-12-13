@@ -67,7 +67,7 @@ def _publish_artifact(source: Path, relative_path: str) -> None:
         or ":" in relative_path
         or "\x00" in relative_path
     ):
-        raise ValueError("Runner selected an unsafe artifact output path.")
+        raise ValueError("Runner selected an unsafe relative artifact output path.")
     source_meta = source.lstat()
     if not stat.S_ISREG(source_meta.st_mode):
         raise ValueError("Runner selected a non-regular artifact output.")
