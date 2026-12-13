@@ -82,6 +82,8 @@ The worker uses a fixed argument array; it does not interpolate user strings int
 
 - `--network=none`
 - read-only root filesystem and read-only source mount
+- a separate 40 MiB `noexec,nosuid,nodev` artifact tmpfs owned by the unprivileged UID; it is not a host bind mount, so generated code cannot fill the worker host disk through the artifact path
+- the host copies this tmpfs from the stopped container with `docker cp`, validates the archive, and removes the stopped container; no artifact bytes are read from a still-running process
 - `--cap-drop=ALL` and `no-new-privileges`
 - a non-root UID
 - one CPU; default profiles use 512 MB/64 processes, TypeScript uses 768 MB/96 processes, and Rust/Solidity/.NET use at most 1 GiB/128 processes
@@ -94,7 +96,7 @@ The source is re-validated against the same Pydantic project schema before it is
 
 ## Build evidence and image identity
 
-The PostgreSQL migrations `008_build_evidence.sql` and `009_build_manifest.sql` add the bounded execution-evidence field and the queue-time manifest fields. Existing SQLite installations receive the same columns additively when the queue is opened; existing queued jobs and immutable source snapshots are preserved. Legacy jobs have an empty manifest and are not retroactively described as if a manifest had been recorded.
+The PostgreSQL migrations `008_build_evidence.sql`, `009_build_manifest.sql` and `010_build_artifacts.sql` add bounded execution evidence, queue-time manifest fields and the separate artifact archive table. Migration 010 enables row-level security on `build_artifacts` and revokes direct access from PUBLIC and any configured Supabase client roles. Every artifact lookup is additionally scoped by both job ID and owner ID in the server-side queue module. Existing SQLite installations create the equivalent local artifact table additively when the queue is opened; existing queued jobs and immutable source snapshots are preserved. Legacy jobs have an empty manifest and no artifact record; they are not retroactively described as if a manifest or output archive had been recorded.
 
 The public job record exposes:
 
@@ -106,6 +108,7 @@ The public job record exposes:
 - `project_version`, `runner_profile`, `execution_backend`, `started_at` and `worker_attempt`.
 - Docker-specific `runner_image` and `runner_image_id`, when the worker successfully inspects the local image.
 - Bounded `execution_limits` and `security_boundary` fields for the Docker backend.
+- When a successful Docker build emits registered outputs, `build_evidence.artifacts` records the SHA-256, compressed size, file count and expanded bytes of the validated artifact ZIP. The archive is stored separately from the log row in `build_artifacts`; ordinary job-status responses never include the binary payload.
 
 Evidence serialization is capped at 16 KiB, rejects non-JSON values and non-finite numbers, and is updated only by the worker that currently owns the job lease. Job reads remain owner-scoped through the existing API queries. The source and manifest digests make accidental or post-queue changes detectable and bind the recorded runner choice to the queued snapshot. The worker recomputes this contract and rejects new-format jobs if the configured image reference has drifted since queue time. They do not prove source authorship, compiler correctness, sandbox escape resistance, exact dependency reproducibility or release signing. The Docker image ID identifies the local image config used by that run; it is not a signature or a registry publisher attestation.
 
@@ -122,7 +125,9 @@ All endpoints require the authenticated owner identity when production auth is e
 - `GET /api/build-jobs/{job_id}/download` — download a deterministic ZIP result bundle after the job reaches a terminal status
 - `POST /api/build-jobs/{job_id}/cancel` — cancel a queued job or signal a running worker
 
-The result bundle contains the exact queued source under `source/`, the queue-time build manifest, execution evidence, bounded build logs, a result summary and `SHA256SUMS.txt`. The bundle caps its total source payload at 220,000 bytes, the canonical evidence JSON at 64 KiB, and the UTF-8 log tail at 24,000 bytes; truncation is byte-based and never cuts a multibyte UTF-8 sequence. The checksum file covers every archive entry except itself, while `X-UNFOLD-Bundle-SHA256` covers the complete ZIP response. These are integrity checks, not publisher signatures. The response also includes `X-UNFOLD-Bundle-Format: unfold.build-result.v1` and `X-UNFOLD-Bundle-SHA256`, which is the SHA-256 digest of the complete ZIP response bytes. It is source-and-evidence packaging, **not compiled binary output** and not a signed attestation. A running/queued job returns HTTP 409 for bundle download; another owner receives HTTP 404. The queue and result downloads are disabled in SQLite mode and return HTTP 503. A queued build remains queued until a worker is online. The application must not pretend that a queued job has passed.
+The result bundle contains the exact queued source under `source/`, the queue-time build manifest, execution evidence, bounded build logs, a result summary and `SHA256SUMS.txt`. On a successful Docker-backed build, it also includes `artifacts/build-artifacts.zip`, a nested deterministic archive containing only registered toolchain outputs. The artifact archive has its own manifest and checksums; the outer result checksum file also covers the nested ZIP. Artifact collection is bounded to 100 files, 16 MiB per file, 32 MiB total expanded content and 20 MiB compressed archive. The runner writes only to a 40 MiB `noexec` tmpfs inside the disposable container; the host copies from the stopped container and rejects symlinks, special files, hard-linked files, path traversal, duplicate ZIP entries, malformed metadata and digest mismatches before persistence. The worker never treats arbitrary workspace files as compiled outputs. The native core-daemon backend does not yet export compiled artifacts, so those jobs remain source/evidence bundles.
+
+The result bundle also caps its total source payload at 220,000 bytes, canonical evidence JSON at 64 KiB, and the UTF-8 log tail at 24,000 bytes; truncation is byte-based and never cuts a multibyte UTF-8 sequence. The checksum file covers every archive entry except itself, while `X-UNFOLD-Bundle-SHA256` covers the complete ZIP response. These are integrity checks, not publisher signatures. The response includes `X-UNFOLD-Bundle-Format: unfold.build-result.v1` and `X-UNFOLD-Bundle-SHA256`, the digest of the complete ZIP response bytes. It is not a signed attestation. A running/queued job returns HTTP 409; another owner receives HTTP 404. Queue and result downloads are disabled in SQLite mode and return HTTP 503. A queued build remains queued until a worker is online. The application must not pretend that a queued job has passed.
 
 ## Operational release gate
 
