@@ -1,8 +1,9 @@
 """Deterministic owner-scoped Build & Verify result bundles.
 
 A result bundle contains the exact validated source snapshot plus its queue-time
-manifest, bounded execution evidence, bounded logs and SHA-256 checksums. It
-does not claim to contain compiled binaries or a signed build attestation.
+manifest, bounded execution evidence, bounded logs, optional validated compiled
+outputs and SHA-256 checksums. It does not claim to contain a signed build
+attestation.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import json
 import zipfile
 from typing import Any
 
+from app import build_artifacts
 from app.build_manifest import validate_build_manifest
 from app.project_environment import canonical_json as canonical_environment_json
 from app.project_schema import CodeProjectDocument
@@ -105,6 +107,51 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
         logs = str(logs)
     log_payload = _tail_utf8_bytes(logs, MAX_LOG_BYTES)
 
+    artifact_archive = job.get("artifact_archive")
+    artifact_sha256 = job.get("artifact_sha256")
+    artifact_file_count = job.get("artifact_file_count", 0)
+    artifact_size_bytes = job.get("artifact_size_bytes", 0)
+    artifact_expanded_size_bytes = job.get("artifact_expanded_size_bytes", 0)
+    artifact_payload: bytes | None = None
+    artifact_result = {
+        "compiled_outputs_included": False,
+        "file_count": 0,
+        "note": "No compiled outputs were produced by the registered runner.",
+    }
+    if artifact_archive is None:
+        if artifact_sha256 is not None or artifact_file_count not in (None, 0) or artifact_size_bytes not in (None, 0) or artifact_expanded_size_bytes not in (None, 0):
+            raise ValueError("Build result artifact metadata exists without an artifact archive.")
+    else:
+        try:
+            checked_artifact = build_artifacts.validate_artifact_archive(
+                artifact_archive,
+                expected_sha256=artifact_sha256,
+                expected_file_count=artifact_file_count,
+            )
+        except ValueError as exc:
+            raise ValueError("Build result artifact archive failed integrity validation.") from exc
+        if (
+            isinstance(artifact_size_bytes, bool)
+            or not isinstance(artifact_size_bytes, int)
+            or artifact_size_bytes != checked_artifact["size_bytes"]
+            or isinstance(artifact_expanded_size_bytes, bool)
+            or not isinstance(artifact_expanded_size_bytes, int)
+            or artifact_expanded_size_bytes != checked_artifact["total_bytes"]
+        ):
+            raise ValueError("Build result artifact size metadata does not match its validated archive.")
+        artifact_payload = bytes(artifact_archive)
+        artifact_result = {
+            "compiled_outputs_included": True,
+            "archive_path": "artifacts/build-artifacts.zip",
+            "archive_sha256": checked_artifact["sha256"],
+            "archive_size_bytes": checked_artifact["size_bytes"],
+            "file_count": checked_artifact["file_count"],
+            "expanded_bytes": checked_artifact["total_bytes"],
+            "format": build_artifacts.ARTIFACT_FORMAT,
+            "format_version": build_artifacts.ARTIFACT_VERSION,
+            "signature": None,
+        }
+
     environment = build_manifest.get("environment")
     environment_lock_payload: bytes | None = None
     environment_result = None
@@ -174,10 +221,7 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
             "size_bytes": len(log_payload),
             "truncated_to_last_bytes": MAX_LOG_BYTES,
         },
-        "artifacts": {
-            "compiled_outputs_included": False,
-            "note": "This bundle contains source and verification evidence, not compiled binaries.",
-        },
+        "artifacts": artifact_result,
         "integrity": {
             "algorithm": "SHA-256",
             "checksums_path": CHECKSUMS_NAME,
@@ -198,6 +242,8 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
     ]
     if environment_lock_payload is not None:
         entries.append(("unfold.environment.lock.json", environment_lock_payload))
+    if artifact_payload is not None:
+        entries.append(("artifacts/build-artifacts.zip", artifact_payload))
     checksums = "".join(
         f"{hashlib.sha256(payload).hexdigest()}  {path}\n"
         for path, payload in sorted(entries, key=lambda item: item[0])
