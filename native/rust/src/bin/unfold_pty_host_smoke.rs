@@ -52,6 +52,7 @@ async fn terminate_and_drain(
     session: &PtySession,
     stream_task: tokio::task::JoinHandle<io::Result<()>>,
 ) {
+    eprintln!("PTY smoke: terminating child and closing ConPTY endpoints");
     if let Err(error) = session.terminate() {
         eprintln!("PTY smoke cleanup: child termination/master close returned: {error}");
     }
@@ -122,6 +123,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut limits = ResourceLimits::default();
     limits.timeout_ms = 25_000;
     limits.max_output_bytes = MAX_OUTPUT_BYTES;
+    eprintln!("PTY smoke: opening native ConPTY and sandboxed child");
     let session = Arc::new(PtySession::spawn_sandboxed(PtyLaunchRequest {
         sandbox_launcher: launcher,
         workspace,
@@ -131,26 +133,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         columns: 80,
         limits,
     })?);
+    eprintln!("PTY smoke: sandboxed child launched; starting output reader");
     let (sender, mut receiver) = mpsc::channel(64);
     let reader = Arc::clone(&session);
     let stream_task = tokio::spawn(async move { reader.stream_output(sender).await });
     let mut output = Vec::new();
 
+    eprintln!("PTY smoke: waiting for child READY marker");
     if let Err(error) = receive_until(&mut receiver, &mut output, READY, Duration::from_secs(10)).await {
         terminate_and_drain(&session, stream_task).await;
         return Err(error.into());
     }
+    eprintln!("PTY smoke: READY received; sending terminal input");
     if let Err(error) = session.write_input(input).await {
         terminate_and_drain(&session, stream_task).await;
         return Err(error.into());
     }
+    eprintln!("PTY smoke: input sent; waiting for child completion marker");
     if let Err(error) = receive_until(&mut receiver, &mut output, COMPLETE, Duration::from_secs(10)).await {
         terminate_and_drain(&session, stream_task).await;
         return Err(error.into());
     }
 
+    eprintln!("PTY smoke: completion marker received; waiting for child exit");
     let waiter = Arc::clone(&session);
     let status = tokio::task::spawn_blocking(move || waiter.wait()).await??;
+    eprintln!("PTY smoke: child exited; draining terminal output");
     while let Some(chunk) = receiver.recv().await {
         if output.len().saturating_add(chunk.len()) > MAX_OUTPUT_BYTES {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "PTY output exceeded its bound").into());
