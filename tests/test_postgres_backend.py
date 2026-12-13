@@ -40,9 +40,9 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "SELECT relname, relrowsecurity FROM pg_class "
             "WHERE oid IN ('public.applications'::regclass, 'public.code_projects'::regclass, "
             "'public.build_jobs'::regclass, 'public.extension_packages'::regclass, "
-            "'public.extension_installs'::regclass, 'public.domain_events'::regclass, 'public.event_outbox'::regclass, 'public.agent_proposals'::regclass)"
+            "'public.extension_installs'::regclass, 'public.domain_events'::regclass, 'public.event_outbox'::regclass, 'public.agent_proposals'::regclass, 'public.build_artifacts'::regclass)"
         ).fetchall()
-    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs", "domain_events", "event_outbox", "agent_proposals"}
+    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs", "domain_events", "event_outbox", "agent_proposals", "build_artifacts"}
     assert all(row["relrowsecurity"] for row in rls_rows)
     with database.connect_postgres() as connection:
         public_table_grants = connection.execute(
@@ -73,10 +73,10 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     # separate integration step after the main pytest suite.
     with database.connect_postgres() as connection:
         connection.execute(
-            "TRUNCATE agent_proposals, event_outbox, domain_events, extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
+            "TRUNCATE agent_proposals, event_outbox, domain_events, extension_installs, extension_packages, build_artifacts, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == list(range(1, 10))
+    assert db_migrations.apply_migrations() == list(range(1, 11))
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",
