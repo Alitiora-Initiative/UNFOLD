@@ -45,12 +45,14 @@ def _is_compiled_binary(path: Path) -> bool:
     except OSError:
         return False
     return (
-        header.startswith(b"\\x7fELF")
+        header.startswith(bytes((0x7F,)) + b"ELF")
         or header.startswith(b"MZ")
-        or header.startswith(b"!<arch>\\n")
-        or header.startswith((b"\\xfe\\xed\\xfa\\xce", b"\\xce\\xfa\\xed\\xfe"))
-        or header.startswith((b"\\xfe\\xed\\xfa\\xcf", b"\\xcf\\xfa\\xed\\xfe"))
-        or header.startswith(b"\\xca\\xfe\\xba\\xbe")
+        or header.startswith(b"!<arch>" + bytes((0x0A,)))
+        or header.startswith(bytes.fromhex("feedface"))
+        or header.startswith(bytes.fromhex("cefaedfe"))
+        or header.startswith(bytes.fromhex("feedfacf"))
+        or header.startswith(bytes.fromhex("cffaedfe"))
+        or header.startswith(bytes.fromhex("cafebabe"))
     )
 
 
