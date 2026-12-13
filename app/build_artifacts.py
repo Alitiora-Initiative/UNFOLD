@@ -154,8 +154,12 @@ def validate_artifact_archive(
             raise ValueError("Build artifact file count does not match its stored metadata.")
 
         try:
+            manifest_bytes = zip_file.read(ARTIFACT_MANIFEST)
+            checksum_file_bytes = zip_file.read(ARTIFACT_CHECKSUMS)
+            if len(manifest_bytes) > 64 * 1024 or len(checksum_file_bytes) > 16 * 1024:
+                raise ValueError("Build artifact metadata exceeds its size limit.")
             manifest = json.loads(
-                zip_file.read(ARTIFACT_MANIFEST),
+                manifest_bytes,
                 object_pairs_hook=_reject_duplicate_json_keys,
                 parse_constant=_reject_json_constant,
             )
@@ -170,7 +174,12 @@ def validate_artifact_archive(
             raise ValueError("Build artifact manifest format or version is unsupported.")
 
         entries = manifest.get("files")
-        if not isinstance(entries, list) or len(entries) != len(payloads):
+        if (
+            not isinstance(entries, list)
+            or len(entries) != len(payloads)
+            or isinstance(manifest.get("file_count"), bool)
+            or manifest.get("file_count") != len(payloads)
+        ):
             raise ValueError("Build artifact manifest file inventory is incomplete.")
         observed: dict[str, dict[str, Any]] = {}
         for item in entries:
@@ -196,7 +205,7 @@ def validate_artifact_archive(
             raise ValueError("Build artifact manifest does not match its archive inventory.")
 
         try:
-            checksum_text = zip_file.read(ARTIFACT_CHECKSUMS).decode("utf-8")
+            checksum_text = checksum_file_bytes.decode("utf-8")
         except (UnicodeDecodeError, zipfile.BadZipFile) as exc:
             raise ValueError("Build artifact checksum file is not valid UTF-8.") from exc
         expected_checksums = {
@@ -204,7 +213,7 @@ def validate_artifact_archive(
             for path, payload in payloads.items()
         }
         expected_checksums[ARTIFACT_MANIFEST] = hashlib.sha256(
-            zip_file.read(ARTIFACT_MANIFEST)
+            manifest_bytes
         ).hexdigest()
         actual_checksums: dict[str, str] = {}
         for line in checksum_text.splitlines():
