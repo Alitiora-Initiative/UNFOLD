@@ -110,3 +110,25 @@ def test_runner_does_not_export_executable_shell_scripts_as_binaries(tmp_path, m
     assert count == 1
     assert (artifacts / "native" / "program").read_bytes() == binary.read_bytes()
     assert not (artifacts / "native" / "post-build.sh").exists()
+
+
+
+def test_runner_excludes_cmake_compiler_probe_binaries(tmp_path, monkeypatch):
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    build = tmp_path / "build"
+    probe = build / "CMakeFiles" / "3.28.0" / "CompilerIdC"
+    probe.mkdir(parents=True)
+    (probe / "a.out").write_bytes(bytes((0x7F,)) + b"ELFcompiler-probe")
+    (probe / "a.out").chmod(0o755)
+    target = build / "app"
+    target.mkdir()
+    (target / "real-program").write_bytes(bytes((0x7F,)) + b"ELFapp")
+    (target / "real-program").chmod(0o755)
+    monkeypatch.setenv("UNFOLD_ARTIFACT_DIR", str(artifacts))
+
+    count = build_runner._publish_compiled_files(build, "native")
+
+    assert count == 1
+    assert (artifacts / "native" / "app" / "real-program").is_file()
+    assert not (artifacts / "native" / "CMakeFiles" / "3.28.0" / "CompilerIdC" / "a.out").exists()
