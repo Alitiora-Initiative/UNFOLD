@@ -19,4 +19,18 @@ CREATE INDEX IF NOT EXISTS idx_build_artifacts_owner_created
 -- Browser/client roles have no direct table access; the server role remains
 -- responsible for enforcing owner_id in every lookup and mutation.
 ALTER TABLE build_artifacts ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE build_artifacts FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE build_artifacts FROM PUBLIC;
+
+-- Plain PostgreSQL development databases may not define Supabase client roles.
+-- Revoke direct access when those roles exist without making the migration
+-- depend on Supabase-specific role provisioning.
+DO $migration$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        EXECUTE 'REVOKE ALL ON TABLE build_artifacts FROM anon';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        EXECUTE 'REVOKE ALL ON TABLE build_artifacts FROM authenticated';
+    END IF;
+END
+$migration$;
