@@ -130,6 +130,13 @@ def _publish_compiled_files(
     for path in sorted(candidates):
         if path.is_symlink() or not path.is_file():
             continue
+        relative_parts = path.relative_to(source_root).parts
+        excluded_build_directories = {
+            "cmakefiles", "cmakescratch", "cmaketmp", "testing",
+            "_deps", ".ninja_log", ".ninja_deps",
+        }
+        if any(part.lower() in excluded_build_directories for part in relative_parts):
+            continue
         suffix = path.suffix.lower()
         selected = (
             suffix in _COMPILED_SUFFIXES
