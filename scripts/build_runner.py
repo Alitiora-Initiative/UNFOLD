@@ -48,7 +48,7 @@ def _artifact_root() -> Path | None:
         metadata = root.lstat()
     except FileNotFoundError as exc:
         raise ValueError("The dedicated artifact output mount is missing.") from exc
-    if root.is_symlink() or not root.is_dir():
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
         raise ValueError("The artifact output mount must be a real directory.")
     return root
 
@@ -69,7 +69,7 @@ def _publish_artifact(source: Path, relative_path: str) -> None:
     ):
         raise ValueError("Runner selected an unsafe artifact output path.")
     source_meta = source.lstat()
-    if source.is_symlink() or not source.is_file():
+    if not stat.S_ISREG(source_meta.st_mode):
         raise ValueError("Runner selected a non-regular artifact output.")
     destination = root
     for component in relative.parts[:-1]:
