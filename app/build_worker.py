@@ -787,13 +787,14 @@ def run_isolated(
             status = "failed"
             error_code = "artifact_output_invalid"
             logs.extend(
-                ("\\nArtifact collection refused runner output: " + str(exc)).encode(
+                ("\nArtifact collection refused runner output: " + str(exc)).encode(
                     "utf-8", errors="replace"
                 )
             )
+        retain_artifact = artifact_result is not None and status == "succeeded"
         if artifact_result is not None:
             evidence["artifacts"] = {
-                "status": "validated",
+                "status": "validated" if retain_artifact else "validated_but_not_retained",
                 "archive_sha256": artifact_result["sha256"],
                 "archive_size_bytes": artifact_result["size_bytes"],
                 "file_count": artifact_result["file_count"],
@@ -819,9 +820,9 @@ def run_isolated(
             "logs": ("Runner profile: " + profile + "\\n" + bytes(logs).decode("utf-8", errors="replace"))[-MAX_STORED_LOG_CHARS:],
             "error_code": error_code,
             "evidence": evidence,
-            "artifact_archive": artifact_result["archive"] if artifact_result is not None else None,
-            "artifact_sha256": artifact_result["sha256"] if artifact_result is not None else None,
-            "artifact_file_count": artifact_result["file_count"] if artifact_result is not None else 0,
+            "artifact_archive": artifact_result["archive"] if retain_artifact else None,
+            "artifact_sha256": artifact_result["sha256"] if retain_artifact else None,
+            "artifact_file_count": artifact_result["file_count"] if retain_artifact else None,
         }
 
 
@@ -876,6 +877,9 @@ def run_worker(*, once: bool = False, poll_interval: float = 2.0) -> None:
             logs=result["logs"],
             error_code=result["error_code"],
             evidence=result.get("evidence"),
+            artifact_archive=result.get("artifact_archive"),
+            artifact_sha256=result.get("artifact_sha256"),
+            artifact_file_count=result.get("artifact_file_count"),
         )
         if not saved:
             print("Build job could not be settled after execution.", flush=True)
