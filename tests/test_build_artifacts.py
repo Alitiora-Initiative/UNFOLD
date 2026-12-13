@@ -113,3 +113,12 @@ def test_artifact_validation_checks_stored_digest_and_archive_size():
         validate_artifact_archive(b"not a zip", expected_sha256="0" * 64)
     with pytest.raises(ValueError, match="20 MiB"):
         validate_artifact_archive(b"x" * (MAX_ARTIFACT_ARCHIVE_BYTES + 1))
+
+
+
+def test_artifact_validator_rejects_dot_only_and_absolute_paths():
+    from app.build_artifacts import _safe_relative_path
+
+    for unsafe in (".", "/", "../escape", "C:/escape", "a/../escape"):
+        with pytest.raises(ValueError, match="safe relative|unsafe path"):
+            _safe_relative_path(unsafe)
