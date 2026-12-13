@@ -173,6 +173,12 @@ def test_existing_sqlite_build_queue_gets_evidence_column_without_losing_jobs(tm
     assert record["runner_image_reference"] is None
     with build_jobs._connect() as connection:
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(build_jobs)")}
+        tables = {
+            row["name"]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
     assert {
         "evidence_json",
         "build_manifest_json",
@@ -180,6 +186,7 @@ def test_existing_sqlite_build_queue_gets_evidence_column_without_losing_jobs(tm
         "runner_profile",
         "runner_image_reference",
     } <= columns
+    assert "build_artifacts" in tables
 
 
 def test_build_evidence_is_bounded_and_strictly_json_serializable():
