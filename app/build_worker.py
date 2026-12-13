@@ -21,7 +21,7 @@ import msgpack
 import zlib
 from uuid import uuid4
 
-from app import build_jobs, build_manifest, capabilities, database
+from app import build_artifacts, build_jobs, build_manifest, capabilities, database
 from app.project_schema import CodeProjectDocument
 from pydantic import ValidationError
 
@@ -605,7 +605,14 @@ def run_isolated(
     _remove_previous_attempt(container_name)
 
     with tempfile.TemporaryDirectory(prefix="unfold-build-source-") as temp:
-        source_root = Path(temp).resolve()
+        temp_root = Path(temp).resolve()
+        source_root = temp_root / "source"
+        artifact_root = temp_root / "artifacts"
+        source_root.mkdir(mode=0o700)
+        artifact_root.mkdir(mode=0o700)
+        # The container can traverse/write this isolated mount but cannot list
+        # it. The host packages outputs only after the runner container exits.
+        artifact_root.chmod(0o733)
         try:
             _stage_snapshot(job["source_json"], source_root)
             # The runner uses a different unprivileged UID; expose only readable
@@ -629,11 +636,16 @@ def run_isolated(
                 "open_files": nofile_limit,
                 "temporary_build_storage": build_tmp_size,
                 "output_bytes": MAX_CONTAINER_OUTPUT_BYTES,
+                "artifact_files": build_artifacts.MAX_ARTIFACT_FILES,
+                "artifact_file_bytes": build_artifacts.MAX_ARTIFACT_FILE_BYTES,
+                "artifact_total_bytes": build_artifacts.MAX_ARTIFACT_TOTAL_BYTES,
+                "artifact_archive_bytes": build_artifacts.MAX_ARTIFACT_ARCHIVE_BYTES,
             }
             evidence["security_boundary"] = {
                 "network": "disabled",
                 "root_filesystem": "read-only",
                 "source_mount": "read-only",
+                "artifact_mount": "dedicated write-only path; host validates after container exit",
                 "container_user": "65534:65534",
                 "capabilities": "all-dropped",
                 "no_new_privileges": True,
@@ -649,6 +661,8 @@ def run_isolated(
                 "--tmpfs", f"/build-tmp:rw,exec,nosuid,nodev,size={build_tmp_size},uid=65534,gid=65534,mode=0700",
                 "--user", "65534:65534", "--workdir", "/workspace",
                 "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
+                "--mount", f"type=bind,source={artifact_root},target=/artifacts",
+                "--env", "UNFOLD_ARTIFACT_DIR=/artifacts",
                 "--env", "HOME=/sandbox-tmp",
                 "--env", "TMPDIR=/build-tmp",
                 "--env", "UNFOLD_RUNNER_PROFILE=" + profile,
@@ -764,6 +778,33 @@ def run_isolated(
         else:
             status = "failed"
 
+        artifact_result = None
+        try:
+            artifact_result = build_artifacts.package_artifacts(artifact_root)
+        except (OSError, ValueError) as exc:
+            # Never expose unvalidated runner output. A successful compile with
+            # malformed/oversized output is not a successful artifact build.
+            status = "failed"
+            error_code = "artifact_output_invalid"
+            logs.extend(
+                ("\\nArtifact collection refused runner output: " + str(exc)).encode(
+                    "utf-8", errors="replace"
+                )
+            )
+        if artifact_result is not None:
+            evidence["artifacts"] = {
+                "status": "validated",
+                "archive_sha256": artifact_result["sha256"],
+                "archive_size_bytes": artifact_result["size_bytes"],
+                "file_count": artifact_result["file_count"],
+                "expanded_bytes": artifact_result["total_bytes"],
+            }
+        else:
+            evidence["artifacts"] = {
+                "status": "no_compiled_outputs",
+                "file_count": 0,
+            }
+
         if output_limit_hit:
             logs.extend(b"\nOutput limit exceeded; container stopped.")
         if timed_out:
@@ -778,6 +819,9 @@ def run_isolated(
             "logs": ("Runner profile: " + profile + "\\n" + bytes(logs).decode("utf-8", errors="replace"))[-MAX_STORED_LOG_CHARS:],
             "error_code": error_code,
             "evidence": evidence,
+            "artifact_archive": artifact_result["archive"] if artifact_result is not None else None,
+            "artifact_sha256": artifact_result["sha256"] if artifact_result is not None else None,
+            "artifact_file_count": artifact_result["file_count"] if artifact_result is not None else 0,
         }
 
 
