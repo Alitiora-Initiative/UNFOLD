@@ -122,3 +122,18 @@ def test_artifact_validator_rejects_dot_only_and_absolute_paths():
     for unsafe in (".", "/", "../escape", "C:/escape", "a/../escape"):
         with pytest.raises(ValueError, match="safe relative|unsafe path"):
             _safe_relative_path(unsafe)
+
+
+
+def test_artifact_validator_rejects_noncanonical_raw_path_spellings():
+    from app.build_artifacts import _safe_relative_path
+
+    for unsafe in (
+        "nested//program",
+        "nested/./program",
+        "nested\\\\program",
+        "line\\nbreak",
+        "nul\\x00byte",
+    ):
+        with pytest.raises(ValueError, match="safe relative|unsafe path"):
+            _safe_relative_path(unsafe)
