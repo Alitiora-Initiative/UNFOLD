@@ -1,12 +1,16 @@
 # UNFOLD foundation audit
 
-Audit date: 2026-12-06. This is a source, automated-test and configuration review, not an independent penetration test.
+Audit date: 2026-12-10. This is a source, automated-test and configuration review, not an independent penetration test or security certification.
 
 ## Verified implementation
 
 - Hugging Face hosted Qwen4 and local llama.cpp/Unsloth GGUF are separate, explicit routes.
 - Model output is treated as untrusted and schema-validated before workspace storage.
-- Code Studio validates bounded file paths, disallowed folders, secret-like values, duplicate paths and source size.
+- Code Studio validates bounded file paths, disallowed folders, secret-like values, Unicode-normalized/case-insensitive path collisions, file-versus-directory prefix collisions and source size. Build queue reads fail closed when stored manifest/evidence JSON is malformed or is not an object; missing columns remain compatible with legacy SQLite rows.
+- Portable project import validates an unsigned ZIP export's manifest, per-file hashes and complete checksum list before creating a new owner-scoped project. Archive entries are streamed under hard decompression limits; the importer does not trust central-directory file sizes, and rejects mismatched actual byte counts, path traversal, duplicate entries, symlinks, encrypted archives and unsupported compression.
+- Native sandbox execution results now preserve the explicit `cancelled` state separately from `timed_out`; the daemon and optional native worker retain daemon-originated cancellation instead of treating a killed process as an ordinary non-zero exit. Worker-side deadlines keep the `timed_out` status even though enforcement sends a cancellation signal.
+- Desktop release verification now rejects non-integer manifest versions, duplicate JSON keys, malformed/non-standard JSON, oversized manifest/checksum metadata, unsafe/case-colliding artifact paths, missing/extra installers and checksum mismatches. It verifies unsigned package integrity only; it does not provide publisher authentication or code signing.
+- Project environment descriptors use a closed TOML schema and require an exact integer format version; the registered runner profile must match source detection. Committed environment locks are reconstructed from the trusted registry and compared before a build can run.
 - Python AST, JSON and TOML static checks; required README and test/verification artifact; obvious placeholder and empty-file detection.
 - Generated code is never executed by FastAPI.
 - Supported static web source projects may be previewed in a restricted iframe with no same-origin privilege and CSP blocking external requests. This is not an OS/container sandbox.
@@ -126,7 +130,7 @@ The browser uses Supabase Auth only. It does not query UNFOLD application tables
 - The current MCP access token is a Supabase user session, not a separately revocable agent credential. Use only trusted clients until per-agent scopes, credentials and revocation are delivered.
 - The supplied `agent_id` is a self-reported label, not cryptographic attribution.
 - No GitHub App is installed; MCP agents cannot edit the UNFOLD core repository.
-- No interactive terminal exists yet. Build & Verify remains a bounded offline runner.
+- The desktop application provides a local PTY-backed terminal; the MCP/agent gateway does not expose an unrestricted interactive terminal. Build & Verify remains a bounded offline runner.
 - MCP, Supabase and external agent-client interoperability must be tested against the deployed hostname before enabling public connections.
 
 

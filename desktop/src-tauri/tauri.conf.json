@@ -7,8 +7,10 @@
     "frontendDist": "../../static"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [],
     "security": {
+      "capabilities": ["desktop-local-terminal"],
       "csp": null
     }
   },
@@ -16,10 +18,11 @@
     "active": true,
     "targets": "all",
     "category": "DeveloperTool",
-    "shortDescription": "A modular software creation and engineering environment",
-    "longDescription": "UNFOLD is a standalone software environment for creating, inspecting, testing and improving software projects.",
+    "shortDescription": "Cross-platform systems engineering workbench",
+    "longDescription": "UNFOLD connects native runtimes, language toolchains, isolated builds, verification, versioned projects and portable software development across Windows, macOS and Linux.",
     "resources": {
-      "resources/unfold-server/*": "unfold-server/"
+      "resources/unfold-server/*": "unfold-server/",
+      "resources/unfold-core/*": "unfold-core/"
     },
     "icon": [
       "icons/icon.png"

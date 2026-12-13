@@ -35,6 +35,23 @@ def test_event_bus_fans_out_and_isolates_listener_failure():
     assert received == [2]
 
 
+
+def test_event_bus_wildcard_listener_receives_events_and_can_unsubscribe():
+    bus = DomainEventBus()
+    received = []
+    unsubscribe = bus.subscribe("*", lambda event: received.append(event.name))
+
+    first = DomainEvent.create("project.saved", "project-1", {"version": 1})
+    second = DomainEvent.create("build.completed", "job-1", {"status": "succeeded"})
+    assert isinstance(first, Success) and isinstance(second, Success)
+    assert isinstance(bus.publish(first.value), Success)
+    assert isinstance(bus.publish(second.value), Success)
+    unsubscribe()
+
+    third = DomainEvent.create("project.deleted", "project-1", {})
+    assert isinstance(third, Success) and isinstance(bus.publish(third.value), Success)
+    assert received == ["project.saved", "build.completed"]
+
 def test_event_payload_is_immutable_and_bounded():
     event = DomainEvent.create("project.saved", "project-1", {"nested": {"key": "value"}})
     assert isinstance(event, Success)
@@ -45,6 +62,57 @@ def test_event_payload_is_immutable_and_bounded():
         pass
     assert isinstance(DomainEvent.create("project.saved", "project-1", {"bad": object()}), Failure)
 
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error_code"),
+    [
+        ({"schema_version": True}, "INVALID_EVENT_VERSION"),
+        ({"schema_version": "1"}, "INVALID_EVENT_VERSION"),
+        ({"schema_version": 0}, "INVALID_EVENT_VERSION"),
+        ({"correlation_id": "x" * 129}, "INVALID_CORRELATION_ID"),
+        ({"correlation_id": "bad" + chr(10) + "id"}, "INVALID_CORRELATION_ID"),
+    ],
+)
+def test_domain_event_rejects_invalid_version_and_identifiers(overrides, error_code):
+    result = DomainEvent.create(
+        "project.saved",
+        "project-1",
+        {"version": 1},
+        **overrides,
+    )
+    assert isinstance(result, Failure)
+    assert result.error.code == error_code
+
+
+def test_domain_event_rejects_control_characters_in_aggregate_id():
+    result = DomainEvent.create(
+        "project.saved",
+        "project" + chr(0) + "id",
+        {"version": 1},
+    )
+    assert isinstance(result, Failure)
+    assert result.error.code == "INVALID_AGGREGATE_ID"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        ["not", "an", "object"],
+        {1: "numeric key"},
+        {"value": float("nan")},
+        {"level": {"nested": {"too": {"deep": {"value": "x"}}}}},
+    ],
+)
+def test_domain_event_rejects_non_json_or_deep_payloads(payload):
+    value = payload
+    if payload == {"level": {"nested": {"too": {"deep": {"value": "x"}}}}}:
+        value = {"level": "x"}
+        for _ in range(17):
+            value = {"nested": value}
+    result = DomainEvent.create("project.saved", "project-1", value)
+    assert isinstance(result, Failure)
+    assert result.error.code == "INVALID_EVENT_PAYLOAD"
 
 def test_shutdown_runs_hooks_in_order_and_is_idempotent():
     async def scenario():
@@ -100,6 +168,24 @@ def test_flight_recorder_is_bounded_and_persists_report(tmp_path):
         saved = json.load(stream)
     assert len(saved["flight_recorder"]) == 10
 
+
+
+def test_flight_recorder_snapshot_cannot_mutate_nested_history():
+    recorder = FlightRecorder(capacity=10)
+    recorder.record(
+        "test",
+        "unit",
+        "immutable snapshot",
+        metadata={"nested": {"value": "original"}, "items": [{"id": 1}]},
+    )
+
+    snapshot = recorder.snapshot()
+    snapshot[0]["metadata"]["nested"]["value"] = "modified"
+    snapshot[0]["metadata"]["items"][0]["id"] = 99
+
+    stored = recorder.snapshot()[0]["metadata"]
+    assert stored["nested"]["value"] == "original"
+    assert stored["items"][0]["id"] == 1
 
 def test_redaction_covers_structured_and_inline_secret_values():
     assert redact_value({"api_key": "private", "safe": "visible"}) == {"api_key": "[REDACTED]", "safe": "visible"}

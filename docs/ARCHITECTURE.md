@@ -2,12 +2,16 @@
 
 ## Runtime layers
 
-1. **Browser:** prompt/file input, allow-listed workspace renderer, saved-workspace navigation, refinement, project version history, source downloads and optional restricted HTML preview.
-2. **FastAPI:** validation, file extraction, model orchestration, owner-scoped persistence, request limits and ZIP downloads.
-3. **Identity:** optional local single-user mode; Supabase Auth in production. The backend verifies ES256/RS256 access tokens using the project's JWKS endpoint and uses the verified JWT subject as the owner key.
-4. **Model gateway:** explicit Hugging Face Inference Providers route or local llama.cpp server.
-5. **Models:** Qwen4 for materialization, code generation/refinement and image interpretation; Qwen3 Embedding for semantic search.
-6. **Persistence:** SQLite for local development or pooled PostgreSQL when DATABASE_URL is set. Both store owner-scoped workspaces, projects and immutable snapshots; PostgreSQL schema is maintained by versioned SQL migrations. The same PostgreSQL database stores the AI usage ledger.
+UNFOLD is desktop-first systems software. Its local webview is the presentation surface inside the installable application; it is not the product boundary and does not replace the native engine.
+
+1. **Tauri desktop host:** owns the application lifecycle, native window, bundled resources, local-service supervision and the least-privilege webview bridge.
+2. **Rust native core:** owns versioned IPC, process supervision, PTY sessions, snapshots, shell execution and OS sandbox adapters.
+3. **Python application engine:** validates requests and source, coordinates Materialize and Code Studio workflows, identity, model routing, persistence and project exports. It never executes generated source.
+4. **Isolated Build & Verify worker:** uses Docker as the default execution boundary with fixed, reviewed language profiles and bounded resources. The optional native sandbox backend remains opt-in until separately certified.
+5. **Local data and identity:** SQLite is the default single-user store; pooled PostgreSQL and Supabase Auth are optional shared-service integrations.
+6. **Model gateway:** explicit Hugging Face Inference Providers route or a configured local llama.cpp server. Models assist with planning and source materialization; they do not grant themselves capabilities or bypass approval.
+7. **Local renderer and optional preview:** allow-listed workspace UI, Code Studio, Engineering Lab and a restricted static-project preview. The renderer cannot select host executables or privileged filesystem paths.
+8. **Native and polyglot toolchains:** C/C++, Rust, Go, .NET, Python, TypeScript/JavaScript and Solidity are separate, explicit runner profiles connected through versioned project and build contracts.
 
 ## Materialization
 
@@ -63,7 +67,11 @@ A PostgreSQL deployment does not automatically import an existing SQLite file. A
 
 The API creates an immutable, owner-scoped build job in PostgreSQL. A separate worker host claims jobs using row-level queue locking and runs only a fixed verifier entrypoint in a disposable container. The generated project container has no network, no application credentials, a read-only source mount and root filesystem, no Linux capabilities, a non-root UID, and bounded CPU, memory, processes, output and wall-clock time. The worker host itself has Docker-daemon privileges and must be isolated; never mount its Docker socket into a generated project container or place the worker on the public API host.
 
-The first profile is deliberately offline: syntax/format checks and standard-library tests only. It does not install dependencies or claim that a React/Vite, package-based Python, or backend service has passed. Those profiles require separate reviewed runner images and security gates.
+The seven registered offline profiles cover Python/JavaScript, C17/C++20, Go 1.27, .NET 10, Rust 1.100, TypeScript 7.0.2/Node 26 and Solidity 0.8.39/Foundry 1.10.1. Third-party dependencies are deliberately restricted and unsupported manifests fail; React/JSX, service hosting, arbitrary package installation, RPC and transaction operations are not represented as supported builds.
+
+Each job exposes a SHA-256 digest of its exact queued source JSON snapshot and a canonical `unfold.build-manifest` version 1. The manifest captures the project/version, per-file hashes and sizes, trusted runner profile, configured image reference and declared offline limitations. Before execution, the worker reconstructs the manifest from the immutable source row, verifies its digest and checks that the worker's configured runner reference still matches; partial, modified or drifted new-format jobs fail closed. Legacy jobs without a manifest retain a clearly labelled compatibility path. The Docker worker resolves a configured local image tag to an immutable image ID and runs that ID with `--pull=never`; missing images fail closed.
+
+Completed jobs store a bounded, owner-scoped evidence object with the source digest, project version, runner profile, execution backend, worker attempt and bounded execution-policy information. `GET /api/build-jobs/{job_id}/download` returns a deterministic ZIP with the queued source, queue-time manifest, evidence, bounded logs, result summary and SHA-256 checksums, but no compiled binary outputs or signed attestation. The manifest/evidence are useful for integrity and audit correlation; they are not a full dependency lockfile, signed provenance, trusted timestamp, SBOM, reproducible-build attestation or proof against sandbox escape. The optional native core-daemon backend currently cannot report the content digest of its provisioned runner rootfs, so its evidence states that limitation explicitly.
 
 ## PostgreSQL Row Level Security
 
@@ -72,13 +80,36 @@ The checked-in migration 002 enables PostgreSQL Row Level Security on every appl
 
 ## Polyglot runner profiles
 
-Build & Verify selects a runner from the validated source paths and uses an operator-configured image name. The user cannot choose an arbitrary image or Docker argument. The current images are:
+Build & Verify selects one of seven operator-approved profiles from validated
+source paths and the optional closed-schema `unfold.project.toml` descriptor.
+A project cannot choose an image, shell command, Docker argument, host mount,
+network policy or arbitrary environment. The API validates and queues source;
+the separate worker runs only the fixed verifier entrypoint. FastAPI never
+executes generated source.
 
-- Default Python/Node profile with JSON/TOML, HTML/CSS and Bash syntax checks.
-- Native Ubuntu 24.04 LTS profile with GCC/G++, CMake, Ninja and Make for C17/C++20.
-- Microsoft .NET 10 LTS SDK profile for package-free offline console builds.
+| Profile | Toolchain | Offline boundary |
+|---|---|---|
+| Default | Python 3.12, Node.js, HTML/CSS and Bash checks | Python AST/unittest, dependency-free Node tests, JSON/TOML, static HTML/CSS and explicit Bash tests under `tests/`; no arbitrary package installs |
+| Native | Ubuntu 24.04, GCC/G++, CMake, Ninja and Make | C17/C++20 single-file or CMake/Make projects; no network packages |
+| Go | Go 1.27 | Standard-library tests/builds; third-party modules and toolchain downloads disabled |
+| .NET | .NET 10 LTS SDK | Package-free console projects; NuGet downloads and unreviewed package references disabled |
+| Rust | Rust 1.100 | Cargo fmt/test/build/Clippy with approved pre-vendored SHA-2, SHA-3/Keccak, Ed25519 and zeroize crates; custom build scripts, workspaces and other dependencies refused |
+| TypeScript | TypeScript 7.0.2 on Node.js 26 | Strict dependency-free `.ts` compilation/tests with Web Crypto; npm installs and JSX disabled |
+| Solidity | Solidity 0.8.39 and Foundry 1.10.1 | Offline compilation and local-EVM tests; no external libraries, RPC, chain forks, deployment or broadcasts |
 
-A C/C++ multi-file project uses CMakeLists.txt or Makefile; CMake projects can define CTest tests. The .NET profile refuses PackageReference/remote NuGet packages and runs one selected console project. The API never executes the source. The worker is privileged and must remain separate from the public API. See BUILD_WORKER.md for limits.
+Docker remains the default. The privileged Docker worker must run on a dedicated
+host separate from FastAPI. It resolves local runner images to immutable IDs
+and uses `--pull=never`; missing images fail closed. A separate optional
+Linux core-daemon worker requires registered rootfs images and delegated
+cgroup-v2 controllers and has not replaced the Docker default.
+
+A C/C++ multi-file project uses CMakeLists.txt or Makefile; CMake projects can
+define CTest tests. The .NET profile runs one selected package-free console
+project. Queue-time build manifests and completion evidence are owner-scoped
+integrity records; they do not establish signed provenance, full dependency
+reproducibility or sandbox certification. See [Build Worker](BUILD_WORKER.md)
+and [Portable project environments](PROJECT_ENVIRONMENTS.md) for the exact
+limits and operational requirements.
 
 ## Capability registry and extensions
 
@@ -98,4 +129,4 @@ Migration 004 adds a direct index on `build_jobs(project_id)` to support project
 
 ## Public database access boundary
 
-The application schema is private to the trusted FastAPI/worker database connection. Migration 005 revokes table, sequence, function and schema privileges from `anon`, `authenticated` and `PUBLIC`, and revokes default object grants for future migrations under the application database role. RLS is enabled as defence in depth. The browser uses Supabase Auth only and does not query application tables through PostgREST. Preflight and PostgreSQL CI verify that untrusted roles have no table grants.
+The application schema is private to the trusted FastAPI/worker database connection. Migration 005 revokes table, sequence, function and schema privileges from `anon`, `authenticated` and `PUBLIC`, and revokes default object grants for future migrations under the application database role. RLS is enabled as defence in depth. The browser uses Supabase Auth only and does not query application tables through PostgREST. Preflight and PostgreSQL CI verify that untrusted roles have no table grants. Migration 008 adds the bounded `build_jobs.evidence_json` field used for completion evidence without changing owner scoping or exposing application tables to browser roles.

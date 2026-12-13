@@ -1,3 +1,19 @@
-# Generated domain
+# Generated domain package
 
-This package owns one bounded aggregate. Public callers import its `index.py` barrel only. Repositories remain private to this package. Expected operational failures use the shared `Result` contract. Register the package through `app.domains.registry.discover_and_register` after supplying the application runtime registries.
+This package is the backend boundary for one domain in UNFOLD. It is generated as source code, not automatically enabled in a running deployment.
+
+## Package ownership
+
+- Keep domain-specific entities, schemas, policies, services, handlers and repositories inside this package.
+- Expose supported public contracts through `index.py`; callers must not import private repository modules.
+- Use the shared typed result contract for expected operational failures.
+- Keep database changes versioned and tenant-scoped. Validate every caller identity at the service boundary.
+- Publish domain events through the registered event contract; use the durable outbox for effects that must survive process restarts.
+
+## Activation
+
+Register the domain through `app.domains.registry.discover_and_register` only after supplying the application runtime registries for migrations, commands, event listeners and health checks. Review generated code, add domain-specific tests, run the repository verification commands, and explicitly enable the registration in the application bootstrap.
+
+## Security and tests
+
+Do not put credentials in source files or logs. Do not execute user-authored code in the API process. Add tests for ownership isolation, invalid state transitions, transaction rollback, duplicate events and failure recovery before enabling this domain.

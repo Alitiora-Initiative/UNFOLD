@@ -17,13 +17,24 @@ jobs:
         include:
           - os: ubuntu-24.04
             bundle: deb,appimage
-          - os: windows-latest
+          - os: windows-2022
             bundle: msi,nsis
-          - os: macos-latest
+          - os: macos-15
             bundle: dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Node.js 22 for locked desktop terminal assets
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked terminal dependencies and build offline VT assets
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test:terminal
+          npm run build:terminal
+          node --check static/terminal.bundle.js
       - uses: actions/setup-python@v5
         with:
           python-version-file: .python-version
@@ -39,18 +50,66 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller
       - name: Build local service sidecar
         run: pyinstaller --clean --noconfirm desktop/pyinstaller/unfold-server.spec
-      - name: Stage sidecar
+      - name: Build native sandbox, daemon, control and PTY smoke binaries
+        run: cargo build --manifest-path native/rust/Cargo.toml --release --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec --bin unfold-pty-host-smoke
+      - name: Configure delegated Linux cgroup v2 for sandbox smoke
+        if: runner.os == 'Linux'
+        run: |
+          test -f /sys/fs/cgroup/cgroup.controllers
+          grep -qw cpu /sys/fs/cgroup/cgroup.controllers
+          grep -qw memory /sys/fs/cgroup/cgroup.controllers
+          grep -qw pids /sys/fs/cgroup/cgroup.controllers
+          sudo bash -euo pipefail -c '
+            root=/sys/fs/cgroup
+            enabled=$(cat "$root/cgroup.subtree_control")
+            missing=()
+            for controller in cpu memory pids; do
+              case " $enabled " in
+                *" $controller "*) ;;
+                *) missing+=("+$controller") ;;
+              esac
+            done
+            if (("${#missing[@]}" > 0)); then
+              printf "%s\\n" "${missing[*]}" > "$root/cgroup.subtree_control"
+            fi
+          '
+          sudo mkdir -p /sys/fs/cgroup/unfold-core
+          sudo chmod 0755 /sys/fs/cgroup/unfold-core
+          grep -qw cpu /sys/fs/cgroup/unfold-core/cgroup.controllers
+          grep -qw memory /sys/fs/cgroup/unfold-core/cgroup.controllers
+          grep -qw pids /sys/fs/cgroup/unfold-core/cgroup.controllers
+      - name: Provision default runner rootfs for Linux sandbox smoke
+        if: runner.os == 'Linux'
+        run: sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs bash scripts/provision_core_rootfs.sh default
+      - name: Run real-host native sandbox and PTY smoke
         shell: bash
         run: |
-          mkdir -p desktop/src-tauri/resources/unfold-server
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo env \\
+              UNFOLD_CGROUP_ROOT=/sys/fs/cgroup/unfold-core \\
+              UNFOLD_SANDBOX_ROOTFS_DEFAULT=/var/lib/unfold-core/rootfs/default \\
+              UNFOLD_SANDBOX_UID=65534 \\
+              UNFOLD_SANDBOX_GID=65534 \\
+              "$(command -v python)" scripts/sandbox_host_smoke.py native/rust/target/release
+          else
+            python scripts/sandbox_host_smoke.py native/rust/target/release
+          fi
+      - name: Stage sidecars
+        shell: bash
+        run: |
+          mkdir -p desktop/src-tauri/resources/unfold-server desktop/src-tauri/resources/unfold-core
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp dist/unfold-server.exe desktop/src-tauri/resources/unfold-server/unfold-server.exe
+            cp native/rust/target/release/unfold-core-daemon.exe desktop/src-tauri/resources/unfold-core/unfold-core-daemon.exe
+            cp native/rust/target/release/unfold-sandbox-exec.exe desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec.exe
           else
             cp dist/unfold-server desktop/src-tauri/resources/unfold-server/unfold-server
-            chmod 755 desktop/src-tauri/resources/unfold-server/unfold-server
+            cp native/rust/target/release/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-core-daemon
+            cp native/rust/target/release/unfold-sandbox-exec desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
+            chmod 755 desktop/src-tauri/resources/unfold-server/unfold-server desktop/src-tauri/resources/unfold-core/unfold-core-daemon desktop/src-tauri/resources/unfold-core/unfold-sandbox-exec
           fi
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
       - name: Generate desktop app icon
         run: python scripts/generate_desktop_icon.py
       - name: Build native installer
@@ -58,9 +117,74 @@ jobs:
         run: |
           cd desktop/src-tauri
           cargo tauri build --bundles ${{ matrix.bundle }}
+      - name: Generate deterministic release manifest and checksums
+        run: python scripts/desktop_release_manifest.py --directory desktop/src-tauri/target/release/bundle
+      - name: Verify release manifest, artifact inventory and checksums
+        run: python scripts/verify_desktop_release.py --directory desktop/src-tauri/target/release/bundle
       - name: Upload unsigned package artifacts
         uses: actions/upload-artifact@v4
         with:
           name: unfold-${{ runner.os }}-unsigned
           path: desktop/src-tauri/target/release/bundle/**
           if-no-files-found: error
+
+  draft-release:
+    name: Create verified draft desktop prerelease
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Download Linux installer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: unfold-Linux-unsigned
+          path: release-assets/linux
+      - name: Download Windows installer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: unfold-Windows-unsigned
+          path: release-assets/windows
+      - name: Download macOS installer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: unfold-macOS-unsigned
+          path: release-assets/macos
+      - name: Re-verify all downloaded platform bundles
+        run: |
+          python scripts/verify_desktop_release.py --directory release-assets/linux
+          python scripts/verify_desktop_release.py --directory release-assets/windows
+          python scripts/verify_desktop_release.py --directory release-assets/macos
+      - name: Create unique per-platform release ZIPs
+        run: python scripts/package_desktop_release_assets.py --directory release-assets --tag "$GITHUB_REF_NAME"
+      - name: Verify release ZIP asset inventory
+        run: |
+          test -f "release-assets/UNFOLD-linux-$GITHUB_REF_NAME.zip"
+          test -f "release-assets/UNFOLD-windows-$GITHUB_REF_NAME.zip"
+          test -f "release-assets/UNFOLD-macos-$GITHUB_REF_NAME.zip"
+      - name: Create a draft, unsigned GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: UNFOLD ${{ github.ref_name }}
+          draft: true
+          prerelease: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            Cross-platform UNFOLD desktop packages built from this tag.
+
+            **These packages are unsigned.** SHA-256 manifests are verified for
+            integrity but do not authenticate the publisher. Windows signing,
+            macOS notarization, Linux repository signing and clean-machine
+            installation tests remain release gates.
+          files: |
+            release-assets/UNFOLD-linux-${{ github.ref_name }}.zip
+            release-assets/UNFOLD-windows-${{ github.ref_name }}.zip
+            release-assets/UNFOLD-macos-${{ github.ref_name }}.zip

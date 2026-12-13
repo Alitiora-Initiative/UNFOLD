@@ -1,12 +1,14 @@
 """Request authentication for the single-user desktop local API."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
 import re
 
 
 _TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
+_CHALLENGE_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def desktop_mode_enabled() -> bool:
@@ -22,6 +24,20 @@ def validate_desktop_configuration() -> tuple[str, str]:
     if not _TOKEN_RE.fullmatch(token):
         raise RuntimeError("Desktop mode requires a 256-bit launch-scoped local API token.")
     return port, token
+
+
+def desktop_readiness_proof(challenge: str) -> str:
+    """Return a nonce-bound proof without disclosing the desktop launch secret."""
+    if not desktop_mode_enabled():
+        raise RuntimeError("The desktop readiness handshake is only available in desktop mode.")
+    if not _CHALLENGE_RE.fullmatch(challenge):
+        raise ValueError("The desktop readiness challenge must be 256-bit lowercase hex.")
+    _port, token = validate_desktop_configuration()
+    return hmac.new(
+        token.encode("ascii"),
+        challenge.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def request_is_authorized(*, host: str | None, origin: str | None, token: str | None,

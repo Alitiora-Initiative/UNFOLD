@@ -232,7 +232,7 @@ def public_capabilities() -> dict:
             "endpoint": "/mcp/",
             "enabled_when": ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "UNFOLD_MCP_RESOURCE_URL"],
             "write_policy": "agent source writes are proposals; owner approval creates a new immutable project version",
-            "terminal": "interactive Ubuntu terminal is not yet available; use isolated Build & Verify jobs",
+            "terminal": "the native desktop workspace provides a PTY-backed terminal; external MCP agents do not receive unrestricted terminal access, and programmatic builds use isolated Build & Verify jobs",
         },
         "orchestration": {
             "build": "validate snapshot -> choose trusted profile -> run isolated checks -> record owner-scoped result",

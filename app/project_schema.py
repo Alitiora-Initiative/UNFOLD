@@ -1,5 +1,6 @@
 """Validated source project output. Paths and contents are checked before ZIP export."""
 import re
+import unicodedata
 from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -43,17 +44,22 @@ class ProjectFile(BaseModel):
             or "\x00" in value
             or any(re.match(r"^[A-Za-z]:", part) for part in value.split("/"))
             or any(ord(char) < 32 for char in value)
+            or any(char in '<>:"|?*' for char in value)
+            or unicodedata.normalize("NFC", value) != value
         ):
-            raise ValueError("File paths must be relative, safe POSIX paths.")
+            raise ValueError("File paths must be relative, normalized, cross-platform safe POSIX paths.")
         raw_parts = value.split("/")
         if any(part in {"", ".", ".."} for part in raw_parts):
             raise ValueError("File path contains an unsafe segment.")
         path = PurePosixPath(value)
         if path.is_absolute() or any(part in BLOCKED_PARTS for part in path.parts):
             raise ValueError("Generated project cannot include system or dependency folders.")
+        if any(part.endswith((" ", ".")) for part in path.parts):
+            raise ValueError("Project path segments cannot end with a dot or space.")
         if any(part.lower().startswith(".env") and part.lower() != ".env.example" for part in path.parts):
             raise ValueError("Generated project cannot contain environment secret files.")
-        if any(part.split(".")[0].upper() in WINDOWS_RESERVED for part in path.parts):
+        reserved_names = WINDOWS_RESERVED | {"CONIN$", "CONOUT$", "CLOCK$"}
+        if any(part.split(".")[0].upper() in reserved_names for part in path.parts):
             raise ValueError("Generated project contains a reserved file name.")
         if path.suffix.lower() not in ALLOWED_SUFFIXES and path.name not in {"Dockerfile", ".gitignore", "Makefile", "makefile", "GNUmakefile", "Cargo.lock"}:
             raise ValueError("Unsupported generated file type.")
@@ -82,6 +88,14 @@ class CodeProjectDocument(BaseModel):
         paths = [file.path for file in self.files]
         if len(paths) != len(set(paths)):
             raise ValueError("Generated file paths must be unique.")
+        portable_paths = [unicodedata.normalize("NFC", path).casefold() for path in paths]
+        if len(portable_paths) != len(set(portable_paths)):
+            raise ValueError("Generated file paths must not collide on case-insensitive filesystems.")
+        portable_path_set = set(portable_paths)
+        for portable_path in portable_paths:
+            parts = portable_path.split("/")
+            if any("/".join(parts[:index]) in portable_path_set for index in range(1, len(parts))):
+                raise ValueError("A project file path cannot also be a directory prefix of another file.")
         total_bytes = sum(len(file.content.encode("utf-8")) for file in self.files)
         if total_bytes > 220000:
             raise ValueError("Generated project exceeds the 220 KB source limit.")

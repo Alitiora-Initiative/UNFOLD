@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
+def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch, tmp_path):
     monkeypatch.setenv("DATABASE_URL", POSTGRES_URL)
     # Supabase roles are simulated in the isolated CI database so public grants
     # and the no-direct-client-access migration can be tested on PostgreSQL.
@@ -40,9 +40,9 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
             "SELECT relname, relrowsecurity FROM pg_class "
             "WHERE oid IN ('public.applications'::regclass, 'public.code_projects'::regclass, "
             "'public.build_jobs'::regclass, 'public.extension_packages'::regclass, "
-            "'public.extension_installs'::regclass, 'public.domain_events'::regclass, 'public.event_outbox'::regclass, 'public.agent_proposals'::regclass)"
+            "'public.extension_installs'::regclass, 'public.domain_events'::regclass, 'public.event_outbox'::regclass, 'public.agent_proposals'::regclass, 'public.build_artifacts'::regclass)"
         ).fetchall()
-    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs", "domain_events", "event_outbox", "agent_proposals"}
+    assert {row["relname"] for row in rls_rows} == {"applications", "code_projects", "build_jobs", "extension_packages", "extension_installs", "domain_events", "event_outbox", "agent_proposals", "build_artifacts"}
     assert all(row["relrowsecurity"] for row in rls_rows)
     with database.connect_postgres() as connection:
         public_table_grants = connection.execute(
@@ -73,10 +73,10 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
     # separate integration step after the main pytest suite.
     with database.connect_postgres() as connection:
         connection.execute(
-            "TRUNCATE agent_proposals, event_outbox, domain_events, extension_installs, extension_packages, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
+            "TRUNCATE agent_proposals, event_outbox, domain_events, extension_installs, extension_packages, build_artifacts, build_jobs, usage_events, embedding_cache, project_versions, code_projects, "
             "application_versions, applications, schema_migrations RESTART IDENTITY CASCADE"
         )
-    assert db_migrations.apply_migrations() == [1, 2, 3, 4, 5, 6, 7]
+    assert db_migrations.apply_migrations() == list(range(1, 11))
 
     document = AppDocument(
         title="PostgreSQL tenant fixture",
@@ -124,11 +124,22 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         project=source_record,
     )
     assert queued["status"] == "queued"
+    assert queued["build_manifest"]["format"] == "unfold.build-manifest"
+    assert queued["runner_profile"] == "default"
+    assert len(queued["build_manifest_sha256"]) == 64
     assert build_jobs.get_job(queued["id"], "bob") is None
     claimed = build_jobs.claim_next_job("postgres-ci-worker")
     assert claimed["id"] == queued["id"]
     assert claimed["status"] == "running"
+    assert claimed["build_manifest_json"]
+    assert claimed["build_manifest_sha256"] == queued["build_manifest_sha256"]
     assert build_jobs.heartbeat_job(queued["id"], "postgres-ci-worker") is True
+    from app.build_artifacts import package_artifacts
+    artifact_root = tmp_path / "postgres-build-artifacts"
+    artifact_root.mkdir()
+    (artifact_root / "program").write_bytes(b"verified compiled output")
+    packed_artifacts = package_artifacts(artifact_root)
+    assert packed_artifacts is not None
     assert build_jobs.finish_job(
         queued["id"],
         "postgres-ci-worker",
@@ -136,13 +147,40 @@ def test_postgres_migrations_storage_versions_and_monthly_usage(monkeypatch):
         exit_code=0,
         duration_ms=12,
         logs="PASS: source checks",
+        evidence={
+            "schema_version": 1,
+            "build_manifest_status": "verified",
+            "runner_image_id": "sha256:" + ("a" * 64),
+        },
+        artifact_archive=packed_artifacts["archive"],
+        artifact_sha256=packed_artifacts["sha256"],
+        artifact_file_count=packed_artifacts["file_count"],
     ) is True
     completed = build_jobs.get_job(queued["id"], "alice")
     assert completed["status"] == "succeeded"
     assert completed["logs"] == "PASS: source checks"
     assert completed["exit_code"] == 0
+    assert completed["build_evidence"]["build_manifest_status"] == "verified"
+    assert completed["build_manifest_sha256"] == queued["build_manifest_sha256"]
+    assert "artifact_archive" not in completed
     assert build_jobs.get_job(queued["id"], "bob") is None
+    artifact_record = build_jobs.get_job_bundle_record(queued["id"], "alice")
+    assert artifact_record is not None
+    assert artifact_record["artifact_archive"] == packed_artifacts["archive"]
+    assert artifact_record["artifact_sha256"] == packed_artifacts["sha256"]
+    assert artifact_record["artifact_file_count"] == 1
+    assert build_jobs.get_job_bundle_record(queued["id"], "bob") is None
+    with database.connect_postgres() as connection:
+        assert connection.execute(
+            "SELECT owner_id FROM build_artifacts WHERE job_id = ?",
+            (queued["id"],),
+        ).fetchone()["owner_id"] == "alice"
     assert storage.delete_code_project(saved_project["id"], owner_id="alice") is True
+    with database.connect_postgres() as connection:
+        assert connection.execute(
+            "SELECT 1 FROM build_artifacts WHERE job_id = ?",
+            (queued["id"],),
+        ).fetchone() is None
     assert build_jobs.get_job(queued["id"], "alice") is None
 
     request_id, _ = usage.reserve_usage(

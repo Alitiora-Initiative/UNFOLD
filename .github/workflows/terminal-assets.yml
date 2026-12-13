@@ -1,0 +1,65 @@
+name: Build offline terminal assets
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "package.json"
+      - "scripts/build_terminal_assets.mjs"
+      - "static/terminal.js"
+      - "static/terminal-state.js"
+      - "static/terminal.css"
+      - "static/terminal.html"
+      - "tests/terminal/**"
+      - ".github/workflows/terminal-assets.yml"
+  pull_request:
+    branches: ["main", "feature/**"]
+    paths:
+      - "package.json"
+      - "scripts/build_terminal_assets.mjs"
+      - "static/terminal.js"
+      - "static/terminal-state.js"
+      - "static/terminal.css"
+      - "static/terminal.html"
+      - "tests/terminal/**"
+      - ".github/workflows/terminal-assets.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test offline xterm.js assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install pinned frontend dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run terminal recovery unit tests
+        run: npm run test:terminal
+      - name: Build browser terminal bundle and CSS
+        run: npm run build:terminal
+      - name: Check generated bundle
+        run: node --check static/terminal.bundle.js
+      - name: Upload reproducible terminal assets and npm lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: unfold-terminal-assets
+          path: |
+            package-lock.json
+            static/terminal.bundle.js
+            static/vendor/xterm.css
+          if-no-files-found: error
+          retention-days: 3

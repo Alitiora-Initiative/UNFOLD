@@ -10,6 +10,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,11 +21,135 @@ MAX_FILES = 24
 MAX_BYTES = 220_000
 MAX_OUTPUT = 16_000
 MAX_SECONDS_PER_CHECK = 25
+MAX_GO_SECONDS_PER_CHECK = 60
+MAX_RUST_SECONDS_PER_CHECK = 90
+MAX_SOLIDITY_SECONDS_PER_CHECK = 90
+MAX_DOTNET_SECONDS_PER_CHECK = 60
 MAX_PROGRAM_SECONDS = 8
 
 
 def emit(message: str) -> None:
     print(message, flush=True)
+
+
+_COMPILED_SUFFIXES = {
+    ".a", ".dll", ".dylib", ".exe", ".lib", ".o", ".obj", ".pdb", ".rlib", ".so",
+}
+
+
+def _is_compiled_binary(path: Path) -> bool:
+    """Recognize native executable/object formats instead of executable scripts."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(8)
+    except OSError:
+        return False
+    return (
+        header.startswith(bytes((0x7F,)) + b"ELF")
+        or header.startswith(b"MZ")
+        or header.startswith(b"!<arch>" + bytes((0x0A,)))
+        or header.startswith(bytes.fromhex("feedface"))
+        or header.startswith(bytes.fromhex("cefaedfe"))
+        or header.startswith(bytes.fromhex("feedfacf"))
+        or header.startswith(bytes.fromhex("cffaedfe"))
+        or header.startswith(bytes.fromhex("cafebabe"))
+    )
+
+
+def _artifact_root() -> Path | None:
+    configured = os.environ.get("UNFOLD_ARTIFACT_DIR", "").strip()
+    if not configured:
+        return None
+    root = Path(configured)
+    if not root.is_absolute():
+        raise ValueError("The artifact output directory must be an absolute path.")
+    try:
+        metadata = root.lstat()
+    except FileNotFoundError as exc:
+        raise ValueError("The dedicated artifact output mount is missing.") from exc
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise ValueError("The artifact output mount must be a real directory.")
+    return root
+
+
+def _publish_artifact(source: Path, relative_path: str) -> None:
+    """Copy one runner-selected regular output to the dedicated artifact mount."""
+    root = _artifact_root()
+    if root is None:
+        return
+    relative = Path(relative_path)
+    if (
+        relative.is_absolute()
+        or not relative.parts
+        or any(part in {"", ".", ".."} for part in relative.parts)
+        or "\\" in relative_path
+        or ":" in relative_path
+        or "\x00" in relative_path
+    ):
+        raise ValueError("Runner selected an unsafe relative artifact output path.")
+    source_meta = source.lstat()
+    if not stat.S_ISREG(source_meta.st_mode):
+        raise ValueError("Runner selected a non-regular artifact output.")
+    destination = root
+    for component in relative.parts[:-1]:
+        destination = destination / component
+        try:
+            metadata = destination.lstat()
+        except FileNotFoundError:
+            try:
+                destination.mkdir(mode=0o755)
+            except FileExistsError:
+                pass
+            metadata = destination.lstat()
+        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+            raise ValueError("Artifact output path traverses a symbolic link or non-directory.")
+    destination = destination / relative.parts[-1]
+    # Exclusive creation refuses to follow or replace an existing output.
+    descriptor = os.open(
+        destination,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+        0o644,
+    )
+    with source.open("rb") as reader, os.fdopen(descriptor, "wb") as writer:
+        shutil.copyfileobj(reader, writer, length=1024 * 1024)
+
+
+def _publish_compiled_files(
+    source_root: Path,
+    prefix: str,
+    *,
+    include_json: bool = False,
+    include_js: bool = False,
+    recursive: bool = True,
+) -> int:
+    """Publish only compiled outputs selected by extension or executable bit."""
+    if not source_root.is_dir() or source_root.is_symlink():
+        return 0
+    count = 0
+    candidates = source_root.rglob("*") if recursive else source_root.iterdir()
+    for path in sorted(candidates):
+        if path.is_symlink() or not path.is_file():
+            continue
+        relative_parts = path.relative_to(source_root).parts
+        excluded_build_directories = {
+            "cmakefiles", "cmakescratch", "cmaketmp", "testing",
+            "_deps", ".ninja_log", ".ninja_deps",
+        }
+        if any(part.lower() in excluded_build_directories for part in relative_parts):
+            continue
+        suffix = path.suffix.lower()
+        selected = (
+            suffix in _COMPILED_SUFFIXES
+            or _is_compiled_binary(path)
+            or (include_json and suffix == ".json")
+            or (include_js and suffix == ".js")
+        )
+        if not selected:
+            continue
+        relative = path.relative_to(source_root).as_posix()
+        _publish_artifact(path, f"{prefix}/{relative}")
+        count += 1
+    return count
 
 
 def _safe_source(root: Path) -> list[Path]:
@@ -77,6 +202,8 @@ def _run(args: list[str], cwd: Path, *, timeout: int = MAX_SECONDS_PER_CHECK) ->
             "GOCACHE": "/build-tmp/go-cache",
             "GOMODCACHE": "/build-tmp/go-mod",
             "CARGO_HOME": os.environ.get("CARGO_HOME", "/build-tmp/cargo-home"),
+            "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", "/usr/local/rustup"),
+            "RUSTUP_TOOLCHAIN": os.environ.get("RUSTUP_TOOLCHAIN", "1.100.1"),
             "CARGO_NET_OFFLINE": "true",
             "CARGO_INCREMENTAL": "0",
             "CARGO_TARGET_DIR": "/build-tmp/cargo-target",
@@ -241,6 +368,9 @@ def _verify_native(work: Path) -> int:
             "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF",
         ], work)
         _run(["cmake", "--build", str(build_dir), "--parallel", "2"], work)
+        artifact_count = _publish_compiled_files(build_dir, "native")
+        if artifact_count:
+            emit(f"Published {artifact_count} C/C++ build artifact(s).")
         test_file = build_dir / "CTestTestfile.cmake"
         if test_file.is_file():
             _run(["ctest", "--test-dir", str(build_dir), "--output-on-failure", "--timeout", "8"], work)
@@ -259,6 +389,9 @@ def _verify_native(work: Path) -> int:
             emit("PASS: Makefile build and test target completed.")
         else:
             emit("PASS: Makefile build completed; no test/check target was declared.")
+        artifact_count = _publish_compiled_files(work, "native")
+        if artifact_count:
+            emit(f"Published {artifact_count} C/C++ build artifact(s).")
         return 0
 
     if c_sources and cpp_sources:
@@ -280,6 +413,7 @@ def _verify_native(work: Path) -> int:
     ], work)
     emit("Running the compiled program inside the isolated container...")
     _run([str(binary)], work, timeout=MAX_PROGRAM_SECONDS)
+    _publish_artifact(binary, "native/unfold-native-program")
     emit("PASS: native source compiled and the program exited successfully.")
     return 0
 
@@ -309,14 +443,15 @@ def _verify_go(work: Path) -> int:
     if (work / "vendor").exists():
         raise ValueError("Vendored dependencies are not accepted by the offline Go profile.")
     emit("Running Go tests with module downloads disabled...")
-    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["go", "test", "-mod=readonly", "./..."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
     emit("Building Go packages with module downloads disabled...")
-    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["go", "build", "-mod=readonly", "./..."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
     main_file = work / "main.go"
     if main_file.is_file() and re.search(r"(?m)^\s*package\s+main\s*(?://.*)?$", main_file.read_text(encoding="utf-8")):
         binary = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-go-program"
-        _run(["go", "build", "-mod=readonly", "-o", str(binary), "."], work)
+        _run(["go", "build", "-mod=readonly", "-o", str(binary), "."], work, timeout=MAX_GO_SECONDS_PER_CHECK)
         _run([str(binary)], work, timeout=MAX_PROGRAM_SECONDS)
+        _publish_artifact(binary, f"go/{binary.name}")
     emit("PASS: Go build and test checks completed offline. No packages were downloaded.")
     return 0
 
@@ -364,12 +499,12 @@ def _verify_dotnet(work: Path) -> int:
     _run([
         "dotnet", "restore", str(target), "--source", str(feed),
         "--ignore-failed-sources", "-p:NuGetAudit=false",
-    ], work, timeout=MAX_SECONDS_PER_CHECK)
+    ], work, timeout=MAX_DOTNET_SECONDS_PER_CHECK)
     emit("Building the .NET project with the .NET 10 SDK...")
     _run([
         "dotnet", "build", str(target), "--no-restore",
         "--configuration", "Release", "-p:NuGetAudit=false",
-    ], work, timeout=MAX_SECONDS_PER_CHECK)
+    ], work, timeout=MAX_DOTNET_SECONDS_PER_CHECK)
 
     executable_projects = []
     for project in projects:
@@ -391,6 +526,20 @@ def _verify_dotnet(work: Path) -> int:
             "dotnet", "run", "--no-build", "--no-restore",
             "--configuration", "Release", "--project", str(executable_projects[0]),
         ], work, timeout=MAX_PROGRAM_SECONDS)
+        if _artifact_root() is not None:
+            publish_dir = Path(os.environ.get("TMPDIR", "/build-tmp")) / "dotnet-publish"
+            publish_dir.mkdir(parents=True, exist_ok=True)
+            _run([
+                "dotnet", "publish", "--no-restore", "--no-build",
+                "--configuration", "Release", "--output", str(publish_dir),
+                str(executable_projects[0]),
+            ], work, timeout=MAX_DOTNET_SECONDS_PER_CHECK)
+            artifact_count = _publish_compiled_files(
+                publish_dir,
+                "dotnet",
+                include_json=True,
+            )
+            emit(f"Published {artifact_count} package-free .NET application output file(s).")
         emit("PASS: .NET project built and its console application exited successfully.")
     else:
         emit("PASS: .NET project build completed; no single console entry project was selected for execution.")
@@ -413,10 +562,10 @@ def _verify_typescript(work: Path) -> int:
 
     output = Path(os.environ.get("TMPDIR", "/build-tmp")) / "unfold-typescript-output"
     output.mkdir(parents=True, exist_ok=True)
-    emit("Type-checking TypeScript with strict mode and the ES2022/Web Crypto libraries...")
+    emit("Type-checking TypeScript with runner-owned strict settings, Node 18 module semantics and the ES2022/Web Crypto libraries...")
     _run([
-        "tsc", "--strict", "--noEmitOnError", "--target", "ES2022",
-        "--module", "commonjs", "--moduleResolution", "node",
+        "tsc", "--ignoreConfig", "--strict", "--noEmitOnError", "--target", "ES2022",
+        "--module", "Node18",
         "--lib", "ES2022,DOM", "--skipLibCheck",
         "--rootDir", str(work), "--outDir", str(output),
         *[str(path) for path in sources],
@@ -433,6 +582,9 @@ def _verify_typescript(work: Path) -> int:
             raise RuntimeError(f"Compiled TypeScript test was not found: {source.relative_to(work)}")
         emit(f"Running TypeScript test: {source.relative_to(work)}")
         _run(["node", str(compiled)], work, timeout=MAX_PROGRAM_SECONDS)
+    artifact_count = _publish_compiled_files(output, "typescript", include_js=True)
+    if artifact_count:
+        emit(f"Published {artifact_count} compiled TypeScript JavaScript file(s).")
     emit(f"PASS: TypeScript strict compilation completed; {len(test_sources)} test file(s) executed offline.")
     return 0
 
@@ -510,11 +662,15 @@ def _verify_rust(work: Path) -> int:
     emit("Checking Rust formatting...")
     _run(["cargo", "fmt", "--all", "--", "--check"], work)
     emit("Running Rust tests with the pinned crypto crate vendor set...")
-    _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "test", "--locked", "--offline", "--all-targets", "--release"], work, timeout=MAX_RUST_SECONDS_PER_CHECK)
     emit("Building the Rust release target...")
-    _run(["cargo", "build", "--locked", "--offline", "--release"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "build", "--locked", "--offline", "--release"], work, timeout=MAX_RUST_SECONDS_PER_CHECK)
     emit("Running Rust Clippy...")
-    _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_SECONDS_PER_CHECK)
+    _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_RUST_SECONDS_PER_CHECK)
+    target_dir = Path(os.environ.get("CARGO_TARGET_DIR", "/build-tmp/cargo-target")) / "release"
+    artifact_count = _publish_compiled_files(target_dir, "rust", recursive=False)
+    if artifact_count:
+        emit(f"Published {artifact_count} Rust release binary/library artifact(s).")
     emit("PASS: Rust formatting, offline tests, release build and Clippy completed.")
     return 0
 
@@ -589,14 +745,17 @@ def _verify_solidity(work: Path) -> int:
     _run([
         "forge", "build", "--offline", "--use", compiler,
         "--root", str(root), "--out", str(out), "--cache-path", str(cache),
-    ], work, timeout=MAX_SECONDS_PER_CHECK)
+    ], work, timeout=MAX_SOLIDITY_SECONDS_PER_CHECK)
     test_sources = list((root / str(profile.get("test", "test"))).rglob("*.t.sol")) if (root / str(profile.get("test", "test"))).is_dir() else []
     if test_sources:
         emit("Running Foundry Solidity tests in the local EVM (no RPC or broadcasts)...")
         _run([
             "forge", "test", "--offline", "--use", compiler,
             "--root", str(root), "--out", str(out), "--cache-path", str(cache),
-        ], work, timeout=MAX_SECONDS_PER_CHECK)
+        ], work, timeout=MAX_SOLIDITY_SECONDS_PER_CHECK)
+    artifact_count = _publish_compiled_files(out, "solidity", include_json=True)
+    if artifact_count:
+        emit(f"Published {artifact_count} Solidity ABI/bytecode artifact JSON file(s).")
     emit(f"PASS: {len(contracts)} Solidity source file(s) compiled; {len(test_sources)} local test file(s) checked.")
     return 0
 

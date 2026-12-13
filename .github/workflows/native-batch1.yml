@@ -1,0 +1,180 @@
+name: UNFOLD native Batch 1
+
+on:
+  push:
+    branches: [main]
+    paths: ["native/**", "desktop/**", "static/terminal*", "tests/terminal/**", "scripts/build_terminal_assets.mjs", "scripts/sandbox_host_smoke.py", "scripts/provision_core_rootfs.sh", "package.json", "package-lock.json", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
+  pull_request:
+    branches: [main, "feature/**"]
+    paths: ["native/**", "desktop/**", ".github/workflows/native-batch1.yml", ".github/workflows/desktop-release.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux-native:
+    name: Linux native algorithms and core crate tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Compile and test shared Rust core
+        run: cargo test --manifest-path native/rust/Cargo.toml --all-targets
+      - name: Install Zig 0.13
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+      - name: Compile and test Zig scanner
+        run: |
+          zig build-exe -O ReleaseSafe -femit-bin=/tmp/path-secret-scanner native/zig/path_secret_scanner.zig
+          zig test native/zig/path_secret_scanner.zig
+      - name: Compile C seccomp launcher
+        run: make -C native c
+      - name: Compile and test C++ GGUF parser
+        run: make -C native/cpp clean test
+      - name: Assemble and execute AVX2 cosine tests
+        run: make -C native/x86_64 clean all
+      - name: Check the Linux rootfs provisioning script
+        run: bash -n scripts/provision_core_rootfs.sh
+
+  linux-sandbox-host:
+    name: Linux native sandbox execution smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      UNFOLD_CGROUP_ROOT: /sys/fs/cgroup/unfold-core
+      UNFOLD_SANDBOX_ROOTFS_DEFAULT: /var/lib/unfold-core/rootfs/default
+      UNFOLD_SANDBOX_UID: "65534"
+      UNFOLD_SANDBOX_GID: "65534"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Validate host cgroup v2 delegation
+        run: |
+          test -f /sys/fs/cgroup/cgroup.controllers
+          grep -qw cpu /sys/fs/cgroup/cgroup.controllers
+          grep -qw memory /sys/fs/cgroup/cgroup.controllers
+          grep -qw pids /sys/fs/cgroup/cgroup.controllers
+          sudo bash -euo pipefail -c '
+            root=/sys/fs/cgroup
+            enabled=$(cat "$root/cgroup.subtree_control")
+            missing=()
+            for controller in cpu memory pids; do
+              case " $enabled " in
+                *" $controller "*) ;;
+                *) missing+=("+$controller") ;;
+              esac
+            done
+            if (("${#missing[@]}" > 0)); then
+              printf "%s\n" "${missing[*]}" > "$root/cgroup.subtree_control"
+            fi
+          '
+          sudo mkdir -p "$UNFOLD_CGROUP_ROOT"
+          sudo chmod 0755 "$UNFOLD_CGROUP_ROOT"
+          grep -qw cpu "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
+          grep -qw memory "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
+          grep -qw pids "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
+          cat "$UNFOLD_CGROUP_ROOT/cgroup.controllers"
+      - name: Provision the default Build & Verify rootfs
+        run: sudo env UNFOLD_ROOTFS_DIR=/var/lib/unfold-core/rootfs bash scripts/provision_core_rootfs.sh default
+      - name: Build native daemon, control client and sandbox launcher
+        run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec --bin unfold-pty-host-smoke
+      - name: Run real-host Linux sandbox probe
+        run: |
+          sudo env \
+            UNFOLD_CGROUP_ROOT="$UNFOLD_CGROUP_ROOT" \
+            UNFOLD_SANDBOX_ROOTFS_DEFAULT="$UNFOLD_SANDBOX_ROOTFS_DEFAULT" \
+            UNFOLD_SANDBOX_UID="$UNFOLD_SANDBOX_UID" \
+            UNFOLD_SANDBOX_GID="$UNFOLD_SANDBOX_GID" \
+            "$(command -v python)" scripts/sandbox_host_smoke.py native/rust/target/debug
+      - name: Check host smoke and provisioning scripts
+        run: |
+          python -m py_compile scripts/sandbox_host_smoke.py
+          bash -n scripts/provision_core_rootfs.sh
+
+  macos-core:
+    name: macOS shared core compile
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Compile all core targets for macOS
+        run: cargo check --manifest-path native/rust/Cargo.toml --all-targets
+      - name: Run macOS core tests, including native resource-limit probes
+        run: cargo test --manifest-path native/rust/Cargo.toml --lib
+
+  windows-core:
+    name: Windows shared core compile
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Compile all core targets for Windows
+        run: cargo check --manifest-path native/rust/Cargo.toml --all-targets
+
+  desktop-host-cross-platform:
+    name: Tauri desktop host tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22 for the desktop terminal
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build offline desktop terminal assets
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test:terminal
+          npm run build:terminal
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Set up Python for desktop resources
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Generate desktop app icon
+        run: python scripts/generate_desktop_icon.py
+      - name: Build native sandbox binaries for host execution test
+        run: cargo build --manifest-path native/rust/Cargo.toml --bin unfold-core-daemon --bin unfold-corectl --bin unfold-sandbox-exec --bin unfold-pty-host-smoke
+      - name: Execute native sandbox on this Windows/macOS host
+        run: python scripts/sandbox_host_smoke.py native/rust/target/debug
+      - name: Prepare resource paths for compile-time configuration
+        shell: bash
+        run: |
+          mkdir -p desktop/src-tauri/resources/unfold-server desktop/src-tauri/resources/unfold-core
+          touch desktop/src-tauri/resources/unfold-server/.keep desktop/src-tauri/resources/unfold-core/.keep
+      - name: Check formatting
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
+      - name: Compile and test Tauri desktop host
+        run: |
+          cargo check --manifest-path desktop/src-tauri/Cargo.toml
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml

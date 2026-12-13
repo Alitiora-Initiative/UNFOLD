@@ -61,6 +61,7 @@ _LIMITS = {
     "code_refine": ("UNFOLD_CODE_REFINE_RPM", 10),
     "search": ("UNFOLD_SEARCH_RPM", 60),
     "build": ("UNFOLD_BUILD_RPM", 3),
+    "project_import": ("UNFOLD_PROJECT_IMPORT_RPM", 10),
 }
 
 
