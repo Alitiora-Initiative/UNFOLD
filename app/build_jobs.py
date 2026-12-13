@@ -475,6 +475,8 @@ def finish_job(
 
     now = _now()
     safe_logs = (logs or "")[-MAX_LOG_CHARS:]
+    if evidence is not None and not isinstance(evidence, dict):
+        raise ValueError("Build evidence must be a JSON object.")
     evidence_record = dict(evidence or {})
     with database.connect_postgres() as connection:
         connection.execute("BEGIN")
