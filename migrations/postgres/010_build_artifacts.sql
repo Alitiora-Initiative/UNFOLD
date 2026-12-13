@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS build_artifacts (
     archive_sha256 TEXT NOT NULL CHECK (archive_sha256 ~ '^[0-9a-f]{64}$'),
     file_count INTEGER NOT NULL CHECK (file_count BETWEEN 1 AND 100),
     archive_size_bytes BIGINT NOT NULL CHECK (archive_size_bytes BETWEEN 1 AND 20971520),
-    expanded_size_bytes BIGINT NOT NULL CHECK (expanded_size_bytes BETWEEN 1 AND 33554432),
+    expanded_size_bytes BIGINT NOT NULL CHECK (expanded_size_bytes BETWEEN 0 AND 33554432),
     created_at TEXT NOT NULL
 );
 
