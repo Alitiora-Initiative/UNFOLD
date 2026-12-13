@@ -122,6 +122,14 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
         if artifact_sha256 is not None or artifact_file_count not in (None, 0) or artifact_size_bytes not in (None, 0) or artifact_expanded_size_bytes not in (None, 0):
             raise ValueError("Build result artifact metadata exists without an artifact archive.")
     else:
+        if not isinstance(artifact_sha256, str):
+            raise ValueError("Build result artifact archive digest is missing.")
+        if (
+            isinstance(artifact_file_count, bool)
+            or not isinstance(artifact_file_count, int)
+            or artifact_file_count < 1
+        ):
+            raise ValueError("Build result artifact file count is invalid.")
         try:
             checked_artifact = build_artifacts.validate_artifact_archive(
                 artifact_archive,
