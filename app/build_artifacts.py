@@ -43,8 +43,8 @@ def _safe_relative_path(value: str) -> str:
     if (
         not isinstance(value, str)
         or not value
-        or "\\x00" in value
-        or "\\\\" in value
+        or chr(0) in value
+        or chr(92) in value
         or value.startswith("/")
         or ":" in value
         or any(ord(character) < 32 or ord(character) == 127 for character in value)
