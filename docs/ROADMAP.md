@@ -30,7 +30,7 @@ This roadmap distinguishes shipped code from work that still depends on external
 
 ## M2 — Code Studio iteration
 
-**Status: source generation, versioning, static preview, durable queue, seven offline runner profiles and first portable project/environment lock schema implemented; production worker activation pending**
+**Status: source generation, versioning, static preview, durable queue, seven offline runner profiles, portable project/environment lock schema and bounded Docker build-artifact exports implemented; production worker activation pending**
 
 - Source generation with path, size and secret checks.
 - Non-executing Python AST, JSON and TOML checks.
@@ -48,8 +48,10 @@ This roadmap distinguishes shipped code from work that still depends on external
 - Offline CMake/Ninja/Make and .NET build paths, including CTest/Make test targets where declared.
 - Optional `unfold.project.toml` v1 descriptor with a closed schema for saved project identity, registered runner profile, Linux x86-64 target and fixed offline dependency policy; arbitrary commands, images, mounts and network settings are rejected.
 - Derived `unfold.environment.lock` embedded in queue-time build manifests, optional committed `unfold.environment.lock.json` validation, owner-scoped lock download and inclusion in completed result bundles.
+- Successful Docker-backed builds can publish registered compiler outputs to a dedicated 40 MiB `noexec` tmpfs, collected only after the container stops. A separate owner-scoped PostgreSQL artifact table stores a validated deterministic archive; build-result ZIPs include its nested archive and checksums.
+- Artifact capture is limited to selected native, Go, .NET, Rust, TypeScript and Solidity build outputs; files, paths, archive entries and total sizes are checked before persistence. The native core-daemon backend does not yet export compiled outputs.
 
-**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, general npm/React and NuGet packages; preserve/import full version-history bundles through a separately reviewed migration path; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
+**Remaining:** activate the separate production worker; add reviewed, pinned dependency profiles for Python, general npm/React and NuGet packages; bring the native core-daemon execution backend up to the same artifact export contract; preserve/import full version-history bundles through a separately reviewed migration path; add browser-based application tests, approved runtime profiles and deployment approvals. Never run generated source inside FastAPI.
 
 **Acceptance:** a real deployed API queues a saved project, a dedicated worker claims it, checks execute under the isolation profile, logs/status return to the owning user, and cancelled or failed jobs stop safely. Exported source projects can be imported as new owner-scoped projects only after all manifest and checksum checks pass; import never executes source or claims to restore historical jobs.
 
