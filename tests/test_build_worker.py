@@ -258,3 +258,57 @@ def test_worker_marks_old_jobs_as_legacy_unmanifested(monkeypatch):
     assert image_reference == "unfold-build-runner:1"
     assert manifest is None
     assert status == "legacy_unmanifested"
+
+
+
+def test_copy_runner_artifacts_uses_docker_cp_for_stopped_container(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app import build_worker
+
+    captured = {}
+
+    def fake_run(arguments, **kwargs):
+        captured["arguments"] = arguments
+        captured["kwargs"] = kwargs
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(build_worker.subprocess, "run", fake_run)
+    destination = tmp_path / "copied-artifacts"
+    destination.mkdir()
+
+    build_worker._copy_runner_artifacts(
+        "/usr/bin/docker",
+        "unfold-build-fixture",
+        destination,
+    )
+
+    assert captured["arguments"] == [
+        "/usr/bin/docker",
+        "cp",
+        "unfold-build-fixture:/artifacts/.",
+        str(destination),
+    ]
+    assert captured["kwargs"]["timeout"] == 20
+    assert captured["kwargs"]["check"] is False
+
+
+def test_copy_runner_artifacts_fails_closed_when_docker_copy_fails(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app import build_worker
+
+    monkeypatch.setattr(
+        build_worker.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="container not found"
+        ),
+    )
+    destination = tmp_path / "artifacts"
+    destination.mkdir()
+
+    with pytest.raises(RuntimeError, match="container not found"):
+        build_worker._copy_runner_artifacts(
+            "docker",
+            "unfold-build-missing",
+            destination,
+        )
