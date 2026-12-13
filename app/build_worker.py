@@ -28,6 +28,7 @@ from pydantic import ValidationError
 MAX_RUNTIME_SECONDS = 90
 MAX_CONTAINER_OUTPUT_BYTES = 256_000
 MAX_STORED_LOG_CHARS = 24_000
+ARTIFACT_TMPFS_SPEC = "/artifacts:rw,noexec,nosuid,nodev,size=40m,uid=65534,gid=65534,mode=0733"
 
 
 def _docker_path() -> str | None:
@@ -682,7 +683,7 @@ def run_isolated(
                 "--tmpfs", f"/build-tmp:rw,exec,nosuid,nodev,size={build_tmp_size},uid=65534,gid=65534,mode=0700",
                 "--user", "65534:65534", "--workdir", "/workspace",
                 "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
-                "--tmpfs", "/artifacts:rw,noexec,nosuid,nodev,size=40m,uid=65534,gid=65534,mode=0733",
+                "--tmpfs", ARTIFACT_TMPFS_SPEC,
                 "--env", "UNFOLD_ARTIFACT_DIR=/artifacts",
                 "--env", "HOME=/sandbox-tmp",
                 "--env", "TMPDIR=/build-tmp",
@@ -806,6 +807,7 @@ def run_isolated(
             status = "failed"
 
         artifact_result = None
+        artifact_collection_rejected = False
         try:
             if status == "succeeded":
                 _copy_runner_artifacts(docker_bin, container_name, artifact_root)
@@ -814,6 +816,7 @@ def run_isolated(
             # Never expose unvalidated runner output. A successful compile with
             # malformed/oversized output or failed copy-back is not a successful
             # artifact build. The 40 MiB tmpfs bounds host-side exposure.
+            artifact_collection_rejected = True
             status = "failed"
             error_code = "artifact_output_invalid"
             logs.extend(
@@ -836,7 +839,7 @@ def run_isolated(
             }
         else:
             evidence["artifacts"] = {
-                "status": "no_compiled_outputs",
+                "status": "rejected" if artifact_collection_rejected else "no_compiled_outputs",
                 "file_count": 0,
             }
 
