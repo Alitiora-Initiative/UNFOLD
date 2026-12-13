@@ -155,6 +155,27 @@ def _stage_snapshot(source_json: str, destination: Path) -> None:
             stream.write(payload)
 
 
+def _copy_runner_artifacts(
+    docker_bin: str,
+    container_name: str,
+    destination: Path,
+) -> None:
+    """Copy the capped output tmpfs only after the runner container has stopped."""
+    try:
+        result = subprocess.run(  # nosec B603 - fixed Docker executable/argv, no shell
+            [docker_bin, "cp", f"{container_name}:/artifacts/.", str(destination)],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Docker could not collect the stopped runner's artifact tmpfs.") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()[-1000:]
+        raise RuntimeError("Docker artifact copy failed: " + detail)
+
+
 def _remove_previous_attempt(container_name: str) -> None:
     """Remove a container left behind by a worker crash before retrying the job."""
     try:
@@ -645,13 +666,13 @@ def run_isolated(
                 "network": "disabled",
                 "root_filesystem": "read-only",
                 "source_mount": "read-only",
-                "artifact_mount": "dedicated write-only path; host validates after container exit",
+                "artifact_mount": "40 MiB noexec tmpfs; daemon copies only after container exit",
                 "container_user": "65534:65534",
                 "capabilities": "all-dropped",
                 "no_new_privileges": True,
             }
             command = [
-                docker_bin, "run", "--rm", "--pull=never", "--name", container_name,
+                docker_bin, "run", "--pull=never", "--name", container_name,
                 "--network=none", "--read-only",
                 "--cap-drop=ALL", "--security-opt=no-new-privileges",
                 f"--pids-limit={pids_limit}",
@@ -661,7 +682,7 @@ def run_isolated(
                 "--tmpfs", f"/build-tmp:rw,exec,nosuid,nodev,size={build_tmp_size},uid=65534,gid=65534,mode=0700",
                 "--user", "65534:65534", "--workdir", "/workspace",
                 "--mount", f"type=bind,source={source_root},target=/workspace,readonly",
-                "--mount", f"type=bind,source={artifact_root},target=/artifacts",
+                "--tmpfs", "/artifacts:rw,noexec,nosuid,nodev,size=40m,uid=65534,gid=65534,mode=0733",
                 "--env", "UNFOLD_ARTIFACT_DIR=/artifacts",
                 "--env", "HOME=/sandbox-tmp",
                 "--env", "TMPDIR=/build-tmp",
@@ -699,6 +720,7 @@ def run_isolated(
         cancelled = False
         timed_out = False
         last_cancel_check = 0.0
+        container_completed = False
         try:
             while True:
                 ready, _, _ = select.select([process.stdout], [], [], 0.5)
@@ -754,6 +776,7 @@ def run_isolated(
                         if total_output > MAX_CONTAINER_OUTPUT_BYTES and not output_limit_hit:
                             output_limit_hit = True
                             error_code = "output_limit"
+                    container_completed = True
                     break
         finally:
             if process.poll() is None:
@@ -765,6 +788,10 @@ def run_isolated(
                     process.wait(timeout=5)
             if process.stdout:
                 process.stdout.close()
+            if not container_completed:
+                # Unexpected loop errors are fail-closed: discard the stopped
+                # container without extracting potentially incomplete output.
+                _remove_previous_attempt(container_name)
 
         exit_code = process.returncode
         if cancelled:
@@ -780,10 +807,13 @@ def run_isolated(
 
         artifact_result = None
         try:
-            artifact_result = build_artifacts.package_artifacts(artifact_root)
-        except (OSError, ValueError) as exc:
+            if status == "succeeded":
+                _copy_runner_artifacts(docker_bin, container_name, artifact_root)
+                artifact_result = build_artifacts.package_artifacts(artifact_root)
+        except (OSError, RuntimeError, ValueError) as exc:
             # Never expose unvalidated runner output. A successful compile with
-            # malformed/oversized output is not a successful artifact build.
+            # malformed/oversized output or failed copy-back is not a successful
+            # artifact build. The 40 MiB tmpfs bounds host-side exposure.
             status = "failed"
             error_code = "artifact_output_invalid"
             logs.extend(
@@ -791,6 +821,10 @@ def run_isolated(
                     "utf-8", errors="replace"
                 )
             )
+        finally:
+            # No --rm flag is used: the stopped container remains until the
+            # host has copied its tmpfs output, then is removed unconditionally.
+            _remove_previous_attempt(container_name)
         retain_artifact = artifact_result is not None and status == "succeeded"
         if artifact_result is not None:
             evidence["artifacts"] = {
