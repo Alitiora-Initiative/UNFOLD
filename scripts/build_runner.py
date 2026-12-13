@@ -33,7 +33,7 @@ def emit(message: str) -> None:
 
 
 _COMPILED_SUFFIXES = {
-    ".a", ".dll", ".dylib", ".exe", ".lib", ".o", ".obj", ".rlib", ".so",
+    ".a", ".dll", ".dylib", ".exe", ".lib", ".o", ".obj", ".pdb", ".rlib", ".so",
 }
 
 
@@ -500,16 +500,20 @@ def _verify_dotnet(work: Path) -> int:
             "dotnet", "run", "--no-build", "--no-restore",
             "--configuration", "Release", "--project", str(executable_projects[0]),
         ], work, timeout=MAX_PROGRAM_SECONDS)
-        publish_dir = _artifact_root()
-        if publish_dir is not None:
-            publish_dir = publish_dir / "dotnet"
+        if _artifact_root() is not None:
+            publish_dir = Path(os.environ.get("TMPDIR", "/build-tmp")) / "dotnet-publish"
             publish_dir.mkdir(parents=True, exist_ok=True)
             _run([
                 "dotnet", "publish", "--no-restore", "--no-build",
                 "--configuration", "Release", "--output", str(publish_dir),
                 str(executable_projects[0]),
             ], work, timeout=MAX_DOTNET_SECONDS_PER_CHECK)
-            emit("Published the package-free .NET application output.")
+            artifact_count = _publish_compiled_files(
+                publish_dir,
+                "dotnet",
+                include_json=True,
+            )
+            emit(f"Published {artifact_count} package-free .NET application output file(s).")
         emit("PASS: .NET project built and its console application exited successfully.")
     else:
         emit("PASS: .NET project build completed; no single console entry project was selected for execution.")
