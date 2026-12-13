@@ -10,6 +10,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -70,16 +71,28 @@ def _publish_artifact(source: Path, relative_path: str) -> None:
     source_meta = source.lstat()
     if source.is_symlink() or not source.is_file():
         raise ValueError("Runner selected a non-regular artifact output.")
-    destination = root.joinpath(*relative.parts)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    for parent in [destination.parent, *destination.parent.parents]:
-        if parent == root.parent:
-            break
-        if parent.is_symlink():
-            raise ValueError("Artifact output path traverses a symbolic link.")
-    with source.open("rb") as reader, destination.open("xb") as writer:
+    destination = root
+    for component in relative.parts[:-1]:
+        destination = destination / component
+        try:
+            metadata = destination.lstat()
+        except FileNotFoundError:
+            try:
+                destination.mkdir(mode=0o755)
+            except FileExistsError:
+                pass
+            metadata = destination.lstat()
+        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+            raise ValueError("Artifact output path traverses a symbolic link or non-directory.")
+    destination = destination / relative.parts[-1]
+    # Exclusive creation refuses to follow or replace an existing output.
+    descriptor = os.open(
+        destination,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+        0o644,
+    )
+    with source.open("rb") as reader, os.fdopen(descriptor, "wb") as writer:
         shutil.copyfileobj(reader, writer, length=1024 * 1024)
-    destination.chmod(0o644)
 
 
 def _publish_compiled_files(
