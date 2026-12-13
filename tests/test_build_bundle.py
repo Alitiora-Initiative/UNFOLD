@@ -323,7 +323,7 @@ def test_build_result_bundle_includes_nested_verified_compiled_artifacts(tmp_pat
     assert observed["artifacts/build-artifacts.zip"] == packed["sha256"]
 
 
-def test_build_result_bundle_rejects_artifact_archive_without_owner_metadata(tmp_path, monkeypatch):
+def test_build_result_bundle_rejects_artifact_size_metadata_mismatch(tmp_path, monkeypatch):
     from app.build_artifacts import package_artifacts
 
     job = create_finished_job(tmp_path, monkeypatch)
@@ -348,4 +348,26 @@ def test_build_result_bundle_rejects_artifact_metadata_without_archive(tmp_path,
     job["artifact_file_count"] = 1
 
     with pytest.raises(ValueError, match="metadata exists without"):
+        build_build_result_bundle(job)
+
+
+
+def test_build_result_bundle_requires_persisted_artifact_digest(tmp_path, monkeypatch):
+    from app.build_artifacts import package_artifacts
+
+    job = create_finished_job(tmp_path, monkeypatch)
+    output = tmp_path / "compiled-output"
+    output.mkdir()
+    (output / "program").write_bytes(b"binary")
+    packed = package_artifacts(output)
+    assert packed is not None
+    job.update({
+        "artifact_archive": packed["archive"],
+        "artifact_sha256": None,
+        "artifact_file_count": packed["file_count"],
+        "artifact_size_bytes": packed["size_bytes"],
+        "artifact_expanded_size_bytes": packed["total_bytes"],
+    })
+
+    with pytest.raises(ValueError, match="digest is missing"):
         build_build_result_bundle(job)
