@@ -43,18 +43,20 @@ def _safe_relative_path(value: str) -> str:
     if (
         not isinstance(value, str)
         or not value
-        or "\x00" in value
-        or "\\" in value
+        or "\\x00" in value
+        or "\\\\" in value
         or value.startswith("/")
         or ":" in value
+        or any(ord(character) < 32 or ord(character) == 127 for character in value)
     ):
         raise ValueError("Build artifact path is not a safe relative POSIX path.")
+    # Inspect the original spelling before PurePosixPath can silently collapse
+    # repeated separators or dot components.
+    raw_parts = value.split("/")
+    if any(part in {"", ".", ".."} for part in raw_parts):
+        raise ValueError("Build artifact path contains an unsafe path component.")
     path = PurePosixPath(value)
-    if (
-        path.is_absolute()
-        or not path.parts
-        or any(part in {"", ".", ".."} for part in path.parts)
-    ):
+    if path.is_absolute() or not path.parts:
         raise ValueError("Build artifact path contains an unsafe path component.")
     normalized = path.as_posix()
     if normalized in {ARTIFACT_MANIFEST, ARTIFACT_CHECKSUMS}:
