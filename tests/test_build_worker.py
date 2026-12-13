@@ -312,3 +312,16 @@ def test_copy_runner_artifacts_fails_closed_when_docker_copy_fails(tmp_path, mon
             "unfold-build-missing",
             destination,
         )
+
+
+
+def test_worker_artifact_tmpfs_is_capped_and_never_executable():
+    from app.build_worker import ARTIFACT_TMPFS_SPEC
+
+    assert ARTIFACT_TMPFS_SPEC.startswith("/artifacts:rw,")
+    assert "noexec" in ARTIFACT_TMPFS_SPEC
+    assert "nosuid" in ARTIFACT_TMPFS_SPEC
+    assert "nodev" in ARTIFACT_TMPFS_SPEC
+    assert "size=40m" in ARTIFACT_TMPFS_SPEC
+    assert "uid=65534" in ARTIFACT_TMPFS_SPEC
+    assert "mode=0733" in ARTIFACT_TMPFS_SPEC
