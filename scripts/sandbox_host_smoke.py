@@ -72,8 +72,24 @@ def require_file(path: Path, label: str) -> Path:
     return resolved
 
 
+def _timeout_output(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
+
+
 def run_command(command: list[str], env: dict[str, str], timeout: int = 45) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+    try:
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        stdout = _timeout_output(exc.stdout)
+        stderr = _timeout_output(exc.stderr)
+        raise SystemExit(
+            f"Command timed out after {timeout}s: {' '.join(command)}\n"
+            f"partial stdout:\n{stdout[-4000:]}\npartial stderr:\n{stderr[-4000:]}"
+        ) from exc
     if result.returncode != 0:
         raise SystemExit(
             f"Command failed ({result.returncode}): {' '.join(command)}\n"
