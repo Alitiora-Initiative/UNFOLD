@@ -14,3 +14,9 @@ CREATE TABLE IF NOT EXISTS build_artifacts (
 
 CREATE INDEX IF NOT EXISTS idx_build_artifacts_owner_created
     ON build_artifacts(owner_id, created_at DESC);
+
+-- Artifacts are retrieved only through the server-side owner-scoped API.
+-- Browser/client roles have no direct table access; the server role remains
+-- responsible for enforcing owner_id in every lookup and mutation.
+ALTER TABLE build_artifacts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE build_artifacts FROM PUBLIC, anon, authenticated;
