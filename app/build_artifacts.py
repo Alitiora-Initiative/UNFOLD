@@ -50,7 +50,11 @@ def _safe_relative_path(value: str) -> str:
     ):
         raise ValueError("Build artifact path is not a safe relative POSIX path.")
     path = PurePosixPath(value)
-    if path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
+    if (
+        path.is_absolute()
+        or not path.parts
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
         raise ValueError("Build artifact path contains an unsafe path component.")
     normalized = path.as_posix()
     if normalized in {ARTIFACT_MANIFEST, ARTIFACT_CHECKSUMS}:
@@ -201,7 +205,13 @@ def validate_artifact_archive(
                 raise ValueError("Build artifact content does not match its manifest digest.")
             observed[path] = {"size_bytes": size, "sha256": digest}
 
-        if set(observed) != set(payloads) or manifest.get("total_bytes") != total_bytes:
+        declared_total = manifest.get("total_bytes")
+        if (
+            isinstance(declared_total, bool)
+            or not isinstance(declared_total, int)
+            or set(observed) != set(payloads)
+            or declared_total != total_bytes
+        ):
             raise ValueError("Build artifact manifest does not match its archive inventory.")
 
         try:
