@@ -89,3 +89,24 @@ def test_rust_artifact_export_is_limited_to_root_level_targets(tmp_path, monkeyp
     assert count == 1
     assert (artifacts / "rust" / "sample").is_file()
     assert not (artifacts / "rust" / "deps" / "dependency").exists()
+
+
+
+def test_runner_does_not_export_executable_shell_scripts_as_binaries(tmp_path, monkeypatch):
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    build = tmp_path / "build"
+    build.mkdir()
+    script = build / "post-build.sh"
+    script.write_text("#!/bin/sh\necho done\n", encoding="utf-8")
+    script.chmod(0o755)
+    binary = build / "program"
+    binary.write_bytes(b"\x7fELF" + b"compiled")
+    binary.chmod(0o755)
+    monkeypatch.setenv("UNFOLD_ARTIFACT_DIR", str(artifacts))
+
+    count = build_runner._publish_compiled_files(build, "native")
+
+    assert count == 1
+    assert (artifacts / "native" / "program").read_bytes() == binary.read_bytes()
+    assert not (artifacts / "native" / "post-build.sh").exists()
