@@ -218,3 +218,38 @@ def test_build_job_rejects_corrupted_stored_json_objects(
 
     with pytest.raises(ValueError, match=f"Stored build {expected_label}"):
         build_jobs.get_job(created["id"], "alice")
+
+
+@pytest.mark.parametrize("version", [True, 0, -1, 1.5, "3", None])
+def test_build_queue_rejects_non_positive_integer_project_versions(
+    tmp_path, monkeypatch, version
+):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "build-invalid-version.sqlite3")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    project = project_fixture()
+    project["version_number"] = version
+
+    with pytest.raises(ValueError, match="positive integer"):
+        build_jobs.create_job(
+            owner_id="alice",
+            project_id="project-invalid-version",
+            project=project,
+        )
+
+
+@pytest.mark.parametrize(
+    ("owner_id", "project_id"),
+    [("", "project-1"), ("alice", ""), (" " * 2, "project-1"), ("alice", " " * 2)],
+)
+def test_build_queue_rejects_blank_owner_or_project_ids(
+    tmp_path, monkeypatch, owner_id, project_id
+):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "build-invalid-identity.sqlite3")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    with pytest.raises(ValueError, match="identifier is invalid"):
+        build_jobs.create_job(
+            owner_id=owner_id,
+            project_id=project_id,
+            project=project_fixture(),
+        )
