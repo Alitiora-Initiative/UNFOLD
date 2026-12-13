@@ -88,12 +88,14 @@ def _publish_compiled_files(
     *,
     include_json: bool = False,
     include_js: bool = False,
+    recursive: bool = True,
 ) -> int:
     """Publish only compiled outputs selected by extension or executable bit."""
     if not source_root.is_dir() or source_root.is_symlink():
         return 0
     count = 0
-    for path in sorted(source_root.rglob("*")):
+    candidates = source_root.rglob("*") if recursive else source_root.iterdir()
+    for path in sorted(candidates):
         if path.is_symlink() or not path.is_file():
             continue
         suffix = path.suffix.lower()
@@ -623,7 +625,7 @@ def _verify_rust(work: Path) -> int:
     emit("Running Rust Clippy...")
     _run(["cargo", "clippy", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], work, timeout=MAX_RUST_SECONDS_PER_CHECK)
     target_dir = Path(os.environ.get("CARGO_TARGET_DIR", "/build-tmp/cargo-target")) / "release"
-    artifact_count = _publish_compiled_files(target_dir, "rust")
+    artifact_count = _publish_compiled_files(target_dir, "rust", recursive=False)
     if artifact_count:
         emit(f"Published {artifact_count} Rust release binary/library artifact(s).")
     emit("PASS: Rust formatting, offline tests, release build and Clippy completed.")
