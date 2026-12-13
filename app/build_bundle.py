@@ -116,7 +116,7 @@ def build_build_result_bundle(job: dict[str, Any]) -> bytes:
     artifact_result = {
         "compiled_outputs_included": False,
         "file_count": 0,
-        "note": "No compiled outputs were produced by the registered runner.",
+        "note": "No validated compiled artifact archive was persisted; see build-evidence.json for the runner collection status.",
     }
     if artifact_archive is None:
         if artifact_sha256 is not None or artifact_file_count not in (None, 0) or artifact_size_bytes not in (None, 0) or artifact_expanded_size_bytes not in (None, 0):
